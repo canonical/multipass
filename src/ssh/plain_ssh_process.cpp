@@ -73,8 +73,8 @@ auto make_channel(ssh_session session, const std::string& cmd, ssh_channel_callb
 mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& session,
                                      const std::string& cmd,
                                      std::unique_lock<std::mutex> session_lock)
-    : session_lock{std::move(session_lock)}, // this is held until dtor, exit_code or
-                                             // release_channel
+    : session_lock{std::move(session_lock)}, // this is held until dtor, exit_code, borrow_channel,
+                                             // or release_channel
       session{&session},
       cmd{cmd},
       cb{make_channel_callbacks()},
@@ -271,7 +271,14 @@ std::string mp::PlainSSHProcess::read_stream(StreamType type, int timeout)
     return output.str();
 }
 
-ssh_channel mp::PlainSSHProcess::release_channel()
+ssh_channel mp::PlainSSHProcess::borrow_channel(
+    const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&)
+{
+    auto local_lock = std::move(session_lock); // released at end; caller gets a non-owning handle
+    return channel.get();
+}
+
+ssh_channel mp::PlainSSHProcess::release_channel() // TODO@sftp remove entirely
 {
     // TODO@vsock: Remove function
     //  released at the end; callers are on their own to ensure thread safety
