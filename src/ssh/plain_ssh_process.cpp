@@ -38,37 +38,43 @@ namespace
 {
 constexpr auto category = "ssh process";
 
-auto make_channel(ssh_session raw_session, const std::string& cmd, ssh_channel_callbacks cb)
+} // namespace
+
+void mp::PlainSSHProcess::ChannelDeleter::operator()(ssh_channel_struct* channel) const noexcept
+{
+    MP_LIBSSH.ssh_channel_free(channel);
+}
+
+mp::PlainSSHProcess::ChannelUPtr mp::PlainSSHProcess::make_channel(ssh_session raw_session,
+                                                                   const std::string& cmd,
+                                                                   ssh_channel_callbacks cb)
 {
     if (!MP_LIBSSH.ssh_is_connected(raw_session))
-        throw mp::SSHException(fmt::format(
+        throw SSHException(fmt::format(
             "unable to create a channel for remote process: '{}', the SSH session is not connected",
             cmd));
 
-    mp::PlainSSHProcess::ChannelUPtr channel{
-        MP_LIBSSH.ssh_channel_new(raw_session),
-        [](ssh_channel ch) { MP_LIBSSH.ssh_channel_free(ch); }};
+    ChannelUPtr channel{MP_LIBSSH.ssh_channel_new(raw_session)};
     // Add callbacks before traffic is open
-    mp::SSH::throw_on_error(
+    SSH::throw_on_error(
         channel,
         raw_session,
         fmt::format("[{}] failed to add channel callbacks", category).c_str(),
-        std::bind_front(&mp::Libssh::ssh_add_channel_callbacks, &mp::Libssh::instance()),
+        std::bind_front(&Libssh::ssh_add_channel_callbacks, &Libssh::instance()),
         cb);
-    mp::SSH::throw_on_error(
+    SSH::throw_on_error(
         channel,
         raw_session,
         fmt::format("[{}] failed to open session channel", category).c_str(),
-        std::bind_front(&mp::Libssh::ssh_channel_open_session, &mp::Libssh::instance()));
-    mp::SSH::throw_on_error(
+        std::bind_front(&Libssh::ssh_channel_open_session, &Libssh::instance()));
+    SSH::throw_on_error(
         channel,
         raw_session,
         fmt::format("[{}] exec request failed", category).c_str(),
-        std::bind_front(&mp::Libssh::ssh_channel_request_exec, &mp::Libssh::instance()),
+        std::bind_front(&Libssh::ssh_channel_request_exec, &Libssh::instance()),
         cmd.c_str());
     return channel;
 }
-} // namespace
 
 mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& raw_session,
                                      const std::string& cmd,

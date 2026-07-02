@@ -35,8 +35,7 @@ class PlainSftpSession;
 class PlainSSHProcess : public SSHProcess
 {
 public:
-    using ChannelUPtr = std::unique_ptr<ssh_channel_struct, void (*)(ssh_channel)>;
-    using EventUPtr = std::unique_ptr<ssh_event_struct, void (*)(ssh_event)>;
+    using EventUPtr = std::unique_ptr<ssh_event_struct, void (*)(ssh_event)>; // TODO@ricab -> cpp
 
     PlainSSHProcess(ssh_session_struct& raw_session,
                     const std::string& cmd,
@@ -68,11 +67,21 @@ public: // but restricted
     ssh_channel borrow_channel(const PrivatePassProvider<PlainSftpSession>::PrivatePass&);
 
 private:
+    struct ChannelDeleter
+    {
+        void operator()(ssh_channel_struct* channel) const noexcept;
+    };
+    using ChannelUPtr = std::unique_ptr<ssh_channel_struct, ChannelDeleter>;
+
     enum class StreamType
     {
         out,
         err
     };
+
+    static ChannelUPtr make_channel(ssh_session raw_session,
+                                    const std::string& cmd,
+                                    ssh_channel_callbacks cb);
 
     void read_exit_code(std::chrono::milliseconds timeout);
     std::string read_stream(StreamType type, int timeout = -1);
