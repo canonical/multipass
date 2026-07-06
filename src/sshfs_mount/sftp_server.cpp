@@ -303,9 +303,9 @@ mp::SftpServer::SftpServer(std::unique_ptr<SSHSession>&& session,
                            const std::string& sshfs_exec_line)
     : ssh_session{std::move(session)},
       sshfs_process{create_sshfs_process(*ssh_session, sshfs_exec_line, source, target)},
-      sftp_server_session{make_sftp_session(*ssh_session,
-                                            static_cast<PlainSSHProcess*>(sshfs_process.get())
-                                                ->release_channel())}, // TODO@rewiressh no cast
+      raw_sftp_server_session{make_sftp_session(*ssh_session,
+                                                static_cast<PlainSSHProcess*>(sshfs_process.get())
+                                                    ->release_channel())}, // TODO@rewiressh no cast
       source_path{MP_FILEOPS.weakly_canonical(source)},
       target_path{fs::path(target).lexically_normal()},
       gid_mappings{std::move(gid_mappings)},
@@ -440,8 +440,10 @@ bool mp::SftpServer::validate_path(const fs::path& current_path, bool follows_sy
         return false;
     }
 
-    auto [source_it, current_it] =
-        std::mismatch(source_path.begin(), source_path.end(), final_path.begin(), final_path.end());
+    auto [source_it, current_it] = std::mismatch(source_path.begin(),
+                                                 source_path.end(),
+                                                 final_path.begin(),
+                                                 final_path.end());
     return source_it == source_path.end();
 }
 
@@ -563,7 +565,7 @@ void mp::SftpServer::run()
     {
         // Wait for data before reading: sftp_get_client_message blocks, bounded by the session
         // timeout, which is far shorter than the idle periods of a quiet mount.
-        const int poll_result = MP_LIBSSH.ssh_channel_poll_timeout(sftp_server_session->channel,
+        const int poll_result = MP_LIBSSH.ssh_channel_poll_timeout(raw_sftp_server_session->channel,
                                                                    keepalive_interval_ms,
                                                                    /* is_stderr = */ 0);
         if (poll_result == 0) // idle: nothing arrived within the interval
@@ -583,7 +585,7 @@ void mp::SftpServer::run()
         // poll_result > 0: bytes available; < 0 (SSH_ERROR/SSH_EOF): peer gone or session broken,
         // handled below exactly like a null message.
         MsgUPtr client_msg{poll_result > 0
-                               ? MP_LIBSSH.sftp_get_client_message(sftp_server_session.get())
+                               ? MP_LIBSSH.sftp_get_client_message(raw_sftp_server_session.get())
                                : nullptr,
                            [](sftp_client_message m) { MP_LIBSSH.sftp_client_message_free(m); }};
         auto msg = client_msg.get();
@@ -625,10 +627,10 @@ void mp::SftpServer::run()
                                                      sshfs_exec_line,
                                                      source_path.string(),
                                                      target_path.generic_string());
-                sftp_server_session =
-                    make_sftp_session(*ssh_session,
-                                      static_cast<PlainSSHProcess*>(sshfs_process.get())
-                                          ->release_channel()); // TODO@rewiressh no cast
+                raw_sftp_server_session = make_sftp_session(
+                    *ssh_session,
+                    static_cast<PlainSSHProcess*>(sshfs_process.get())
+                        ->release_channel()); // TODO@rewiressh no cast
 
                 continue;
             }
@@ -650,14 +652,14 @@ void mp::SftpServer::stop()
 
 int mp::SftpServer::handle_close(sftp_client_message msg)
 {
-    const auto id = MP_LIBSSH.sftp_handle(sftp_server_session.get(), msg->handle);
+    const auto id = MP_LIBSSH.sftp_handle(raw_sftp_server_session.get(), msg->handle);
     if (!open_file_handles.erase(id) && !open_dir_handles.erase(id))
     {
         mpl::trace(category, "{}: bad handle requested", __FUNCTION__);
         return reply_bad_handle(msg, "close");
     }
 
-    MP_LIBSSH.sftp_handle_remove(sftp_server_session.get(), id);
+    MP_LIBSSH.sftp_handle_remove(raw_sftp_server_session.get(), id);
     return reply_ok(msg);
 }
 
@@ -855,7 +857,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
     }
 
     SftpHandleUPtr sftp_handle{
-        MP_LIBSSH.sftp_handle_alloc(sftp_server_session.get(), named_fd.get()),
+        MP_LIBSSH.sftp_handle_alloc(raw_sftp_server_session.get(), named_fd.get()),
         [](ssh_string s) { MP_LIBSSH.ssh_string_free(s); }};
     if (!sftp_handle)
     {
@@ -901,7 +903,7 @@ int mp::SftpServer::handle_opendir(sftp_client_message msg)
     }
 
     SftpHandleUPtr sftp_handle{
-        MP_LIBSSH.sftp_handle_alloc(sftp_server_session.get(), dir_iterator.get()),
+        MP_LIBSSH.sftp_handle_alloc(raw_sftp_server_session.get(), dir_iterator.get()),
         [](ssh_string s) { MP_LIBSSH.ssh_string_free(s); }};
     if (!sftp_handle)
     {
