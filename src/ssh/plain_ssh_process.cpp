@@ -82,23 +82,20 @@ mp::PlainSSHProcess::ChannelUPtr mp::PlainSSHProcess::make_channel(ssh_session r
 
     ChannelUPtr channel{MP_LIBSSH.ssh_channel_new(raw_session)};
     // Add callbacks before traffic is open
-    SSH::throw_on_error(
-        channel,
-        raw_session,
-        fmt::format("[{}] failed to add channel callbacks", category).c_str(),
-        std::bind_front(&Libssh::ssh_add_channel_callbacks, &Libssh::instance()),
-        cb);
-    SSH::throw_on_error(
-        channel,
-        raw_session,
-        fmt::format("[{}] failed to open session channel", category).c_str(),
-        std::bind_front(&Libssh::ssh_channel_open_session, &Libssh::instance()));
-    SSH::throw_on_error(
-        channel,
-        raw_session,
-        fmt::format("[{}] exec request failed", category).c_str(),
-        std::bind_front(&Libssh::ssh_channel_request_exec, &Libssh::instance()),
-        cmd.c_str());
+    SSH::throw_on_error(channel,
+                        raw_session,
+                        fmt::format("[{}] failed to add channel callbacks", category).c_str(),
+                        std::bind_front(&Libssh::ssh_add_channel_callbacks, &Libssh::instance()),
+                        cb);
+    SSH::throw_on_error(channel,
+                        raw_session,
+                        fmt::format("[{}] failed to open session channel", category).c_str(),
+                        std::bind_front(&Libssh::ssh_channel_open_session, &Libssh::instance()));
+    SSH::throw_on_error(channel,
+                        raw_session,
+                        fmt::format("[{}] exec request failed", category).c_str(),
+                        std::bind_front(&Libssh::ssh_channel_request_exec, &Libssh::instance()),
+                        cmd.c_str());
     return channel;
 }
 
