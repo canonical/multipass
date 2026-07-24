@@ -92,7 +92,7 @@ mp::PlainSSHProcess::~PlainSSHProcess()
 ssh_channel_callbacks_struct mp::PlainSSHProcess::make_channel_callbacks()
 {
     ssh_channel_callbacks_struct local_cb{};
-    ssh_callbacks_init(&local_cb);
+    MP_LIBSSH.ssh_callbacks_initialize(&local_cb);
     local_cb.channel_exit_status_function = &PlainSSHProcess::channel_exit_status_cb;
     local_cb.channel_exit_signal_function = &PlainSSHProcess::channel_exit_signal_cb;
     local_cb.channel_eof_function = &PlainSSHProcess::channel_eof_cb;
