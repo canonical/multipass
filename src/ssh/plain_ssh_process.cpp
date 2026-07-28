@@ -38,31 +38,31 @@ namespace
 {
 constexpr auto category = "ssh process";
 
-auto make_channel(ssh_session session, const std::string& cmd, ssh_channel_callbacks cb)
+auto make_channel(ssh_session raw_session, const std::string& cmd, ssh_channel_callbacks cb)
 {
-    if (!MP_LIBSSH.ssh_is_connected(session))
+    if (!MP_LIBSSH.ssh_is_connected(raw_session))
         throw mp::SSHException(fmt::format(
             "unable to create a channel for remote process: '{}', the SSH session is not connected",
             cmd));
 
     mp::PlainSSHProcess::ChannelUPtr channel{
-        MP_LIBSSH.ssh_channel_new(session),
+        MP_LIBSSH.ssh_channel_new(raw_session),
         [](ssh_channel ch) { MP_LIBSSH.ssh_channel_free(ch); }};
     // Add callbacks before traffic is open
     mp::SSH::throw_on_error(
         channel,
-        session,
+        raw_session,
         fmt::format("[{}] failed to add channel callbacks", category).c_str(),
         std::bind_front(&mp::Libssh::ssh_add_channel_callbacks, &mp::Libssh::instance()),
         cb);
     mp::SSH::throw_on_error(
         channel,
-        session,
+        raw_session,
         fmt::format("[{}] failed to open session channel", category).c_str(),
         std::bind_front(&mp::Libssh::ssh_channel_open_session, &mp::Libssh::instance()));
     mp::SSH::throw_on_error(
         channel,
-        session,
+        raw_session,
         fmt::format("[{}] exec request failed", category).c_str(),
         std::bind_front(&mp::Libssh::ssh_channel_request_exec, &mp::Libssh::instance()),
         cmd.c_str());
@@ -70,15 +70,15 @@ auto make_channel(ssh_session session, const std::string& cmd, ssh_channel_callb
 }
 } // namespace
 
-mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& session,
+mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& raw_session,
                                      const std::string& cmd,
                                      std::unique_lock<std::mutex> session_lock)
-    : session_lock{std::move(session_lock)}, // this is held until dtor, exit_code or
-                                             // release_channel
-      session{&session},
+    : session_lock{std::move(session_lock)}, // this is held until dtor, exit_code, borrow_channel,
+                                             // or release_channel
+      raw_session{&raw_session},
       cmd{cmd},
       cb{make_channel_callbacks()},
-      channel{make_channel(this->session, cmd, &cb)}
+      channel{make_channel(this->raw_session, cmd, &cb)}
 {
     assert(this->session_lock.owns_lock());
 }
@@ -271,7 +271,14 @@ std::string mp::PlainSSHProcess::read_stream(StreamType type, int timeout)
     return output.str();
 }
 
-ssh_channel mp::PlainSSHProcess::release_channel()
+ssh_channel mp::PlainSSHProcess::borrow_channel(
+    const PrivatePassProvider<PlainSftpSession>::PrivatePass&)
+{
+    auto local_lock = std::move(session_lock); // released at end; caller gets a non-owning handle
+    return channel.get();
+}
+
+ssh_channel mp::PlainSSHProcess::release_channel() // TODO@sftp remove entirely
 {
     // TODO@vsock: Remove function
     //  released at the end; callers are on their own to ensure thread safety
@@ -280,6 +287,7 @@ ssh_channel mp::PlainSSHProcess::release_channel()
     return channel.get(); // Temporary fix
 }
 
+// TODO@ricab move to anonymous namespace along with EventUPtr
 mp::PlainSSHProcess::EventUPtr mp::PlainSSHProcess::get_event_in_session()
 {
 
@@ -289,9 +297,9 @@ mp::PlainSSHProcess::EventUPtr mp::PlainSSHProcess::get_event_in_session()
     std::optional<std::string> err = std::nullopt;
     if (!event)
         err = "could not allocate a libssh event context";
-    else if (MP_LIBSSH.ssh_event_add_session(event.get(), session) != SSH_OK)
+    else if (MP_LIBSSH.ssh_event_add_session(event.get(), raw_session) != SSH_OK)
     {
-        const auto raw_err = MP_LIBSSH.ssh_get_error(session);
+        const auto raw_err = MP_LIBSSH.ssh_get_error(raw_session);
         err = fmt::format("could not add a libssh event context to the SSH session: {}",
                           raw_err && *raw_err ? raw_err : "no detail");
     }
