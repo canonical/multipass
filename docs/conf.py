@@ -194,6 +194,7 @@ extensions = [
     "sphinx_youtube_links",
     "sphinxcontrib.cairosvgconverter",
     "sphinx.ext.intersphinx",
+    "sphinxcontrib.mermaid",
     "sphinx_sitemap",
     # Project-specific extensions
     "sphinx_structured_toc",
