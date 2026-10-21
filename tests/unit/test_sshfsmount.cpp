@@ -98,7 +98,7 @@ struct SshfsMount : public mp::test::SftpServerTest
 
             for (const auto& expected_cmd : expected_cmds)
             {
-                if (cmd.find(expected_cmd) != std::string::npos)
+                if (cmd.contains(expected_cmd))
                 {
                     invoked = true;
                     callback_mock_engine.push_state(callback_mock_engine.channel_exit_failure);
@@ -140,7 +140,7 @@ struct SshfsMount : public mp::test::SftpServerTest
             cb.closed = false;
             cb.ssh_rc = SSH_AGAIN;
 
-            if (fail_cmd && cmd.find(*fail_cmd) != std::string::npos)
+            if (fail_cmd && cmd.contains(*fail_cmd))
             {
                 if (fail_invoked)
                 {
