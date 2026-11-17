@@ -1581,6 +1581,20 @@ void mp::Daemon::register_async_operation(QFuture<T> future)
     });
 }
 
+namespace
+{
+void start_dns_provider(mp::DnsProvider& dns, const std::string& domain)
+try
+{
+    if (!domain.empty())
+        dns.start(domain);
+}
+catch (const std::exception& e)
+{
+    mpl::warn(category, "Instances will not resolve as <name>.{}: {}", domain, e.what());
+}
+} // namespace
+
 mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     : config{std::move(the_config)},
       vm_instance_specs{
@@ -1618,6 +1632,8 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     {
         mpl::warn(category, "Hypervisor health check failed: {}", e.what());
     }
+
+    start_dns_provider(*config->dns_provider, config->dns_domain);
 
     for (const auto& entry : vm_instance_specs)
     {
