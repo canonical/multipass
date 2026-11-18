@@ -19,8 +19,10 @@
 
 #include "disabled_copy_move.h"
 #include "virtual_machine.h"
+#include "vm_mount.h"
 
 #include <string>
+#include <unordered_map>
 
 #include <boost/json.hpp>
 
@@ -37,6 +39,11 @@ public:
     virtual void persist_state_for(const std::string& name, const VirtualMachine::State& state) = 0;
     virtual void update_metadata_for(const std::string& name,
                                      const boost::json::object& metadata) = 0;
+    // May be called from any thread, including while the instance is being constructed
+    virtual void update_mounts_for(const VirtualMachine& vm,
+                                   const std::unordered_map<std::string, VMMount>& mounts) = 0;
+    virtual std::unordered_map<std::string, VMMount> retrieve_mounts_for(
+        const std::string& name) = 0;
 
 protected:
     VMStatusMonitor() = default;
