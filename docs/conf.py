@@ -200,6 +200,11 @@ extensions = [
     "sphinx_structured_toc",
 ]
 
+# Natural diagram size, used by css/mermaid.css
+# https://github.com/mgaitan/sphinxcontrib-mermaid/blob/2.1.1/README.md#mermaid_init_config
+
+mermaid_init_config = {"startOnLoad": False, "flowchart": {"useMaxWidth": False}}
+
 # Excludes files or directories from processing
 exclude_patterns = [
     "doc-cheat-sheet*",
@@ -211,6 +216,7 @@ exclude_patterns = [
 # Adds custom CSS files, located remotely or in 'html_static_path'.
 html_css_files = [
     "https://assets.ubuntu.com/v1/d86746ef-cookie_banner.css",
+    "css/mermaid.css",
 ]
 
 # Adds custom JavaScript files, located remotely or in 'html_static_path'.
