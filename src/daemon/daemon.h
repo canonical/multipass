@@ -31,7 +31,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -67,7 +66,7 @@ protected:
     void on_restart(const std::string& name) override;
     void persist_state_for(const std::string& name, const VirtualMachine::State& state) override;
     void update_metadata_for(const std::string& name, const boost::json::object& metadata) override;
-    void update_mounts_for(const VirtualMachine& vm,
+    void update_mounts_for(const std::string& name,
                            const std::unordered_map<std::string, VMMount>& mounts) override;
     std::unordered_map<std::string, VMMount> retrieve_mounts_for(const std::string& name) override;
 
@@ -251,10 +250,9 @@ private:
                                    const std::string& target,
                                    const VMMount& mount);
 
-    // Constructors, which run on the daemon thread, may report before registration
-    bool is_current_instance(const std::string& name,
-                             const VirtualMachine* vm,
-                             bool may_be_unregistered) const;
+    void apply_mounts_for(const std::string& name,
+                          const std::unordered_map<std::string, VMMount>& mounts);
+    const VirtualMachine* find_registered_vm(const std::string& name) const;
 
     // These async_* methods need to operate on instance names and look up the VMs again, lest they
     // be gone or moved.
@@ -348,7 +346,5 @@ private:
     std::unordered_set<std::string> user_authorized_bridges;
 
     std::atomic<size_t> pending_async_operations{0};
-    std::atomic<std::uint64_t> next_mount_report_revision{0};
-    std::unordered_map<std::string, std::uint64_t> applied_mount_report_revisions;
 };
 } // namespace multipass
