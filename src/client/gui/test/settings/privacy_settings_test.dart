@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:multipass_gui/l10n/app_localizations.dart';
 import 'package:multipass_gui/l10n/app_localizations_en.dart';
 import 'package:multipass_gui/settings/privacy_settings.dart';
+import 'package:multipass_gui/settings/settings.dart';
 
 final _l10n = AppLocalizationsEn();
 
@@ -29,7 +30,7 @@ void main() {
 
     expect(container.read(telemetryConsentProvider), isNull);
     expect(find.text(_l10n.privacyTelemetrySelectOption), findsOneWidget);
-  });
+  }, skip: !insightsFeatureEnabled);
 
   testWidgets('selecting options sets consent', (tester) async {
     final container = await pump(tester);
@@ -47,5 +48,5 @@ void main() {
     await tester.tap(find.text(_l10n.privacyTelemetryOff).last);
     await tester.pumpAndSettle();
     expect(container.read(telemetryConsentProvider), isFalse);
-  });
+  }, skip: !insightsFeatureEnabled);
 }
