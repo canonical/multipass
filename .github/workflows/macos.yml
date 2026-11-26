@@ -461,7 +461,7 @@ jobs:
     if: needs.PublishMacOSPackage.outputs.macos-pkg-url != ''
     permissions:
       contents: read
-      actions: read
+      actions: write
       checks:  write
     secrets: inherit
     needs:
