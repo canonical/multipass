@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:collection/collection.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:two_dimensional_scrollables/two_dimensional_scrollables.dart';
 
@@ -51,6 +52,7 @@ class _TableState<T> extends State<Table<T>> {
   final horizontal = ScrollController();
   final vertical = ScrollController();
   var isResizingColumn = 0;
+  double resizeDragStartX = 0;
   bool sortAscending = false;
   TableHeader<T>? sortHeader;
 
@@ -75,6 +77,7 @@ class _TableState<T> extends State<Table<T>> {
       onEnter: (_) => setState(() => isResizingColumn++),
       onExit: (_) => setState(() => isResizingColumn--),
       child: GestureDetector(
+        dragStartBehavior: DragStartBehavior.down,
         child: Container(
           width: 10,
           margin: const EdgeInsets.symmetric(vertical: 10),
@@ -83,11 +86,14 @@ class _TableState<T> extends State<Table<T>> {
             border: Border(right: borderSide),
           ),
         ),
-        onHorizontalDragStart: (_) => setState(() => isResizingColumn++),
+        onHorizontalDragStart: (d) => setState(() {
+          resizeDragStartX = d.localPosition.dx;
+          isResizingColumn++;
+        }),
         onHorizontalDragUpdate: (d) => setState(() {
           header.width = max(
             header.minWidth,
-            header._oldWidth + d.localPosition.dx,
+            header._oldWidth + d.localPosition.dx - resizeDragStartX,
           );
         }),
         onHorizontalDragEnd: (_) => setState(() {
