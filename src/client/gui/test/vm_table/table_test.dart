@@ -173,4 +173,44 @@ void main() {
       expect(find.byType(Icon), findsNothing);
     });
   });
+
+  group('Table column resizing', () {
+    final resizeHandle = find.byWidgetPredicate(
+      (w) => w is GestureDetector && w.onHorizontalDragUpdate != null,
+    );
+
+    testWidgets('dragging the handle resizes the column by the drag distance',
+        (tester) async {
+      final header = nameHeader();
+      await tester.pumpWidget(buildWidget([header]));
+
+      await tester.drag(resizeHandle, const Offset(50, 0));
+      await tester.pump();
+
+      expect(header.width, 170);
+    });
+
+    testWidgets('consecutive drags accumulate', (tester) async {
+      final header = nameHeader();
+      await tester.pumpWidget(buildWidget([header]));
+
+      await tester.drag(resizeHandle, const Offset(50, 0));
+      await tester.pump();
+      await tester.drag(resizeHandle, const Offset(-30, 0));
+      await tester.pump();
+
+      expect(header.width, 140);
+    });
+
+    testWidgets('does not shrink the column below its minimum width',
+        (tester) async {
+      final header = nameHeader();
+      await tester.pumpWidget(buildWidget([header]));
+
+      await tester.drag(resizeHandle, const Offset(-500, 0));
+      await tester.pump();
+
+      expect(header.width, header.minWidth);
+    });
+  });
 }
