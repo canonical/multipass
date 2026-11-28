@@ -145,5 +145,32 @@ void main() {
       final lastDataRow = tester.getTopLeft(find.text('apple')).dy;
       expect(lastDataRow, lessThan(tester.getTopLeft(find.text('Total')).dy));
     });
+
+    testWidgets(
+        'keeps sorting the same column when a preceding column is hidden',
+        (tester) async {
+      final name = nameHeader();
+      final static = staticHeader();
+      await tester.pumpWidget(buildWidget([lengthHeader(), name, static]));
+      await tapHeader(tester, 'Name');
+
+      await tester.pumpWidget(buildWidget([name, static]));
+
+      expect(renderedOrder(tester), ['apple', 'banana', 'kiwi']);
+      expect(arrowIn('Name'), findsOneWidget);
+      expect(arrowIn('Static'), findsNothing);
+    });
+
+    testWidgets('stops sorting when the sorted column is hidden',
+        (tester) async {
+      final name = nameHeader();
+      await tester.pumpWidget(buildWidget([lengthHeader(), name]));
+      await tapHeader(tester, 'Length');
+
+      await tester.pumpWidget(buildWidget([name]));
+
+      expect(renderedOrder(tester), fruits);
+      expect(find.byType(Icon), findsNothing);
+    });
   });
 }

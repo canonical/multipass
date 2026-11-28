@@ -52,7 +52,7 @@ class _TableState<T> extends State<Table<T>> {
   final vertical = ScrollController();
   var isResizingColumn = 0;
   bool sortAscending = false;
-  int? sortIndex;
+  TableHeader<T>? sortHeader;
 
   static const borderSide = BorderSide(color: Colors.grey, width: 0.5);
 
@@ -70,7 +70,7 @@ class _TableState<T> extends State<Table<T>> {
     );
   }
 
-  Widget buildHeader(int index, TableHeader<T> header) {
+  Widget buildHeader(TableHeader<T> header) {
     final resizeHandle = MouseRegion(
       onEnter: (_) => setState(() => isResizingColumn++),
       onExit: (_) => setState(() => isResizingColumn--),
@@ -100,7 +100,7 @@ class _TableState<T> extends State<Table<T>> {
     final title = Stack(
       children: [
         Positioned.fill(child: header.childBuilder(header.name)),
-        if (index == sortIndex)
+        if (header == sortHeader)
           Align(
             alignment: Alignment.centerRight,
             child: sortAscending
@@ -112,12 +112,12 @@ class _TableState<T> extends State<Table<T>> {
 
     setSorting() {
       setState(() {
-        if (sortIndex == index && !sortAscending) {
+        if (sortHeader == header && !sortAscending) {
           sortAscending = false;
-          sortIndex = null;
+          sortHeader = null;
         } else {
-          sortAscending = sortIndex == index ? !sortAscending : true;
-          sortIndex = index;
+          sortAscending = sortHeader == header ? !sortAscending : true;
+          sortHeader = header;
         }
       });
     }
@@ -146,16 +146,17 @@ class _TableState<T> extends State<Table<T>> {
   @override
   Widget build(BuildContext context) {
     Iterable<T> data = widget.data;
-    final sortKey = widget.headers
-        .elementAtOrNull(sortIndex ?? widget.headers.length)
-        ?.sortKey;
+    // Track the sorted column by identity so sorting follows it when other
+    // columns are hidden or shown.
+    final sortKey =
+        widget.headers.contains(sortHeader) ? sortHeader!.sortKey : null;
     if (sortKey != null) {
       final sortedData = data.sortedBy(sortKey);
       data = sortAscending ? sortedData : sortedData.reversed;
     }
 
     final headerCells = [
-      for (final (i, header) in widget.headers.indexed) buildHeader(i, header),
+      for (final header in widget.headers) buildHeader(header),
     ];
     final cells = [
       headerCells,
