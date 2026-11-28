@@ -68,11 +68,11 @@ class HeaderSelection extends StatelessWidget {
         );
       }).toList(),
       child: Container(
-        width: 120,
-        height: 42,
+        constraints: const BoxConstraints(minWidth: 120, minHeight: 42),
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(border: Border.all(color: Colors.grey)),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             SvgPicture.asset(
