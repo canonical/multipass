@@ -1583,7 +1583,8 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
       daemon_rpc{config->server_address,
                  *config->cert_provider,
                  config->client_cert_store.get(),
-                 config->logger},
+                 config->logger,
+                 *config->telemetry_service},
       instance_mod_handler{register_instance_mod(
           vm_instance_specs,
           operative_instances,

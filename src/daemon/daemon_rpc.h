@@ -22,6 +22,7 @@
 #include <multipass/disabled_copy_move.h>
 #include <multipass/logging/multiplexing_logger.h>
 #include <multipass/rpc/multipass.grpc.pb.h>
+#include <multipass/telemetry/telemetry_service.h>
 
 #include <grpcpp/grpcpp.h>
 
@@ -57,7 +58,8 @@ public:
     DaemonRpc(const std::string& server_address,
               const CertProvider& cert_provider,
               CertStore* client_cert_store,
-              std::shared_ptr<logging::MultiplexingLogger> logger);
+              std::shared_ptr<logging::MultiplexingLogger> logger,
+              const TelemetryService& telemetry_service);
 
     std::future<void> shutdown();
 
@@ -160,11 +162,15 @@ private:
                                          const std::string& client_cert,
                                          grpc::ServerReaderWriterInterface<T, U>* server);
 
+    template <typename Handler>
+    grpc::Status verify_client_and_handle_unary(grpc::ServerContext* context, Handler&& handler);
+
     const std::string server_address;
     const std::unique_ptr<grpc::Server> server;
     const ServerSocketType server_socket_type;
     CertStore* client_cert_store;
     std::shared_ptr<logging::MultiplexingLogger> logger;
+    const TelemetryService& telemetry_service;
 
 protected:
     grpc::Status create(grpc::ServerContext* context,
@@ -237,5 +243,15 @@ protected:
     grpc::Status zones_state(
         grpc::ServerContext* context,
         grpc::ServerReaderWriter<ZonesStateReply, ZonesStateRequest>* server) override;
+    grpc::Status get_telemetry_consent(grpc::ServerContext* context,
+                                       const GetTelemetryConsentRequest* request,
+                                       GetTelemetryConsentReply* reply) override;
+    grpc::Status set_telemetry_consent(grpc::ServerContext* context,
+                                       const SetTelemetryConsentRequest* request,
+                                       SetTelemetryConsentReply* reply) override;
+    grpc::Status preview_telemetry(grpc::ServerContext* context,
+                                   const PreviewTelemetryRequest* request,
+                                   PreviewTelemetryReply* reply) override;
 };
+
 } // namespace multipass

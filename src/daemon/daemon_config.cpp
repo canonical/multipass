@@ -31,6 +31,7 @@
 #include <multipass/ssl_cert_provider.h>
 #include <multipass/standard_paths.h>
 #include <multipass/stub_availability_zone_manager.h>
+#include <multipass/telemetry/in_memory_telemetry_consent_store.h>
 #include <multipass/utils.h>
 #include <multipass/utils/permission_utils.h>
 
@@ -144,6 +145,9 @@ std::unique_ptr<const mp::DaemonConfig> mp::DaemonConfigBuilder::build()
                                  data_directory.toStdString()))
                        : std::unique_ptr<AvailabilityZoneManager>(
                              std::make_unique<StubAvailabilityZoneManager>());
+    if (telemetry_service == nullptr)
+        telemetry_service = std::make_unique<TelemetryService>(
+            std::make_unique<InMemoryTelemetryConsentStore>());
     if (factory == nullptr)
         factory = platform::vm_backend(data_directory, *az_manager);
     if (update_prompt == nullptr)
@@ -243,6 +247,7 @@ std::unique_ptr<const mp::DaemonConfig> mp::DaemonConfigBuilder::build()
                          .logger = multiplexing_logger,
                          .network_proxy = std::move(network_proxy),
                          .az_manager = std::move(az_manager),
+                         .telemetry_service = std::move(telemetry_service),
                          .cache_directory = cache_directory,
                          .data_directory = data_directory,
                          .server_address = server_address,

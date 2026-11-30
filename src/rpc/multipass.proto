@@ -50,6 +50,9 @@ service Rpc {
     rpc wait_ready (stream WaitReadyRequest) returns (stream WaitReadyReply);
     rpc zones (stream ZonesRequest) returns (stream ZonesReply);
     rpc zones_state (stream ZonesStateRequest) returns (stream ZonesStateReply);
+    rpc get_telemetry_consent (GetTelemetryConsentRequest) returns (GetTelemetryConsentReply);
+    rpc set_telemetry_consent (SetTelemetryConsentRequest) returns (SetTelemetryConsentReply);
+    rpc preview_telemetry (PreviewTelemetryRequest) returns (PreviewTelemetryReply);
 }
 
 message LaunchRequest {
@@ -641,4 +644,30 @@ message ZonesStateRequest {
 
 message ZonesStateReply {
     string log_line = 1;
+}
+
+message GetTelemetryConsentRequest {
+}
+
+message GetTelemetryConsentReply {
+    enum Consent {
+        UNKNOWN = 0;
+        ALLOWED = 1;
+        DENIED = 2;
+    }
+    Consent consent = 1;
+}
+
+message SetTelemetryConsentRequest {
+    bool consent = 1;
+}
+
+message SetTelemetryConsentReply {
+}
+
+message PreviewTelemetryRequest {
+}
+
+message PreviewTelemetryReply {
+    string preview = 1;
 }

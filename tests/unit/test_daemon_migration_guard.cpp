@@ -118,7 +118,8 @@ struct TestDaemonRpcMigrationGuard : public TestDaemonMigrationGuard
         rpc = std::make_unique<mp::DaemonRpc>(rpc_config.server_address,
                                               *rpc_config.cert_provider,
                                               rpc_config.client_cert_store.get(),
-                                              rpc_config.logger);
+                                              rpc_config.logger,
+                                              *rpc_config.telemetry_service);
         daemon->connect_rpc(*rpc);
     }
 

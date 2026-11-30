@@ -156,6 +156,7 @@ add_executable(multipass_cpp_tests
   test_with_mocked_bin_path.cpp
   test_xz_image_decoder.cpp
   test_yaml_node_utils.cpp
+  telemetry/test_telemetry_integration.cpp
 )
 
 # TODO hyperv migration, remove
@@ -195,6 +196,7 @@ target_link_libraries(multipass_cpp_tests
   ssh_test
   ssh_client_test
   sshfs_mount_test
+  telemetry
   utils_test
   xz_image_decoder
   # 3rd-party

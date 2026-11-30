@@ -70,6 +70,7 @@ target_link_libraries(daemon
   settings
   ssh
   sshfs_mount
+  telemetry
   ui_wording
   utils
   Qt6::Core

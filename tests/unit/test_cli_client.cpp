@@ -38,6 +38,7 @@
 #include "stub_cert_store.h"
 #include "stub_logger.h"
 #include "stub_terminal.h"
+#include "telemetry/mock_telemetry_service.h"
 
 #include <src/client/cli/client.h>
 #include <src/client/cli/cmd/remote_settings_handler.h>
@@ -466,14 +467,15 @@ struct Client : public Test
     const mpt::MockUtils* mock_utils = utils_attr.first;
 
     mpt::StubCertStore cert_store;
+    NiceMock<mpt::MockTelemetryService> telemetry_service;
 
-    StrictMock<MockDaemonRpc> mock_daemon{
-        server_address,
-        *daemon_cert_provider,
-        &cert_store,
-        std::make_shared<multipass::logging::MultiplexingLogger>(
-            std::make_unique<mpt::StubLogger>())}; // strict to fail on unexpected calls and play
-                                                   // well with sharing
+    // strict to fail on unexpected calls and play well with sharing
+    StrictMock<MockDaemonRpc> mock_daemon{server_address,
+                                          *daemon_cert_provider,
+                                          &cert_store,
+                                          std::make_shared<multipass::logging::MultiplexingLogger>(
+                                              std::make_unique<mpt::StubLogger>()),
+                                          telemetry_service};
     mpt::MockSettings::GuardedMock mock_settings_injection = mpt::MockSettings::inject();
     mpt::MockSettings& mock_settings = *mock_settings_injection.first;
     inline static std::stringstream

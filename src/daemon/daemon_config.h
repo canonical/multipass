@@ -28,6 +28,7 @@
 #include <multipass/path.h>
 #include <multipass/rpc/multipass.grpc.pb.h>
 #include <multipass/ssh/ssh_key_provider.h>
+#include <multipass/telemetry/telemetry_service.h>
 #include <multipass/update_prompt.h>
 #include <multipass/url_downloader.h>
 #include <multipass/virtual_machine_factory.h>
@@ -35,11 +36,14 @@
 
 #include <QNetworkProxy>
 
+#include <chrono>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace multipass
 {
+
 struct DaemonConfig
 {
     ~DaemonConfig();
@@ -55,6 +59,7 @@ struct DaemonConfig
     const std::shared_ptr<logging::MultiplexingLogger> logger;
     const std::unique_ptr<QNetworkProxy> network_proxy;
     const AvailabilityZoneManager::UPtr az_manager;
+    const std::unique_ptr<TelemetryService> telemetry_service;
     const multipass::Path cache_directory;
     const multipass::Path data_directory;
     const std::string server_address;
@@ -76,6 +81,7 @@ struct DaemonConfigBuilder
     std::unique_ptr<logging::Logger> logger;
     std::unique_ptr<QNetworkProxy> network_proxy;
     AvailabilityZoneManager::UPtr az_manager;
+    std::unique_ptr<TelemetryService> telemetry_service;
     multipass::Path cache_directory;
     multipass::Path data_directory;
     std::string server_address;
@@ -86,4 +92,5 @@ struct DaemonConfigBuilder
 
     std::unique_ptr<const DaemonConfig> build();
 };
+
 } // namespace multipass

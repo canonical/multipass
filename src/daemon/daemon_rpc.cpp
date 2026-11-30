@@ -150,12 +150,14 @@ void accept_cert(mp::CertStore* client_cert_store,
 mp::DaemonRpc::DaemonRpc(const std::string& server_address,
                          const CertProvider& cert_provider,
                          CertStore* client_cert_store,
-                         std::shared_ptr<logging::MultiplexingLogger> logger)
+                         std::shared_ptr<logging::MultiplexingLogger> logger,
+                         const TelemetryService& telemetry_service)
     : server_address{server_address},
       server{make_server(server_address, cert_provider, this)},
       server_socket_type{server_socket_type_for(server_address)},
       client_cert_store{client_cert_store},
-      logger(logger)
+      logger(logger),
+      telemetry_service{telemetry_service}
 {
     handle_socket_restrictions(server_address, client_cert_store->empty());
 
@@ -213,6 +215,26 @@ MP_DEFINE_RPC_HANDLER(zones_state, on_zones_state, ZonesState)
 
 #undef MP_DEFINE_RPC_HANDLER
 
+template <typename Handler>
+grpc::Status mp::DaemonRpc::verify_client_and_handle_unary(grpc::ServerContext* context,
+                                                           Handler&& handler)
+try
+{
+    if (!client_cert_store->verify_cert(client_cert_from(context)))
+    {
+        return grpc::Status{grpc::StatusCode::UNAUTHENTICATED, ""};
+    }
+
+    handler();
+
+    return grpc::Status::OK;
+}
+catch (const std::exception& e)
+{
+    logging::error(category, "Failed to handle request: {}", e.what());
+    return grpc::Status{grpc::StatusCode::FAILED_PRECONDITION, e.what(), ""};
+}
+
 grpc::Status mp::DaemonRpc::ping(grpc::ServerContext* context,
                                  const PingRequest* /*request*/,
                                  PingReply* /*server*/)
@@ -253,6 +275,37 @@ grpc::Status mp::DaemonRpc::authenticate(
     }
 
     return status;
+}
+
+grpc::Status mp::DaemonRpc::get_telemetry_consent(grpc::ServerContext* context,
+                                                  const GetTelemetryConsentRequest*,
+                                                  GetTelemetryConsentReply* reply)
+{
+    return verify_client_and_handle_unary(context, [this, reply] {
+        const auto consent = telemetry_service.get_consent();
+        reply->set_consent(!consent.has_value()
+                               ? GetTelemetryConsentReply::UNKNOWN
+                               : (consent.value() ? GetTelemetryConsentReply::ALLOWED
+                                                  : GetTelemetryConsentReply::DENIED));
+    });
+}
+
+grpc::Status mp::DaemonRpc::set_telemetry_consent(grpc::ServerContext* context,
+                                                  const SetTelemetryConsentRequest* request,
+                                                  SetTelemetryConsentReply*)
+{
+    return verify_client_and_handle_unary(context, [this, request] {
+        telemetry_service.set_consent(request->consent());
+    });
+}
+
+grpc::Status mp::DaemonRpc::preview_telemetry(grpc::ServerContext* context,
+                                              const PreviewTelemetryRequest*,
+                                              PreviewTelemetryReply* reply)
+{
+    return verify_client_and_handle_unary(context, [this, reply] {
+        reply->set_preview(telemetry_service.preview());
+    });
 }
 
 template <typename T, typename U, typename OperationSignal>

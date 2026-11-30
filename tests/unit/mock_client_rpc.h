@@ -48,12 +48,28 @@ class MockRpcStub : public multipass::Rpc::StubInterface
 public:
     MockRpcStub() = default;
 
-    MOCK_METHOD(grpc::Status,
-                ping,
-                (grpc::ClientContext * context,
-                 const multipass::PingRequest& request,
-                 multipass::PingReply* response),
-                (override));
+#define UNARY_METHOD_MOCK(method, RequestType, ReplyType)                                          \
+    MOCK_METHOD(grpc::Status,                                                                      \
+                method,                                                                            \
+                (grpc::ClientContext * context, const RequestType& request, ReplyType* response),  \
+                (override));                                                                       \
+    MOCK_METHOD(                                                                                   \
+        grpc::ClientAsyncResponseReaderInterface<ReplyType>*,                                      \
+        Async##method##Raw,                                                                        \
+        (grpc::ClientContext * context, const RequestType& request, grpc::CompletionQueue* cq),    \
+        (override));                                                                               \
+    MOCK_METHOD(                                                                                   \
+        grpc::ClientAsyncResponseReaderInterface<ReplyType>*,                                      \
+        PrepareAsync##method##Raw,                                                                 \
+        (grpc::ClientContext * context, const RequestType& request, grpc::CompletionQueue* cq),    \
+        (override));
+
+    UNARY_METHOD_MOCK(ping, PingRequest, PingReply)
+    UNARY_METHOD_MOCK(get_telemetry_consent, GetTelemetryConsentRequest, GetTelemetryConsentReply)
+    UNARY_METHOD_MOCK(set_telemetry_consent, SetTelemetryConsentRequest, SetTelemetryConsentReply)
+    UNARY_METHOD_MOCK(preview_telemetry, PreviewTelemetryRequest, PreviewTelemetryReply)
+
+#undef UNARY_METHOD_MOCK
 
     // originally private
     // NB: we're sort of relying on gRPC implementation here... but it's only for tests and we can
@@ -206,18 +222,6 @@ public:
         PrepareAsyncmountRaw,
         (grpc::ClientContext * context, grpc::CompletionQueue* cq),
         (override));
-    MOCK_METHOD(grpc::ClientAsyncResponseReaderInterface<multipass::PingReply>*,
-                AsyncpingRaw,
-                (grpc::ClientContext * context,
-                 const multipass::PingRequest& request,
-                 grpc::CompletionQueue* cq),
-                (override));
-    MOCK_METHOD(grpc::ClientAsyncResponseReaderInterface<multipass::PingReply>*,
-                PrepareAsyncpingRaw,
-                (grpc::ClientContext * context,
-                 const multipass::PingRequest& request,
-                 grpc::CompletionQueue* cq),
-                (override));
     MOCK_METHOD(
         (grpc::ClientReaderWriterInterface<multipass::RecoverRequest, multipass::RecoverReply>*),
         recoverRaw,
@@ -515,4 +519,5 @@ public:
                 (grpc::ClientContext * context, grpc::CompletionQueue* cq),
                 (override));
 };
+
 } // namespace multipass::test
