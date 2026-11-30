@@ -285,7 +285,7 @@ QString mp::platform::Platform::path_to_qstr(const std::filesystem::path& path) 
     return QString::fromStdString(path.generic_string());
 }
 
-std::optional<QString> mp::platform::Platform::convert_uri_to_path__deprecated(
+std::optional<QString> mp::platform::Platform::convert_uri_to_path_deprecated(
     const QString& uri) const
 {
     return uri.startsWith("file://") ? std::make_optional(uri.sliced(7)) : std::nullopt;

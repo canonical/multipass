@@ -290,7 +290,7 @@ mp::ParseCode cmd::Launch::parse_args(mp::ArgParser* parser)
     {
         auto remote_image_name = parser->positionalArguments().first();
 
-        const auto path = MP_PLATFORM.convert_uri_to_path__deprecated(remote_image_name);
+        const auto path = MP_PLATFORM.convert_uri_to_path_deprecated(remote_image_name);
         if (path.has_value())
         {
             // Convert to absolute because the daemon doesn't know where the client is being
