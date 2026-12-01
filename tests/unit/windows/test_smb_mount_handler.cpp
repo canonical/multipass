@@ -62,7 +62,7 @@ struct SmbMountHandlerTest : public ::Test
     SmbMountHandlerTest()
     {
         EXPECT_CALL(file_ops, status)
-            .WillOnce(
+            .WillRepeatedly(
                 Return(mp::fs::file_status{mp::fs::file_type::directory, mp::fs::perms::all}));
         EXPECT_CALL(utils, make_dir(_, QString{"enc-keys"}, _)).WillOnce(Return("enc-keys"));
         EXPECT_CALL(platform, get_username).WillOnce(Return(username));

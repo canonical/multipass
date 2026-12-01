@@ -36,7 +36,7 @@ namespace multipass
 // Owns an instance's mount specs together with their handlers.
 //
 // All mount operations and report() calls are serialized per VM via op_mutex, which owns the
-// handler map and guarantees that reports arrive in order.
+// mount entries and guarantees that reports arrive in order.
 // specs_mutex protects only published_specs and activation_errors, and is never held during
 // handler creation, activation, deactivation, destruction, or report(), so specs(), errors(),
 // and empty() do not block on slow mounts or persistence and always reflect the last published
@@ -53,8 +53,8 @@ public:
 
     VirtualMachineMounts(std::string vm_name, HandlerFactory make_handler, Reporter report);
 
-    // Initial population: creates handlers for the given specs (expects empty), dropping (with a
-    // warning) those that cannot be created. Reports only if something was dropped.
+    // Initial population: creates handlers for the given specs (expects empty). Mounts whose
+    // handlers cannot be created are kept with a recorded error and retried on activate_all().
     void load(const VMMountMap& specs);
 
     // Replaces the current mounts with the given specs, keeping handlers whose spec is unchanged.
@@ -75,9 +75,14 @@ public:
     bool empty() const;
 
 private:
-    using HandlerMap = std::unordered_map<std::string, MountHandler::UPtr>;
+    struct Entry
+    {
+        VMMount spec;
+        MountHandler::UPtr handler; // null if creation failed; retried by activate_all()
+    };
+    using EntryMap = std::unordered_map<std::string, Entry>;
 
-    std::size_t retire_obsolete_handlers(const VMMountMap& specs);
+    std::size_t retire_obsolete_entries(const VMMountMap& specs);
     std::size_t populate(const VMMountMap& specs);
     void publish(bool notify = true);
 
@@ -85,9 +90,9 @@ private:
     const HandlerFactory make_handler;
     const Reporter report;
 
-    // Serializes all mount operations per VM and owns handlers; always acquired before specs_mutex.
+    // Serializes all mount operations per VM and owns entries; always acquired before specs_mutex.
     std::mutex op_mutex;
-    HandlerMap handlers;
+    EntryMap entries;
     mutable std::mutex specs_mutex;
     VMMountMap published_specs;
     std::unordered_map<std::string, std::string> activation_errors; // guarded by specs_mutex
