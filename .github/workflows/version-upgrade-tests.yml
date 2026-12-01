@@ -41,6 +41,11 @@ on:
         description: "Extra arguments appended to both pytest invocations"
         required: false
         default: ""
+      shards:
+        type: number
+        description: "Number of parallel runners to split the suite across"
+        required: false
+        default: 4
   workflow_dispatch:
     inputs: *inputs
 
@@ -55,7 +60,7 @@ env:
   BACKEND_DRIVER: ${{ inputs['backend-driver'] }}
   PYTEST_EXTRA_ARGS: ${{ inputs['pytest-extra-args'] }}
   MANIFEST: reports/upgrade-manifest.json
-  SPLITS: 4
+  SPLITS: ${{ inputs.shards }}
   # Also spelled out in the test-durations.yml calls, where `env` is unavailable.
   DURATIONS_KEY: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
 
@@ -66,18 +71,34 @@ jobs:
       mode: restore
       durations-key: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
 
+  # `env` is unavailable in `strategy`, so expand SPLITS into the shard list here.
+  GetShards:
+    runs-on: ubuntu-slim
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+    steps:
+      - id: shards
+        run: |
+          if ! [[ ${SPLITS} =~ ^[1-9][0-9]*$ ]]; then
+            echo "shards must be a positive integer, got '${SPLITS}'" >&2
+            exit 1
+          fi
+          echo "shards=[$(seq -s, 1 "${SPLITS}")]" >> "$GITHUB_OUTPUT"
+
   upgrade-tests:
-    name: Upgrade ${{ inputs['from-snap-channel'] }} -> ${{ inputs['to-snap-channel'] }} (Snap) [${{ matrix.shard }}/4]
-    needs: PrepareDurations
+    name: Upgrade ${{ inputs['from-snap-channel'] }} -> ${{ inputs['to-snap-channel'] }} (Snap) [${{ matrix.shard }}/${{ strategy.job-total }}]
+    needs: [PrepareDurations, GetShards]
     runs-on: ubuntu-latest
+    # Only failing shards set this, so the shared value is `true` if any failed.
+    outputs:
+      phase-failed: ${{ steps.status.outputs.phase-failed }}
     concurrency:
       group: upgrade-tests-${{ github.workflow }}-${{ github.head_ref || github.run_id }}-${{ matrix.shard }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
-        # Keep in sync with env.SPLITS (env is not available here).
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.GetShards.outputs.shards) }}
     env:
       SHARD: ${{ matrix.shard }}
     steps:
@@ -203,7 +224,7 @@ jobs:
         if: (success() || failure()) && steps.seed.outputs.empty != 'true'
         uses: dorny/test-reporter@v3
         with:
-          name: Upgrade seed results (X=${{ inputs['from-snap-channel'] }}) [${{ matrix.shard }}/4]
+          name: Upgrade seed results (X=${{ inputs['from-snap-channel'] }}) [${{ matrix.shard }}/${{ env.SPLITS }}]
           path: reports/junit-seed.xml
           reporter: java-junit
           fail-on-error: false
@@ -212,7 +233,7 @@ jobs:
         if: (success() || failure()) && steps.seed.outputs.empty != 'true'
         uses: dorny/test-reporter@v3
         with:
-          name: Upgrade verify results (Y=${{ inputs['to-snap-channel'] }}) [${{ matrix.shard }}/4]
+          name: Upgrade verify results (Y=${{ inputs['to-snap-channel'] }}) [${{ matrix.shard }}/${{ env.SPLITS }}]
           path: reports/junit-verify.xml
           reporter: java-junit
           fail-on-error: false
@@ -226,10 +247,19 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      # The phases never fail the job (see README), so flag their failure for
+      # SaveDurations to skip this run's timings.
+      - name: Record phase failure
+        id: status
+        if: ${{ always() && (steps.seed.outputs.seed-exit != '' || steps.verify.outputs.verify-exit != '') }}
+        run: echo "phase-failed=true" >> "$GITHUB_OUTPUT"
+
   SaveDurations:
     name: Save upgrade test durations
     needs: upgrade-tests
-    if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' }}
+    # Upgrade regressions are non-blocking, so skip rather than fail on them; the
+    # merge below still rejects missing timings from otherwise passing runs.
+    if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && needs.upgrade-tests.outputs.phase-failed != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download test durations
