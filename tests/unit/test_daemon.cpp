@@ -67,6 +67,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <ostream>
@@ -461,15 +462,10 @@ TEST_F(Daemon, ensureThatOnRestartFutureCompletes)
     EXPECT_CALL(*mock_vm, start).Times(1);
 
     mp::Signal sig;
-    // set_running() is called by the finished() handler of the future. If it's called, then
-    // everything's ok.
-    EXPECT_CALL(*mock_vm, set_running).WillOnce([&sig] {
-        // Ensure that set_running is delayed until daemon's destructor call.
-        sig.wait();
-        // Wait a bit to ensure that daemon's destructor has been run
-        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    EXPECT_CALL(*mock_vm, set_running).Times(1);
+    EXPECT_CALL(*mock_vm, wait_until_ssh_up).WillOnce([&sig](auto) {
+        EXPECT_TRUE(sig.wait_for(std::chrono::seconds{5}));
     });
-    EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_factory, create_virtual_machine).WillOnce(Return(std::move(mock_vm)));
 
     {

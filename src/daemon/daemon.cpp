@@ -4741,6 +4741,7 @@ void mp::Daemon::snapshot_restart_vm(
                           auto status = mp::grpc_status_for_readiness<SnapshotReply>(
                               future.result(),
                               std::string());
+
                           if (!status.ok())
                               reply.set_warnings(status.error_message());
                       }
