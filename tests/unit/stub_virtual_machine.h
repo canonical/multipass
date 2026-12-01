@@ -183,6 +183,11 @@ struct StubVirtualMachine final : public VirtualMachine
         return {};
     }
 
+    std::unordered_map<std::string, std::string> get_mount_errors() const override
+    {
+        return {};
+    }
+
     void add_mount(const std::string&, const VMMount&, ServerVariant) override
     {
     }

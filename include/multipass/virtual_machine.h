@@ -116,6 +116,7 @@ public:
     virtual std::unique_ptr<MountHandler> make_native_mount_handler(const std::string& target,
                                                                     const VMMount& mount) = 0;
     [[nodiscard]] virtual VMMountMap get_mounts() const = 0;
+    [[nodiscard]] virtual std::unordered_map<std::string, std::string> get_mount_errors() const = 0;
 
     // The instance owns its mounts and reports every change through
     // VMStatusMonitor::update_mounts_for.

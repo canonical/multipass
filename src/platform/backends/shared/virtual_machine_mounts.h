@@ -37,9 +37,10 @@ namespace multipass
 //
 // All mount operations and report() calls are serialized per VM via op_mutex, which owns the
 // handler map and guarantees that reports arrive in order.
-// specs_mutex protects only published_specs reads and swaps, and is never held during handler
-// creation, activation, deactivation, destruction, or report(), so specs() and empty() do not
-// block on slow mounts or persistence and always reflect the last published state.
+// specs_mutex protects only published_specs and activation_errors, and is never held during
+// handler creation, activation, deactivation, destruction, or report(), so specs(), errors(),
+// and empty() do not block on slow mounts or persistence and always reflect the last published
+// state.
 // Callers are expected to coordinate instance start/stop transitions against add() so that
 // activate does not race activate_all() or stop_all().
 class VirtualMachineMounts : private DisabledCopyMove
@@ -70,6 +71,7 @@ public:
     void stop_all();
 
     VMMountMap specs() const;
+    std::unordered_map<std::string, std::string> errors() const;
     bool empty() const;
 
 private:
@@ -88,5 +90,6 @@ private:
     HandlerMap handlers;
     mutable std::mutex specs_mutex;
     VMMountMap published_specs;
+    std::unordered_map<std::string, std::string> activation_errors; // guarded by specs_mutex
 };
 } // namespace multipass

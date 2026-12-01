@@ -222,10 +222,11 @@ void generate_instance_details(Dest&& dest, const mp::DetailedInfoItem& item)
         if (mount != mount_paths.cbegin())
             fmt::format_to(dest, "{:<16}", "");
         fmt::format_to(dest,
-                       "{:{}} => {}\n",
+                       "{:{}} => {}{}\n",
                        mount->source_path(),
                        item.mount_info().longest_path_len(),
-                       mount->target_path());
+                       mount->target_path(),
+                       mount->error().empty() ? "" : fmt::format(" (failed: {})", mount->error()));
 
         auto mount_maps = mount->mount_maps();
         auto uid_mappings_size = mount_maps.uid_mappings_size();
