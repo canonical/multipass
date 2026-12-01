@@ -80,26 +80,21 @@ public:
     bool empty() const;
 
 private:
-    struct Entry
-    {
-        VMMount spec;
-        MountHandler::UPtr handler;
-    };
-    using EntryMap = std::unordered_map<std::string, Entry>;
+    using HandlerMap = std::unordered_map<std::string, MountHandler::UPtr>;
 
-    std::size_t retire_obsolete_entries(const MountMap& specs);
+    std::size_t retire_obsolete_handlers(const MountMap& specs);
     MountMap missing_specs(MountMap requested) const;
     void publish(bool notify = true);
-    EntryMap make_entries(const MountMap& specs) const;
+    HandlerMap make_handlers(const MountMap& specs) const;
 
     const std::string vm_name;
     const HandlerFactory make_handler;
     const Reporter report;
     const RunningPredicate is_running;
 
-    // Serializes all mount operations per VM and owns entries; always acquired before specs_mutex.
+    // Serializes all mount operations per VM and owns handlers; always acquired before specs_mutex.
     std::mutex op_mutex;
-    EntryMap entries;
+    HandlerMap handlers;
     mutable std::mutex specs_mutex;
     MountMap published_specs;
 };

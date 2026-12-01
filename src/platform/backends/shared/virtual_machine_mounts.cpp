@@ -40,36 +40,36 @@ mp::VirtualMachineMounts::VirtualMachineMounts(std::string vm_name,
 void mp::VirtualMachineMounts::load(const MountMap& specs)
 {
     const std::lock_guard op_lock{op_mutex};
-    assert(entries.empty() && "load() is only for initial population");
+    assert(handlers.empty() && "load() is only for initial population");
     if (!specs.empty())
         mpl::debug(vm_name, "Loading {} mount(s)", specs.size());
-    entries = make_entries(specs);
-    publish(/*notify=*/entries.size() != specs.size());
+    handlers = make_handlers(specs);
+    publish(/*notify=*/handlers.size() != specs.size());
 }
 
 void mp::VirtualMachineMounts::replace(const MountMap& specs)
 {
     const std::lock_guard op_lock{op_mutex};
 
-    const auto removed = retire_obsolete_entries(specs);
-    auto created = make_entries(missing_specs(specs));
+    const auto removed = retire_obsolete_handlers(specs);
+    auto created = make_handlers(missing_specs(specs));
     if (removed > 0 || !created.empty())
     {
         const auto added = created.size();
-        entries.merge(created);
+        handlers.merge(created);
         publish();
         mpl::info(vm_name, "Replaced mounts (removed: {}, added: {})", removed, added);
     }
 }
 
-std::size_t mp::VirtualMachineMounts::retire_obsolete_entries(const MountMap& specs)
+std::size_t mp::VirtualMachineMounts::retire_obsolete_handlers(const MountMap& specs)
 {
-    return std::erase_if(entries, [&](const auto& item) {
-        const auto& [target, entry] = item;
+    return std::erase_if(handlers, [&](const auto& item) {
+        const auto& [target, handler] = item;
         const auto spec_it = specs.find(target);
-        const char* reason = spec_it == specs.end()        ? "removed"
-                           : spec_it->second != entry.spec ? "spec changed"
-                                                           : nullptr;
+        const char* reason = spec_it == specs.end()                       ? "removed"
+                           : spec_it->second != handler->get_mount_spec() ? "spec changed"
+                                                                          : nullptr;
         if (reason)
             mpl::debug(vm_name, R"(Retiring mount "{}" ({}))", target, reason);
         return reason != nullptr;
@@ -78,7 +78,7 @@ std::size_t mp::VirtualMachineMounts::retire_obsolete_entries(const MountMap& sp
 
 auto mp::VirtualMachineMounts::missing_specs(MountMap requested) const -> MountMap
 {
-    for (const auto& [target, _] : entries)
+    for (const auto& [target, _] : handlers)
         requested.erase(target);
     return requested;
 }
@@ -87,9 +87,9 @@ void mp::VirtualMachineMounts::unload()
 {
     const std::lock_guard op_lock{op_mutex};
 
-    if (!entries.empty())
-        mpl::debug(vm_name, "Unloading {} mount(s)", entries.size());
-    entries.clear();
+    if (!handlers.empty())
+        mpl::debug(vm_name, "Unloading {} mount(s)", handlers.size());
+    handlers.clear();
     publish(/*notify=*/false);
 }
 
@@ -98,7 +98,7 @@ void mp::VirtualMachineMounts::add(const std::string& target,
                                    ServerVariant server)
 {
     const std::lock_guard op_lock{op_mutex};
-    if (entries.contains(target))
+    if (handlers.contains(target))
         throw MountTargetInUseError{target, vm_name};
 
     auto handler = make_handler(target, mount);
@@ -131,19 +131,19 @@ void mp::VirtualMachineMounts::add(const std::string& target,
                    target);
     }
 
-    entries.emplace(target, Entry{mount, std::move(handler)});
+    handlers.emplace(target, std::move(handler));
     publish();
 }
 
 void mp::VirtualMachineMounts::remove(const std::string& target)
 {
     const std::lock_guard op_lock{op_mutex};
-    const auto it = entries.find(target);
-    if (it == entries.end())
+    const auto it = handlers.find(target);
+    if (it == handlers.end())
         throw MountNotFoundError{target, vm_name};
 
-    it->second.handler->deactivate();
-    entries.erase(it);
+    it->second->deactivate();
+    handlers.erase(it);
     publish();
 }
 
@@ -152,14 +152,14 @@ std::vector<std::pair<std::string, std::string>> mp::VirtualMachineMounts::remov
     const std::lock_guard op_lock{op_mutex};
     std::vector<std::pair<std::string, std::string>> failures;
 
-    if (!entries.empty())
-        mpl::debug(vm_name, "Removing {} mount(s)", entries.size());
+    if (!handlers.empty())
+        mpl::debug(vm_name, "Removing {} mount(s)", handlers.size());
 
-    const auto removed = std::erase_if(entries, [&](const auto& item) {
-        const auto& [target, entry] = item;
+    const auto removed = std::erase_if(handlers, [&](const auto& item) {
+        const auto& [target, handler] = item;
         try
         {
-            entry.handler->deactivate();
+            handler->deactivate();
             return true;
         }
         catch (const std::exception& e)
@@ -185,14 +185,14 @@ mp::MountActivationResult mp::VirtualMachineMounts::activate_all(ServerVariant s
     const std::lock_guard op_lock{op_mutex};
     MountActivationResult result;
 
-    if (!entries.empty())
-        mpl::debug(vm_name, "Activating {} mount(s)", entries.size());
+    if (!handlers.empty())
+        mpl::debug(vm_name, "Activating {} mount(s)", handlers.size());
 
-    for (auto it = entries.begin(); it != entries.end();)
+    for (auto it = handlers.begin(); it != handlers.end();)
     {
         try
         {
-            it->second.handler->activate(server);
+            it->second->activate(server);
             ++it;
         }
         catch (const SSHFSMissingError&)
@@ -212,7 +212,7 @@ mp::MountActivationResult mp::VirtualMachineMounts::activate_all(ServerVariant s
                       vm_name,
                       e.what());
             result.pruned.emplace_back(it->first, e.what());
-            it = entries.erase(it);
+            it = handlers.erase(it);
         }
     }
 
@@ -225,11 +225,11 @@ mp::MountActivationResult mp::VirtualMachineMounts::activate_all(ServerVariant s
 void mp::VirtualMachineMounts::stop_all()
 {
     const std::lock_guard op_lock{op_mutex};
-    if (!entries.empty())
-        mpl::debug(vm_name, "Stopping {} mount(s)", entries.size());
+    if (!handlers.empty())
+        mpl::debug(vm_name, "Stopping {} mount(s)", handlers.size());
 
-    for (const auto& [_, entry] : entries)
-        entry.handler->deactivate(/*force=*/true);
+    for (const auto& [_, handler] : handlers)
+        handler->deactivate(/*force=*/true);
 }
 
 auto mp::VirtualMachineMounts::specs() const -> MountMap
@@ -247,8 +247,8 @@ bool mp::VirtualMachineMounts::empty() const
 void mp::VirtualMachineMounts::publish(bool notify)
 {
     MountMap next;
-    for (const auto& [target, entry] : entries)
-        next.emplace(target, entry.spec);
+    for (const auto& [target, handler] : handlers)
+        next.emplace(target, handler->get_mount_spec());
 
     const std::lock_guard lock{specs_mutex};
     published_specs = std::move(next);
@@ -256,14 +256,14 @@ void mp::VirtualMachineMounts::publish(bool notify)
         report(published_specs);
 }
 
-auto mp::VirtualMachineMounts::make_entries(const MountMap& specs) const -> EntryMap
+auto mp::VirtualMachineMounts::make_handlers(const MountMap& specs) const -> HandlerMap
 {
-    EntryMap created;
+    HandlerMap created;
     for (const auto& [target, spec] : specs)
     {
         try
         {
-            created.emplace(target, Entry{spec, make_handler(target, spec)});
+            created.emplace(target, make_handler(target, spec));
         }
         catch (const std::exception& e)
         {
