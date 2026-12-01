@@ -47,7 +47,7 @@ class Snapshot;
 
 struct MountActivationResult
 {
-    std::vector<std::pair<std::string, std::string>> pruned; // target and failure, now removed
+    std::vector<std::pair<std::string, std::string>> failed; // target and failure, kept inactive
     bool sshfs_missing = false; // activation stopped at a mount that needs sshfs in the guest
 };
 
