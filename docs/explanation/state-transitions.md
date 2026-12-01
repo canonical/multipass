@@ -125,15 +125,16 @@ flowchart LR
 
 A {ref}`snapshot <explanation-snapshot>` saves a copy of an instance at a point in time so you can return to it later. Multipass only takes snapshots of *Stopped* instances, because capturing an instance while nothing is changing ensures a clean, reliable copy.
 
-If you run [`multipass snapshot`](reference-command-line-interface-snapshot) on a *Running* or *Suspended* instance, Multipass asks whether to stop it first. Adding `--restart` answers yes ahead of time and asks Multipass to bring the instance back up afterward:
+If you run [`multipass snapshot`](reference-command-line-interface-snapshot) on a *Running*, *Delayed shutdown*, or *Suspended* instance, Multipass asks whether to stop it first. Adding `--restart` answers yes ahead of time and asks Multipass to bring the instance back up afterward:
 
-- A *Running* instance is stopped, captured in a snapshot, and started again.
+- A *Running* instance is stopped, captured in a snapshot, and started again. The same happens to an instance in *Delayed shutdown*, without waiting for the countdown to end.
 - A *Suspended* instance can't be shut down cleanly while it's paused, so Multipass wakes it up first (*Starting*, then *Running*), stops it cleanly (*Stopped*), takes the snapshot, and starts it again.
 - A *Stopped* instance doesn't need any preparation: Multipass takes the snapshot right away, and with `--restart`, starts the instance afterward.
 
 ```{mermaid}
 flowchart LR
     RunningBefore((Running)) -->|stop| Stopped[Stopped]
+    Delayed((Delayed shutdown)) -->|stop| Stopped
     Suspended((Suspended)) --> StartingFromSuspended((Starting))
     StartingFromSuspended -->|Connected| RunningAfterResume((Running))
     RunningAfterResume -->|stop| Stopped
