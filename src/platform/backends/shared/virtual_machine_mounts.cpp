@@ -64,26 +64,16 @@ void mp::VirtualMachineMounts::replace(const MountMap& specs)
 
 std::size_t mp::VirtualMachineMounts::retire_obsolete_entries(const MountMap& specs)
 {
-    std::size_t removed = 0;
-    for (auto it = entries.begin(); it != entries.end();)
-    {
-        const auto spec_it = specs.find(it->first);
-        const char* reason = spec_it == specs.end()             ? "removed"
-                           : spec_it->second != it->second.spec ? "spec changed"
-                                                                : nullptr;
+    return std::erase_if(entries, [&](const auto& item) {
+        const auto& [target, entry] = item;
+        const auto spec_it = specs.find(target);
+        const char* reason = spec_it == specs.end()        ? "removed"
+                           : spec_it->second != entry.spec ? "spec changed"
+                                                           : nullptr;
         if (reason)
-        {
-            mpl::debug(vm_name, R"(Retiring mount "{}" ({}))", it->first, reason);
-            it = entries.erase(it);
-            ++removed;
-        }
-        else
-        {
-            ++it;
-        }
-    }
-
-    return removed;
+            mpl::debug(vm_name, R"(Retiring mount "{}" ({}))", target, reason);
+        return reason != nullptr;
+    });
 }
 
 auto mp::VirtualMachineMounts::missing_specs(MountMap requested) const -> MountMap
@@ -161,32 +151,30 @@ std::vector<std::pair<std::string, std::string>> mp::VirtualMachineMounts::remov
 {
     const std::lock_guard op_lock{op_mutex};
     std::vector<std::pair<std::string, std::string>> failures;
-    auto removed_any = false;
 
     if (!entries.empty())
         mpl::debug(vm_name, "Removing {} mount(s)", entries.size());
 
-    for (auto it = entries.begin(); it != entries.end();)
-    {
+    const auto removed = std::erase_if(entries, [&](const auto& item) {
+        const auto& [target, entry] = item;
         try
         {
-            it->second.handler->deactivate();
-            it = entries.erase(it);
-            removed_any = true;
+            entry.handler->deactivate();
+            return true;
         }
         catch (const std::exception& e)
         {
             mpl::warn(vm_name,
                       R"(Failed to remove mount "{}" from '{}': {})",
-                      it->first,
+                      target,
                       vm_name,
                       e.what());
-            failures.emplace_back(it->first, e.what());
-            ++it;
+            failures.emplace_back(target, e.what());
+            return false;
         }
-    }
+    });
 
-    if (removed_any)
+    if (removed > 0)
         publish();
 
     return failures;
