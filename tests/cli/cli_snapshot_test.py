@@ -20,6 +20,7 @@
 import pytest
 
 from cli.utilities import (
+    TempDirectory,
     find_lineage,
     is_within_tolerance,
 )
@@ -27,16 +28,20 @@ from cli.utilities import (
 from cli.multipass import (
     build_snapshot_tree,
     collapse_to_snapshot_tree,
+    default_mount_gid,
+    default_mount_uid,
     delete_snapshot,
     get_core_count,
     get_ram_size,
-    path_exists,
-    take_snapshot,
-    multipass,
-    random_vm_name,
-    state,
-    snapshot_count,
     list_directory,
+    mounts,
+    multipass,
+    path_exists,
+    random_vm_name,
+    read_file,
+    snapshot_count,
+    state,
+    take_snapshot,
 )
 
 
@@ -503,3 +508,90 @@ class TestSnapshot:
         assert multipass("restore", f"{instance}.snapshot2b", "--destructive")
         assert list_directory(
             instance, ".", "snapshot.*") == ["snapshot0", "snapshot1", "snapshot2",  "snapshot2b"]
+
+
+@pytest.mark.snapshot
+@pytest.mark.mount
+@pytest.mark.parametrize("mount_type", ["classic", "native"])
+@pytest.mark.usefixtures("multipassd", "windows_privileged_mounts")
+class TestSnapshotMounts:
+    """Snapshot restore tests involving mounts."""
+
+    def test_restore_snapshot_mounts(self, instance, mount_type):
+        """Ensure restoring a snapshot keeps unchanged mounts, reverts changed
+        mounts, restores removed mounts, and drops mounts added later."""
+        with (
+            TempDirectory() as src_kept,
+            TempDirectory() as src_v1,
+            TempDirectory() as src_v2,
+            TempDirectory() as src_removed,
+            TempDirectory() as src_added,
+        ):
+            (src_kept / "marker.txt").write_text("kept\n")
+            (src_v1 / "marker.txt").write_text("v1\n")
+            (src_v2 / "marker.txt").write_text("v2\n")
+            (src_removed / "marker.txt").write_text("removed\n")
+            (src_added / "marker.txt").write_text("added\n")
+
+            target_kept = "/tmp/snap-kept"
+            target_changed = "/tmp/snap-changed"
+            target_removed = "/tmp/snap-removed"
+            target_added = "/tmp/snap-added"
+
+            def mount_entry(src):
+                return {
+                    "gid_mappings": [f"{default_mount_gid()}:default"],
+                    "source_path": str(src),
+                    "uid_mappings": [f"{default_mount_uid()}:default"],
+                }
+
+            assert multipass("stop", instance)
+
+            assert multipass(
+                "mount", "--type", mount_type, str(src_kept), f"{instance}:{target_kept}"
+            )
+            assert multipass(
+                "mount", "--type", mount_type, str(src_v1), f"{instance}:{target_changed}"
+            )
+            assert multipass(
+                "mount", "--type", mount_type, str(src_removed), f"{instance}:{target_removed}"
+            )
+
+            expected_snapshot_mounts = {
+                target_kept: mount_entry(src_kept),
+                target_changed: mount_entry(src_v1),
+                target_removed: mount_entry(src_removed),
+            }
+            assert mounts(instance) == expected_snapshot_mounts
+
+            assert multipass("snapshot", "--name", "with-mounts", instance)
+
+            # Mutate mounts after the snapshot: remove one, change one, add a new one.
+            assert multipass("unmount", f"{instance}:{target_removed}")
+            assert multipass("unmount", f"{instance}:{target_changed}")
+            assert multipass(
+                "mount", "--type", mount_type, str(src_v2), f"{instance}:{target_changed}"
+            )
+            assert multipass(
+                "mount", "--type", mount_type, str(src_added), f"{instance}:{target_added}"
+            )
+
+            assert mounts(instance) == {
+                target_kept: mount_entry(src_kept),
+                target_changed: mount_entry(src_v2),
+                target_added: mount_entry(src_added),
+            }
+
+            assert multipass("restore", "--destructive", f"{instance}.with-mounts")
+            assert mounts(instance) == expected_snapshot_mounts
+
+            assert multipass("start", instance)
+            assert mounts(instance) == expected_snapshot_mounts
+
+            assert read_file(instance, f"{target_kept}/marker.txt") == "kept"
+            assert read_file(instance, f"{target_changed}/marker.txt") == "v1"
+            assert read_file(instance, f"{target_removed}/marker.txt") == "removed"
+            assert not path_exists(instance, f"{target_added}/marker.txt")
+
+            assert multipass("unmount", instance)
+            assert mounts(instance) == {}
