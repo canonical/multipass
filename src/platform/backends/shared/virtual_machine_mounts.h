@@ -35,10 +35,12 @@ namespace multipass
 {
 // Owns an instance's mount specs together with their handlers.
 //
-// All mount operations are serialized per VM via op_mutex. map_mutex protects only the map
-// and report() calls, and is never held during handler creation, activation, deactivation,
-// or destruction, so specs() and empty() do not block on slow mounts.
-// Every change to the set of mounts is reported, under map_mutex, so reports arrive in order.
+// All mount operations are serialized per VM via op_mutex, which owns the handler map.
+// specs_mutex protects only published_specs and report() calls, and is never held during
+// handler creation, activation, deactivation, or destruction, so specs() and empty() do not
+// block on slow mounts and always reflect the last reported state.
+// Every change to the set of mounts is published and reported under specs_mutex, so reports
+// arrive in order.
 // Callers are expected to coordinate instance start/stop transitions against add() so that
 // is_running() does not race activate_all() or stop_all(). Since is_running() is called under
 // op_mutex, it must not acquire any lock held by callers of activate_all() or stop_all().
@@ -87,7 +89,7 @@ private:
 
     std::size_t retire_obsolete_entries(const MountMap& specs);
     MountMap missing_specs(MountMap requested) const;
-    MountMap specs_locked() const;
+    void publish(bool notify = true);
     EntryMap make_entries(const MountMap& specs) const;
 
     const std::string vm_name;
@@ -95,9 +97,10 @@ private:
     const Reporter report;
     const RunningPredicate is_running;
 
-    // Serializes all mount operations per VM; always acquired before map_mutex.
+    // Serializes all mount operations per VM and owns entries; always acquired before specs_mutex.
     std::mutex op_mutex;
-    mutable std::mutex map_mutex;
     EntryMap entries;
+    mutable std::mutex specs_mutex;
+    MountMap published_specs;
 };
 } // namespace multipass

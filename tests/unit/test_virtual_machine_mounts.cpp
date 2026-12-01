@@ -359,8 +359,8 @@ TEST_F(VirtualMachineMounts, replaceWaitsForInFlightActivateAllAndRecreatesPrune
     const auto failed = failed_target.get_future().get();
     const auto kept = failed == "/first" ? "/second" : "/first";
 
-    // specs() stays non-blocking while activate_all is in flight
-    EXPECT_EQ(mounts.specs(), (MountMap{{kept, native}}));
+    // specs() stays non-blocking while activate_all is in flight and reflects the last report
+    EXPECT_EQ(mounts.specs(), (MountMap{{"/first", native}, {"/second", native}}));
 
     const MountMap restored{{"/first", native}, {"/second", native}};
     auto* recreated = expect_handler(failed, native);
