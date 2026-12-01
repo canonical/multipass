@@ -83,9 +83,8 @@ private:
     using HandlerMap = std::unordered_map<std::string, MountHandler::UPtr>;
 
     std::size_t retire_obsolete_handlers(const MountMap& specs);
-    MountMap missing_specs(MountMap requested) const;
+    std::size_t populate(const MountMap& specs);
     void publish(bool notify = true);
-    HandlerMap make_handlers(const MountMap& specs) const;
 
     const std::string vm_name;
     const HandlerFactory make_handler;

@@ -43,8 +43,8 @@ void mp::VirtualMachineMounts::load(const MountMap& specs)
     assert(handlers.empty() && "load() is only for initial population");
     if (!specs.empty())
         mpl::debug(vm_name, "Loading {} mount(s)", specs.size());
-    handlers = make_handlers(specs);
-    publish(/*notify=*/handlers.size() != specs.size());
+    const auto added = populate(specs);
+    publish(/*notify=*/added != specs.size());
 }
 
 void mp::VirtualMachineMounts::replace(const MountMap& specs)
@@ -52,11 +52,9 @@ void mp::VirtualMachineMounts::replace(const MountMap& specs)
     const std::lock_guard op_lock{op_mutex};
 
     const auto removed = retire_obsolete_handlers(specs);
-    auto created = make_handlers(missing_specs(specs));
-    if (removed > 0 || !created.empty())
+    const auto added = populate(specs);
+    if (removed > 0 || added > 0)
     {
-        const auto added = created.size();
-        handlers.merge(created);
         publish();
         mpl::info(vm_name, "Replaced mounts (removed: {}, added: {})", removed, added);
     }
@@ -74,13 +72,6 @@ std::size_t mp::VirtualMachineMounts::retire_obsolete_handlers(const MountMap& s
             mpl::debug(vm_name, R"(Retiring mount "{}" ({}))", target, reason);
         return reason != nullptr;
     });
-}
-
-auto mp::VirtualMachineMounts::missing_specs(MountMap requested) const -> MountMap
-{
-    for (const auto& [target, _] : handlers)
-        requested.erase(target);
-    return requested;
 }
 
 void mp::VirtualMachineMounts::unload()
@@ -256,14 +247,18 @@ void mp::VirtualMachineMounts::publish(bool notify)
         report(published_specs);
 }
 
-auto mp::VirtualMachineMounts::make_handlers(const MountMap& specs) const -> HandlerMap
+std::size_t mp::VirtualMachineMounts::populate(const MountMap& specs)
 {
-    HandlerMap created;
+    std::size_t added = 0;
     for (const auto& [target, spec] : specs)
     {
+        if (handlers.contains(target))
+            continue;
+
         try
         {
-            created.emplace(target, make_handler(target, spec));
+            handlers.emplace(target, make_handler(target, spec));
+            ++added;
         }
         catch (const std::exception& e)
         {
@@ -276,5 +271,5 @@ auto mp::VirtualMachineMounts::make_handlers(const MountMap& specs) const -> Han
         }
     }
 
-    return created;
+    return added;
 }
