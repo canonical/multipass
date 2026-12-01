@@ -23,10 +23,8 @@
 #include <multipass/virtual_machine.h>
 #include <multipass/vm_mount.h>
 
-#include <atomic>
 #include <cstddef>
 #include <functional>
-#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -37,11 +35,13 @@ namespace multipass
 {
 // Owns an instance's mount specs together with their handlers.
 //
-// Adds are serialized per VM. The map lock is not held during handler creation, activation,
-// or deactivation. Each entry serializes handler use and destruction.
-// Every change to the set of mounts is reported, under the lock, so reports arrive in order.
+// All mount operations are serialized per VM via op_mutex. map_mutex protects only the map
+// and report() calls, and is never held during handler creation, activation, deactivation,
+// or destruction, so specs() and empty() do not block on slow mounts.
+// Every change to the set of mounts is reported, under map_mutex, so reports arrive in order.
 // Callers are expected to coordinate instance start/stop transitions against add() so that
-// is_running() does not race activate_all() or stop_all().
+// is_running() does not race activate_all() or stop_all(). Since is_running() is called under
+// op_mutex, it must not acquire any lock held by callers of activate_all() or stop_all().
 class VirtualMachineMounts : private DisabledCopyMove
 {
 public:
@@ -80,34 +80,14 @@ public:
 private:
     struct Entry
     {
-        Entry(VMMount spec, MountHandler::UPtr handler)
-            : spec{std::move(spec)}, handler{std::move(handler)}
-        {
-        }
-
-        // Caller must hold mutex
-        bool live() const noexcept
-        {
-            return handler && !dead;
-        }
-
-        const VMMount spec;
+        VMMount spec;
         MountHandler::UPtr handler;
-        std::atomic<bool> dead{false};
-        std::mutex mutex;
     };
-    using EntryPtr = std::shared_ptr<Entry>;
-    using EntryMap = std::unordered_map<std::string, EntryPtr>;
+    using EntryMap = std::unordered_map<std::string, Entry>;
 
     std::size_t retire_obsolete_entries(const MountMap& specs);
     MountMap missing_specs(MountMap requested) const;
-    void ensure_target_available(const std::string& target) const;
-    void publish_entry(const std::string& target, EntryPtr entry);
     MountMap specs_locked() const;
-    std::vector<std::pair<std::string, EntryPtr>> entries_copy() const;
-    bool destroy_entry_locked(const std::string& target,
-                              const EntryPtr& entry,
-                              bool report_change = false);
     EntryMap make_entries(const MountMap& specs) const;
 
     const std::string vm_name;
@@ -115,8 +95,8 @@ private:
     const Reporter report;
     const RunningPredicate is_running;
 
-    // Serializes add/load/replace/unload; acquired before the map or entry locks.
-    std::mutex update_mutex;
+    // Serializes all mount operations per VM; always acquired before map_mutex.
+    std::mutex op_mutex;
     mutable std::mutex map_mutex;
     EntryMap entries;
 };
