@@ -195,17 +195,14 @@ mp::MountActivationResult mp::VirtualMachineMounts::activate_all(ServerVariant s
         catch (const std::exception& e)
         {
             mpl::warn(vm_name,
-                      R"(Removing mount "{}" from '{}': {})",
+                      R"(Failed to activate mount "{}" in '{}': {})",
                       it->first,
                       vm_name,
                       e.what());
-            result.pruned.emplace_back(it->first, e.what());
-            it = handlers.erase(it);
+            result.failed.emplace_back(it->first, e.what());
+            ++it;
         }
     }
-
-    if (!result.pruned.empty())
-        publish();
 
     return result;
 }
