@@ -58,7 +58,7 @@ struct SSHFSMountHandlerTest : public ::Test
     {
         EXPECT_CALL(server, Write(_, _)).WillRepeatedly(Return(true));
         EXPECT_CALL(mock_file_ops, status)
-            .WillOnce(
+            .WillRepeatedly(
                 Return(mp::fs::file_status{mp::fs::file_type::directory, mp::fs::perms::all}));
         ON_CALL(mock_file_ops, weakly_canonical).WillByDefault([](const mp::fs::path& path) {
             // Not using weakly_canonical since we don't want symlink resolution on fake paths
