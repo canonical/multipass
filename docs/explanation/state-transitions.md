@@ -7,11 +7,11 @@ Every Multipass instance is always in a single state: such as *Running*, *Stoppe
 
 ## How instance states are grouped
 
-Instance states fall into three broad groups:
+Apart from *Deleted*, instance states fall into three broad groups:
 
 - **Steady states** (*Running*, *Stopped*, *Suspended*, and *Unavailable*): An instance stays in one of these states until you take an action or its availability zone changes.
 - **In-progress states** (*Starting*, *Restarting*, *Suspending*, and *Delayed shutdown*): These show that a change is underway. Once the change finishes, the instance moves to a steady state on its own.
-- **Unknown**: Multipass started the instance, but couldn't reach it afterward.
+- **Unknown**: Multipass started or restarted the instance, but couldn't connect to it in time.
 
 ## Overview of state transitions
 
