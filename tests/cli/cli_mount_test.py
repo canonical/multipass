@@ -645,3 +645,54 @@ class TestMount:
                     in result
                 )
             assert mounts(instance) == {}
+
+    def test_mount_survives_stop_start(self, instance, mount_type):
+        with TempDirectory() as mount_src, src_to_dst(mount_src) as mount_dst:
+            if mount_type == "native":
+                assert multipass("stop", instance)
+
+            assert multipass("mount", "--type", mount_type, str(mount_src), instance)
+            assert multipass("start", instance)
+
+            expected_mounts = {
+                str(mount_dst): {
+                    "gid_mappings": [f"{default_mount_gid()}:default"],
+                    "source_path": str(mount_src),
+                    "uid_mappings": [f"{default_mount_uid()}:default"],
+                }
+            }
+            assert mounts(instance) == expected_mounts
+            assert write_file(instance, mount_dst / "test.txt", "before stop")
+
+            assert multipass("stop", instance)
+            assert mounts(instance) == expected_mounts
+
+            assert multipass("start", instance)
+            assert mounts(instance) == expected_mounts
+            assert read_file(instance, mount_dst / "test.txt") == "before stop"
+
+            if cfg.driver == "lxd":
+                assert multipass("stop", instance)
+
+            assert multipass("unmount", instance)
+            assert mounts(instance) == {}
+
+    def test_mount_and_unmount_while_stopped(self, instance, mount_type):
+        assert multipass("stop", instance)
+
+        with TempDirectory() as mount_src, src_to_dst(mount_src) as mount_dst:
+            assert multipass("mount", "--type", mount_type, str(mount_src), instance)
+            assert mounts(instance) == {
+                str(mount_dst): {
+                    "gid_mappings": [f"{default_mount_gid()}:default"],
+                    "source_path": str(mount_src),
+                    "uid_mappings": [f"{default_mount_uid()}:default"],
+                }
+            }
+
+            assert multipass("unmount", f"{instance}:{mount_dst}")
+            assert mounts(instance) == {}
+
+        # Host source directory is now gone; starting the instance should still succeed.
+        assert multipass("start", instance)
+        assert mounts(instance) == {}
