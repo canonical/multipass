@@ -99,13 +99,32 @@ struct VirtualMachineMounts : public Test
     mp::VirtualMachineMounts mounts{"vm", make_handler.AsStdFunction(), report.AsStdFunction()};
 };
 
-TEST_F(VirtualMachineMounts, loadReportsOnlyWhenMountsAreDropped)
+TEST_F(VirtualMachineMounts, loadKeepsFailedMountsRecordsErrorAndRetriesOnActivate)
 {
-    expect_handler("/good", native);
+    auto* good = expect_handler("/good", native);
     EXPECT_CALL(make_handler, Call("/bad", _)).WillOnce(Throw(std::runtime_error{"no source"}));
-    EXPECT_CALL(report, Call(MountMap{{"/good", native}}));
 
     mounts.load({{"/good", native}, {"/bad", native}});
+    EXPECT_EQ(mounts.specs(), (MountMap{{"/good", native}, {"/bad", native}}));
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "no source")));
+
+    auto* recovered = expect_handler("/bad", native);
+    EXPECT_CALL(*good, activate_impl);
+    EXPECT_CALL(*recovered, activate_impl);
+    EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+}
+
+TEST_F(VirtualMachineMounts, removeWorksOnFailedToLoadMount)
+{
+    EXPECT_CALL(make_handler, Call("/bad", _)).WillOnce(Throw(std::runtime_error{"no source"}));
+    mounts.load({{"/bad", native}});
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "no source")));
+
+    EXPECT_CALL(report, Call(MountMap{}));
+    mounts.remove("/bad");
+    EXPECT_TRUE(mounts.empty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
 }
 
 TEST_F(VirtualMachineMounts, loadDoesNotReportWhenAllMountsLoad)
@@ -314,6 +333,27 @@ TEST_F(VirtualMachineMounts, mountErrorClearedOnStopAndRemove)
 
     EXPECT_CALL(report, Call(MountMap{}));
     mounts.remove("/bad");
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+}
+
+TEST_F(VirtualMachineMounts, activateAllFailsWhenSourceRemovedAfterAddAndRecoversWhenRestored)
+{
+    const auto dir = source_dir.path().toStdString() + "/ephemeral";
+    ASSERT_TRUE(QDir{}.mkpath(QString::fromStdString(dir)));
+    const mp::VMMount ephemeral{dir, {}, {}, mp::VMMount::MountType::Native};
+
+    auto* handler = add_inactive("/ephemeral", ephemeral);
+    EXPECT_CALL(*handler, activate_impl).Times(0);
+    ASSERT_TRUE(QDir{QString::fromStdString(dir)}.removeRecursively());
+
+    const auto failed = mounts.activate_all(server);
+    EXPECT_THAT(failed.failed, ElementsAre(Pair("/ephemeral", HasSubstr("does not exist"))));
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/ephemeral", HasSubstr("does not exist"))));
+    EXPECT_EQ(mounts.specs(), (MountMap{{"/ephemeral", ephemeral}}));
+
+    ASSERT_TRUE(QDir{}.mkpath(QString::fromStdString(dir)));
+    EXPECT_CALL(*handler, activate_impl);
+    EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
     EXPECT_THAT(mounts.errors(), IsEmpty());
 }
 
