@@ -34,7 +34,10 @@ namespace multipass::dns
 {
 namespace
 {
-// Local (non-group-policy) NRPT rules, as created by Add-DnsClientNrptRule.
+// Local (non-group-policy) NRPT rules, as created by Add-DnsClientNrptRule. There is no native API
+// for these; the rule keys and values (Name, GenericDNSServers, ConfigOptions, Version...) are
+// specified in [MS-GPNRPT]:
+// https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpnrpt/8cc31cb9-20cb-4140-9e85-3e08703b4745
 constexpr auto nrpt_base =
     LR"(SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig)";
 

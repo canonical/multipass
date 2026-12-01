@@ -36,7 +36,9 @@ std::wstring make_namespace_multi_sz(const std::vector<std::string>& dns_namespa
  * queries for its namespaces (e.g. ".multipass.local") to its name servers.
  *
  * It is written to HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig,
- * like `Add-DnsClientNrptRule` does, which requires administrative privileges.
+ * like `Add-DnsClientNrptRule` does, which requires administrative privileges. The registry layout
+ * is specified in [MS-GPNRPT]:
+ * https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpnrpt/8cc31cb9-20cb-4140-9e85-3e08703b4745
  *
  * Rules are identified by their namespaces: a rule overwrites one for the same namespaces (e.g.
  * left behind by a crash) instead of adding another. So only one should live at a time.
