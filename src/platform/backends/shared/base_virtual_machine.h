@@ -88,6 +88,7 @@ public:
         throw NotImplementedOnThisBackendException("native mounts");
     }
     [[nodiscard]] VMMountMap get_mounts() const override;
+    [[nodiscard]] std::unordered_map<std::string, std::string> get_mount_errors() const override;
 
     void add_mount(const std::string& target, const VMMount& mount, ServerVariant server) override;
     void remove_mount(const std::string& target) override;

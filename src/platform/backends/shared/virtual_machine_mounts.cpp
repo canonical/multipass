@@ -65,7 +65,11 @@ std::size_t mp::VirtualMachineMounts::retire_obsolete_handlers(const VMMountMap&
                            : spec_it->second != handler->get_mount_spec() ? "spec changed"
                                                                           : nullptr;
         if (reason)
+        {
             mpl::debug(vm_name, R"(Retiring mount "{}" ({}))", target, reason);
+            const std::lock_guard lock{specs_mutex};
+            activation_errors.erase(target);
+        }
         return reason != nullptr;
     });
 }
@@ -181,6 +185,10 @@ mp::MountActivationResult mp::VirtualMachineMounts::activate_all(ServerVariant s
         try
         {
             it->second->activate(server);
+            {
+                const std::lock_guard lock{specs_mutex};
+                activation_errors.erase(it->first);
+            }
             ++it;
         }
         catch (const SSHFSMissingError&)
@@ -200,6 +208,10 @@ mp::MountActivationResult mp::VirtualMachineMounts::activate_all(ServerVariant s
                       vm_name,
                       e.what());
             result.failed.emplace_back(it->first, e.what());
+            {
+                const std::lock_guard lock{specs_mutex};
+                activation_errors[it->first] = e.what();
+            }
             ++it;
         }
     }
@@ -215,12 +227,21 @@ void mp::VirtualMachineMounts::stop_all()
 
     for (const auto& [_, handler] : handlers)
         handler->deactivate(/*force=*/true);
+
+    const std::lock_guard lock{specs_mutex};
+    activation_errors.clear();
 }
 
 mp::VMMountMap mp::VirtualMachineMounts::specs() const
 {
     const std::lock_guard lock{specs_mutex};
     return published_specs;
+}
+
+std::unordered_map<std::string, std::string> mp::VirtualMachineMounts::errors() const
+{
+    const std::lock_guard lock{specs_mutex};
+    return activation_errors;
 }
 
 bool mp::VirtualMachineMounts::empty() const
@@ -238,6 +259,8 @@ void mp::VirtualMachineMounts::publish(bool notify)
     {
         const std::lock_guard lock{specs_mutex};
         published_specs = std::move(next);
+        std::erase_if(activation_errors,
+                      [this](const auto& item) { return !handlers.contains(item.first); });
     }
 
     if (notify)

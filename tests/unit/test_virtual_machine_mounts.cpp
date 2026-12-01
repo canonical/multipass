@@ -291,9 +291,30 @@ TEST_F(VirtualMachineMounts, activateAllKeepsFailedMountsAndRetriesOnNextActivat
     EXPECT_THAT(result.failed, ElementsAre(Pair("/bad", "boom")));
     EXPECT_FALSE(result.sshfs_missing);
     EXPECT_EQ(mounts.specs(), (MountMap{{"/bad", native}, {"/good", native}}));
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "boom")));
 
     EXPECT_CALL(*bad, activate_impl);
     EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+}
+
+TEST_F(VirtualMachineMounts, mountErrorClearedOnStopAndRemove)
+{
+    auto* bad = add_inactive("/bad", native);
+    EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"boom"}));
+    mounts.activate_all(server);
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "boom")));
+
+    mounts.stop_all();
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+
+    EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"boom again"}));
+    mounts.activate_all(server);
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "boom again")));
+
+    EXPECT_CALL(report, Call(MountMap{}));
+    mounts.remove("/bad");
+    EXPECT_THAT(mounts.errors(), IsEmpty());
 }
 
 TEST_F(VirtualMachineMounts, activateAllStopsAtSshfsMissing)
