@@ -4166,9 +4166,9 @@ QFuture<mp::ReadinessResult> mp::Daemon::async_wait_vm_ready_impl(
             const auto activation = vm->activate_mounts(server);
 
             fmt::memory_buffer warnings;
-            for (const auto& [target, error] : activation.pruned)
+            for (const auto& [target, error] : activation.failed)
             {
-                auto msg = fmt::format("Removing mount \"{}\" from '{}': {}\n",
+                auto msg = fmt::format("Failed to start mount \"{}\" in '{}': {}\n",
                                        target,
                                        name,
                                        error);

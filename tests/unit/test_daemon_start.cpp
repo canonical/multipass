@@ -201,7 +201,7 @@ TEST_F(TestDaemonStart, activatesMountsAfterSshIsReady)
     EXPECT_TRUE(status.ok());
 }
 
-TEST_F(TestDaemonStart, reportsPrunedMounts)
+TEST_F(TestDaemonStart, reportsFailedMounts)
 {
     auto error = "failed to start mount";
 
@@ -213,7 +213,7 @@ TEST_F(TestDaemonStart, reportsPrunedMounts)
 
     auto daemon = make_daemon(std::move(mock_vm));
 
-    auto log = fmt::format("Removing mount \"{}\" from '{}': {}\n",
+    auto log = fmt::format("Failed to start mount \"{}\" in '{}': {}\n",
                            fake_target_path,
                            mock_instance_name,
                            error);
