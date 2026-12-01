@@ -10,7 +10,9 @@ name: Version Upgrade Tests
 # snap has been published to its channel: it upgrades the *latest released*
 # Multipass (`stable`) to the snap *built by the branch* (`to-snap-channel`).
 # Both ends are plain snap channels, so the upgrade is a `snap refresh` that
-# keeps the common data dir in place.
+# keeps the common data dir in place. The branch build never publishes on
+# `main`, so version-upgrade-tests-scheduled.yml runs `stable` -> `edge` there to
+# refresh the per-test timings that the sharding relies on.
 #
 # The suite is sharded across runners like the cli-tests: pytest-split divides
 # the seed phase, and each shard's verify phase checks only the scenarios its
@@ -216,7 +218,7 @@ jobs:
           fail-on-error: false
 
       - name: Upload test durations
-        if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && steps.seed.outputs.seed-exit == '' }}
+        if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && steps.seed.outputs.seed-exit == '' && steps.verify.outputs.verify-exit == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.DURATIONS_KEY }}-${{ matrix.shard }}
