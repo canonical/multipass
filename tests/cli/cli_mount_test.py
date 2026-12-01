@@ -682,6 +682,67 @@ class TestMount:
         assert multipass("start", instance)
         assert mounts(instance) == {}
 
+    @requires_multipass(">=1.18")
+    def test_mount_missing_source_kept_and_recovers(self, instance, mount_type):
+        if mount_type == "native" and cfg.driver == "qemu":
+            pytest.skip("QEMU refuses to boot when an existing -fsdev host path is missing")
+
+        with TempDirectory() as parent:
+            mount_src = parent / "ephemeral"
+            mount_src.mkdir()
+            with src_to_dst(mount_src) as mount_dst:
+                assert multipass("stop", instance)
+                assert multipass("mount", "--type", mount_type, str(mount_src), instance)
+
+                mount_src.rmdir()
+                assert multipass("start", instance)
+
+                current_mounts = mounts(instance)
+                assert str(mount_dst) in current_mounts
+                assert "does not exist" in current_mounts[str(mount_dst)].get("error", "")
+                assert "(failed:" in multipass("info", instance)
+
+                mount_src.mkdir()
+                (mount_src / "recovered.txt").write_text("back\n")
+                assert multipass("stop", instance)
+                assert multipass("start", instance)
+
+                assert mounts(instance) == {
+                    str(mount_dst): {
+                        "gid_mappings": [f"{default_mount_gid()}:default"],
+                        "source_path": str(mount_src),
+                        "uid_mappings": [f"{default_mount_uid()}:default"],
+                    }
+                }
+                assert read_file(instance, mount_dst / "recovered.txt") == "back"
+
+                if cfg.driver == "lxd":
+                    assert multipass("stop", instance)
+
+                assert multipass("unmount", instance)
+                assert mounts(instance) == {}
+
+    @requires_multipass(">=1.18")
+    def test_mount_missing_source_survives_daemon_restart(
+        self, multipassd, instance, mount_type
+    ):
+        with TempDirectory() as parent:
+            mount_src = parent / "ephemeral"
+            mount_src.mkdir()
+            with src_to_dst(mount_src) as mount_dst:
+                assert multipass("stop", instance)
+                assert multipass("mount", "--type", mount_type, str(mount_src), instance)
+
+                mount_src.rmdir()
+                multipassd.restart()
+
+                current_mounts = mounts(instance)
+                assert str(mount_dst) in current_mounts
+                assert "does not exist" in current_mounts[str(mount_dst)].get("error", "")
+
+                assert multipass("unmount", f"{instance}:{mount_dst}")
+                assert mounts(instance) == {}
+
 
 @pytest.fixture
 def require_qemu():
