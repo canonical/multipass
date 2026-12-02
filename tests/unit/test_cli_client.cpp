@@ -1266,26 +1266,30 @@ TEST_F(Client, launchCmdCpuOptionFailsNoValue)
     EXPECT_THAT(send_command({"launch", "-c"}), Eq(mp::ReturnCode::CommandLineError));
 }
 
+namespace
+{
+
 struct LaunchImageArg
 {
     std::string arg;
-    std::string expected_remote;
-    std::string expected_image;
+    Matcher<mp::LaunchRequest> request_matcher;
     bool is_windows_only = false;
 };
 
+void PrintTo(const LaunchImageArg& arg, std::ostream* os)
+{
+    *os << arg.arg;
+}
+
 struct LaunchImageArgTest : public Client, public WithParamInterface<LaunchImageArg>
 {
-    static std::string file_uri(const QString& path)
-    {
-        const auto canonical_path = QDir::cleanPath(QDir::current().absoluteFilePath(path));
-        return QUrl::fromLocalFile(canonical_path).toString().toStdString();
-    }
 };
+
+} // namespace
 
 TEST_P(LaunchImageArgTest, buildsExpectedRequest)
 {
-    const auto& [arg, expected_remote, expected_image, is_windows_only] = GetParam();
+    const auto& [arg, request_matcher, is_windows_only] = GetParam();
 
 #ifndef MULTIPASS_PLATFORM_WINDOWS
     if (is_windows_only)
@@ -1295,9 +1299,8 @@ TEST_P(LaunchImageArgTest, buildsExpectedRequest)
 #endif
 
     EXPECT_CALL(mock_daemon, launch)
-        .WillOnce(WithArg<1>(check_request_and_return<mp::LaunchReply, mp::LaunchRequest>(
-            AllOf(mpt::LaunchRemoteName(expected_remote), mpt::LaunchImage(expected_image)),
-            ok)));
+        .WillOnce(WithArg<1>(
+            check_request_and_return<mp::LaunchReply, mp::LaunchRequest>(request_matcher, ok)));
 
     EXPECT_EQ(send_command({"launch", arg}, trash_stream, trash_stream), mp::ReturnCode::Ok);
 }
@@ -1306,29 +1309,33 @@ INSTANTIATE_TEST_SUITE_P(
     Client,
     LaunchImageArgTest,
     Values(
-        LaunchImageArg{"noble", "", "noble"},
-        LaunchImageArg{"22.04", "", "22.04"},
-        LaunchImageArg{"daily:noble", "daily", "noble"},
-        LaunchImageArg{"file://custom.img", "", LaunchImageArgTest::file_uri("custom.img")},
-        LaunchImageArg{"file://./custom.img", "", LaunchImageArgTest::file_uri("custom.img")},
-        LaunchImageArg{"file://../custom.img", "", LaunchImageArgTest::file_uri("../custom.img")},
-        LaunchImageArg{"file://dir/custom.img", "", LaunchImageArgTest::file_uri("dir/custom.img")},
-        LaunchImageArg{"file://.hidden.img", "", LaunchImageArgTest::file_uri(".hidden.img")},
-        LaunchImageArg{"file://spa ced.img", "", LaunchImageArgTest::file_uri("spa ced.img")},
-        LaunchImageArg{"file://./spa ced.img", "", LaunchImageArgTest::file_uri("spa ced.img")},
-        LaunchImageArg{"file:///abs/custom.img",
-                       "",
-                       LaunchImageArgTest::file_uri("/abs/custom.img")},
-        LaunchImageArg{"file://C:/abs/custom.img",
-                       "",
-                       LaunchImageArgTest::file_uri("C:/abs/custom.img"),
-                       true},
-        LaunchImageArg{"file:///D:/abs/custom.img",
-                       "",
-                       LaunchImageArgTest::file_uri("D:/abs/custom.img"),
-                       true},
-        LaunchImageArg{"https://foo/bar.img", "", "https://foo/bar.img"},
-        LaunchImageArg{"http://foo/bar.img", "", "http://foo/bar.img"}));
+        LaunchImageArg{"noble", mpt::LaunchFromAlias("noble", "")},
+        LaunchImageArg{"22.04", mpt::LaunchFromAlias("22.04", "")},
+        LaunchImageArg{"daily:noble", mpt::LaunchFromAlias("noble", "daily")},
+        LaunchImageArg{"file://custom.img", mpt::LaunchFromFile("custom.img")},
+        LaunchImageArg{"file://./custom.img", mpt::LaunchFromFile("custom.img")},
+        LaunchImageArg{"file://../custom.img", mpt::LaunchFromFile("../custom.img")},
+        LaunchImageArg{"file://dir/custom.img", mpt::LaunchFromFile("dir/custom.img")},
+        LaunchImageArg{"file://.hidden.img", mpt::LaunchFromFile(".hidden.img")},
+        LaunchImageArg{"file://spa ced.img", mpt::LaunchFromFile("spa ced.img")},
+        LaunchImageArg{"file://./spa ced.img", mpt::LaunchFromFile("spa ced.img")},
+        LaunchImageArg{"file://spa%20ced.img", mpt::LaunchFromFile("spa ced.img")},
+        LaunchImageArg{"file://100%25.img", mpt::LaunchFromFile("100%.img")},
+        LaunchImageArg{"file://100%.img", mpt::LaunchFromFile("100%.img")},
+        LaunchImageArg{"file://x#1.img", mpt::LaunchFromFile("x#1.img")},
+        LaunchImageArg{"file:///abs/custom.img", mpt::LaunchFromFile("/abs/custom.img")},
+        LaunchImageArg{"file:///spa%20ced.img", mpt::LaunchFromFile("/spa ced.img")},
+        LaunchImageArg{"file:///100%25.img", mpt::LaunchFromFile("/100%.img")},
+        LaunchImageArg{"file:///100%.img", mpt::LaunchFromFile("/100%.img")},
+        LaunchImageArg{"file:///x#1.img", mpt::LaunchFromFile("/x#1.img")},
+        LaunchImageArg{"file://C:/abs/custom.img", mpt::LaunchFromFile("C:/abs/custom.img"), true},
+        LaunchImageArg{"file:///D:/abs/custom.img", mpt::LaunchFromFile("D:/abs/custom.img"), true},
+        LaunchImageArg{"file:///D:/spa%20ced.img", mpt::LaunchFromFile("D:/spa ced.img"), true},
+        LaunchImageArg{"file:///D:/100%25.img", mpt::LaunchFromFile("D:/100%.img"), true},
+        LaunchImageArg{"file:///D:/100%.img", mpt::LaunchFromFile("D:/100%.img"), true},
+        LaunchImageArg{"file:///D:/x#1.img", mpt::LaunchFromFile("D:/x#1.img"), true},
+        LaunchImageArg{"https://foo/bar.img", mpt::LaunchFromUrl("https://foo/bar.img")},
+        LaunchImageArg{"http://foo/bar.img", mpt::LaunchFromUrl("http://foo/bar.img")}));
 
 TEST_F(LaunchImageArgTest, emptyFileUrlIsAnError)
 {

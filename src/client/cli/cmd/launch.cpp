@@ -295,10 +295,11 @@ mp::ParseCode cmd::Launch::parse_args(mp::ArgParser* parser)
         {
             // Convert to absolute because the daemon doesn't know where the client is being
             // executed.
-            const auto file_uri = QUrl::fromLocalFile(QFileInfo{*path}.absoluteFilePath())
-                                      .toString();
+            const auto absolute_path = QFileInfo{*path}.absoluteFilePath();
+            const auto prefix = absolute_path.startsWith("/") ? "file://" : "file:///";
+            const auto file_uri = prefix + absolute_path;
 
-            if (path->isEmpty() || !QUrl{file_uri}.isValid())
+            if (absolute_path.isEmpty() || !QUrl{file_uri}.isValid())
             {
                 cerr << "Invalid file URL `" << remote_image_name.toStdString() << "`\n";
                 return ParseCode::CommandLineError;
