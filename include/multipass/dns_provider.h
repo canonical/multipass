@@ -30,7 +30,7 @@ namespace multipass
  * Makes instances resolvable by name from the host, as "<host>.<domain>".
  *
  * Hides how: what answers the queries (a built-in DNS server, or one the platform already runs)
- * and how the host's resolver is pointed at it (e.g. NRPT, /etc/resolver, systemd-resolved).
+ * and how the host's resolver is pointed at it (e.g. NRPT, mDNSResponder, systemd-resolved).
  * Destroying a started provider tears it down.
  *
  * set_host() and remove_host() may be called from any thread, concurrently with each other and
