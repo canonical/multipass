@@ -4,6 +4,7 @@ import 'package:basics/basics.dart';
 import 'package:flutter/material.dart' hide Switch, ImageInfo, Tooltip;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rxdart/rxdart.dart';
+import 'package:fpdart/fpdart.dart';
 
 import '../ffi.dart';
 import '../l10n/app_localizations.dart';
@@ -173,10 +174,8 @@ class _LaunchFormState extends ConsumerState<LaunchForm> {
       initialValue: '', // Start with empty to let ZoneDropdown set the default
       onSaved: (value) => launchRequest.zone = value ?? '',
       builder: (field) {
-        final hasAvailableZones = zones.any((z) => z.available);
         return ZoneDropdown(
           value: field.value!,
-          enabled: hasAvailableZones,
           onChanged: (value) {
             field.didChange(value);
             launchRequest.zone = value ?? '';
@@ -343,10 +342,8 @@ class _LaunchFormState extends ConsumerState<LaunchForm> {
                   Row(
                     children: [
                       zoneDropdown,
-                      if (!selectedZoneAvailable &&
-                          launchRequest.zone.isNotEmpty &&
-                          !zones.any((z) =>
-                              z.name == launchRequest.zone && z.available))
+                      if (launchRequest.zone.isNotEmpty &&
+                          !selectedZoneAvailable)
                         Padding(
                           padding: const EdgeInsets.only(left: 8),
                           child: MouseRegion(
@@ -378,8 +375,7 @@ class _LaunchFormState extends ConsumerState<LaunchForm> {
                             ),
                           ),
                         ),
-                      if (!selectedZoneAvailable &&
-                          !zones.any((z) => z.available))
+                      if (zones.where((z) => !z.available).length >= 2)
                         Padding(
                           padding: const EdgeInsets.only(left: 8),
                           child: MouseRegion(
@@ -387,8 +383,10 @@ class _LaunchFormState extends ConsumerState<LaunchForm> {
                             child: GestureDetector(
                               onTap: () {
                                 final grpcClient = ref.read(grpcClientProvider);
-                                final allZones =
-                                    zones.map((z) => z.name).toList();
+                                final allZones = zones
+                                    .filter((z) => !z.available)
+                                    .map((z) => z.name)
+                                    .toList();
                                 grpcClient.zonesState(allZones, true).then((_) {
                                   updateZoneAvailability();
                                   ref.read(notificationsProvider.notifier).add(
