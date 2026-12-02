@@ -1,0 +1,42 @@
+name: Install snap
+description: Install a snap from the store, retrying on failure.
+
+inputs:
+  name:
+    description: Snap to install.
+    required: true
+  channel:
+    description: Channel to install from. Empty uses the store default.
+    default: ''
+  classic:
+    description: Install with classic confinement.
+    default: 'false'
+  refresh:
+    description: Refresh to `channel` instead if the snap is already installed.
+    default: 'false'
+  flags:
+    description: Extra flags for `snap install` / `snap refresh`.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install ${{ inputs.name }}
+      uses: ./.github/actions/retry
+      with:
+        label: snap install ${{ inputs.name }}
+        command: |
+          name='${{ inputs.name }}'
+          args=()
+          if [ -n '${{ inputs.channel }}' ]; then
+            args+=('--channel=${{ inputs.channel }}')
+          fi
+          if [ '${{ inputs.classic }}' = true ]; then
+            args+=(--classic)
+          fi
+          args+=(${{ inputs.flags }})
+          if [ '${{ inputs.refresh }}' = true ] && snap list "$name" > /dev/null 2>&1; then
+            sudo snap refresh "$name" "${args[@]}"
+          else
+            sudo snap install "$name" "${args[@]}"
+          fi
