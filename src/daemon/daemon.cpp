@@ -1571,6 +1571,16 @@ void mp::Daemon::connect_rpc(DaemonRpc& rpc)
     connect(&DaemonRpc::on_zones_state, &Daemon::zones_state);
 }
 
+template <typename T>
+void mp::Daemon::register_async_operation(QFuture<T> future)
+{
+    ++pending_async_operations;
+
+    future.then(this, [this](QFuture<T>) { --pending_async_operations; }).onCanceled(this, [this] {
+        --pending_async_operations;
+    });
+}
+
 mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     : config{std::move(the_config)},
       vm_instance_specs{
@@ -1840,7 +1850,7 @@ void mp::Daemon::shutdown_grpc_server()
 
     // The completion of some async operations are not tied to the completion of an RPC.
     // So make sure that all async operations are finished.
-    while (!async_future_watchers.empty())
+    while (pending_async_operations != 0)
     {
         QThread::sleep(poll_interval);
         QCoreApplication::processEvents(QEventLoop::AllEvents);
@@ -1858,6 +1868,29 @@ bool mp::Daemon::reject_if_migrating(std::string_view rpc_name, DaemonRpcContext
     mpl::info(category, "Rejecting '{}' while a migration is in progress", rpc_name);
     context->set_value(mp::hyperv::migration_conflict_status(rpc_name));
     return true;
+}
+
+template <typename Reply>
+auto mp::Daemon::make_finish_readiness_operation_cb(mp::DaemonRpcContext* context,
+                                                    const std::string& errors)
+{
+    return std::bind_front(&Daemon::finish_readiness_operation<Reply>, this, context, errors);
+}
+
+template <typename Reply, typename Request>
+auto mp::Daemon::make_write_update_info_cb(
+    grpc::ServerReaderWriterInterface<Reply, Request>* server)
+{
+    return [update_prompt = config->update_prompt.get(),
+            server](std::vector<multipass::ReadinessResult> results) {
+        if (server)
+        {
+            Reply reply;
+            update_prompt->populate_if_time_to_show(reply.mutable_update_info());
+            server->Write(reply);
+        }
+        return results;
+    };
 }
 
 void mp::Daemon::create(const CreateRequest* request,
@@ -2565,12 +2598,12 @@ try
         starting_vms.push_back(vm_it->first);
     }
 
-    auto future_watcher = create_future_watcher();
-    future_watcher->setFuture(async_wait_multiple_vms_ready(server,
-                                                            starting_vms,
-                                                            timeout,
-                                                            context,
-                                                            fmt::to_string(start_errors)));
+    register_async_operation(
+        async_wait_multiple_vms_ready(server, starting_vms, timeout)
+            .then(QtFuture::Launch::Async, make_write_update_info_cb(server))
+            .then(this,
+                  make_finish_readiness_operation_cb<StartReply>(context,
+                                                                 fmt::to_string(start_errors))));
 }
 catch (const std::exception& e)
 {
@@ -2697,82 +2730,67 @@ try
         resume_status = restart_start_suspended_instances(instance_selection.operative_selection,
                                                           resumed_vms);
 
+    auto wait_for_ssh_op = std::bind(wait_for_ssh_up, std::move(resumed_vms), timeout);
+    auto restart_op = [this,
+                       resume_status,
+                       instance_names = std::move(instance_names),
+                       timeout,
+                       context,
+                       server,
+                       running_only](QFuture<grpc::Status> future) {
+        try
+        {
+            auto [instance_selection,
+                  status] = select_instances_and_react(operative_instances,
+                                                       deleted_instances,
+                                                       instance_names,
+                                                       InstanceGroup::Operative,
+                                                       require_operative_instances_reaction);
+            if (!status.ok())
+                return context->set_value(status);
+
+            const auto& instance_targets = instance_selection.operative_selection;
+            std::vector<std::string> starting_vms;
+
+            status = grpc_concatenate_status(resume_status, future.result());
+            status = grpc_concatenate_status(
+                status,
+                cmd_vms(
+                    instance_targets,
+                    [this, &starting_vms, running_only](VirtualMachine& vm) {
+                        try
+                        {
+                            auto status = this->reboot_vm(vm, running_only);
+                            if (status.ok())
+                                starting_vms.push_back(vm.get_name());
+                            return status;
+                        }
+                        catch (const std::exception& e)
+                        {
+                            return grpc::Status{grpc::FAILED_PRECONDITION, e.what(), ""};
+                        }
+                    },
+                    /*fail_early=*/false)); // 1st pass to reboot all targets
+
+            if (starting_vms.empty())
+                return context->set_value(status);
+
+            register_async_operation(
+                async_wait_multiple_vms_ready(server, starting_vms, timeout)
+                    .then(QtFuture::Launch::Async, make_write_update_info_cb(server))
+                    .then(
+                        this,
+                        make_finish_readiness_operation_cb<RestartReply>(context,
+                                                                         status.error_message())));
+        }
+        catch (const std::exception& e)
+        {
+            return context->set_value({grpc::FAILED_PRECONDITION, e.what(), ""});
+        }
+    };
+
     // Only the wait for SSH runs in the background
-    auto resume_future_watcher = std::make_unique<QFutureWatcher<AsyncOperationStatus>>();
-    auto future_key = utils::make_uuid();
-    QObject::connect(
-        resume_future_watcher.get(),
-        &QFutureWatcher<AsyncOperationStatus>::finished,
-        [this,
-         resume_future_watcher = resume_future_watcher.get(),
-         resume_status,
-         instance_names = std::move(instance_names),
-         future_key,
-         timeout,
-         context,
-         server,
-         running_only] {
-            try
-            {
-                auto sg = sg::make_scope_guard([this, future_key]() noexcept -> void {
-                    mp::top_catch_all(category, [this, future_key]() {
-                        async_future_watchers.erase(future_key);
-                    });
-                });
-                auto [instance_selection,
-                      status] = select_instances_and_react(operative_instances,
-                                                           deleted_instances,
-                                                           instance_names,
-                                                           InstanceGroup::Operative,
-                                                           require_operative_instances_reaction);
-                if (!status.ok())
-                    return context->set_value(status);
-
-                const auto& instance_targets = instance_selection.operative_selection;
-                std::vector<std::string> starting_vms;
-
-                status = grpc_concatenate_status(resume_status,
-                                                 resume_future_watcher->future().result().status);
-                status = grpc_concatenate_status(
-                    status,
-                    cmd_vms(
-                        instance_targets,
-                        [this, &starting_vms, running_only](VirtualMachine& vm) {
-                            try
-                            {
-                                auto status = this->reboot_vm(vm, running_only);
-                                if (status.ok())
-                                    starting_vms.push_back(vm.get_name());
-                                return status;
-                            }
-                            catch (const std::exception& e)
-                            {
-                                return grpc::Status{grpc::FAILED_PRECONDITION, e.what(), ""};
-                            }
-                        },
-                        /*fail_early=*/false)); // 1st pass to reboot all targets
-
-                if (starting_vms.empty())
-                    return context->set_value(status);
-
-                auto future_watcher = create_future_watcher();
-                future_watcher->setFuture(async_wait_multiple_vms_ready(server,
-                                                                        starting_vms,
-                                                                        timeout,
-                                                                        context,
-                                                                        status.error_message()));
-            }
-            catch (const std::exception& e)
-            {
-                return context->set_value({grpc::FAILED_PRECONDITION, e.what(), ""});
-            }
-        });
-
-    resume_future_watcher->setFuture(QtConcurrent::run(
-        [resumed_vms = std::move(resumed_vms), timeout]() -> AsyncOperationStatus {
-            return {wait_for_ssh_up(resumed_vms, timeout), nullptr};
-        }));
-    async_future_watchers.insert({future_key, std::move(resume_future_watcher)});
+    register_async_operation(QtConcurrent::run(wait_for_ssh_op).then(this, restart_op));
 }
 catch (const std::exception& e)
 {
@@ -3193,37 +3211,26 @@ try
     }
 
     // Only the wait for SSH runs in the background; the rest happens in the main thread
-    auto resume_future_watcher = std::make_unique<QFutureWatcher<AsyncOperationStatus>>();
-    auto future_key = utils::make_uuid();
-    QObject::connect(
-        resume_future_watcher.get(),
-        &QFutureWatcher<AsyncOperationStatus>::finished,
-        [this,
-         resume_future_watcher = resume_future_watcher.get(),
-         future_key,
-         instance_name,
-         request = *request,
-         restart,
-         server,
-         context] {
-            auto sg = sg::make_scope_guard([this, future_key]() noexcept -> void {
-                mp::top_catch_all(category, [this, future_key]() {
-                    async_future_watchers.erase(future_key);
-                });
-            });
-
-            if (const auto status = resume_future_watcher->future().result().status; !status.ok())
+    auto wait_for_ssh_op = [vm = operative_instances.at(instance_name)]() {
+        return wait_for_ssh_up({vm}, mp::default_timeout);
+    };
+    auto finish_snapshot = [this, instance_name, request = *request, restart, server, context](
+                               QFuture<grpc::Status> future) {
+        try
+        {
+            if (const auto status = future.result(); !status.ok())
                 return context->set_value(
                     grpc::Status{grpc::StatusCode::INTERNAL, status.error_message(), ""});
 
             snapshot_finish(instance_name, request, restart, server, context);
-        });
+        }
+        catch (const std::exception& e)
+        {
+            context->set_value(grpc::Status{grpc::StatusCode::INTERNAL, e.what(), ""});
+        }
+    };
 
-    resume_future_watcher->setFuture(
-        QtConcurrent::run([vm = operative_instances.at(instance_name)]() -> AsyncOperationStatus {
-            return {wait_for_ssh_up({vm}, mp::default_timeout), nullptr};
-        }));
-    async_future_watchers.insert({future_key, std::move(resume_future_watcher)});
+    register_async_operation(QtConcurrent::run(wait_for_ssh_op).then(this, finish_snapshot));
 }
 catch (const std::exception& e)
 {
@@ -3568,13 +3575,11 @@ try // clang-format on
     auto status = cmd_vms(instances, operation);
     if (status.ok())
     {
-        auto future_watcher = create_future_watcher();
-        future_watcher->setFuture(
+        register_async_operation(
             async_wait_multiple_vms_ready<StartReply, StartRequest>(nullptr,
                                                                     starting_vms,
-                                                                    mp::default_timeout,
-                                                                    nullptr,
-                                                                    std::string()));
+                                                                    mp::default_timeout)
+                .then(this, make_finish_readiness_operation_cb<StartReply>(nullptr)));
 
         for (auto&& z : zones)
             z.get().set_available(request->available());
@@ -3620,22 +3625,23 @@ void mp::Daemon::on_suspend()
 void mp::Daemon::on_restart(const std::string& name)
 {
     stop_mounts(name);
-    auto future_watcher = create_future_watcher([this, name]() {
-        try
-        {
-            operative_instances.at(name)->set_running();
-        }
-        catch (const std::out_of_range&)
-        {
-            // logging is dangerous since this thread is probably in a corrupt state
-        }
-    });
-    future_watcher->setFuture(
+    register_async_operation(
         async_wait_multiple_vms_ready<StartReply, StartRequest>(nullptr,
                                                                 std::vector<std::string>{name},
-                                                                mp::default_timeout,
-                                                                nullptr,
-                                                                std::string()));
+                                                                mp::default_timeout)
+            .then(this,
+                  [this, name](const std::vector<ReadinessResult>& results) {
+                      try
+                      {
+                          operative_instances.at(name)->set_running();
+                      }
+                      catch (const std::out_of_range&)
+                      {
+                          // logging is dangerous since this thread is probably in a corrupt state
+                      }
+                      return results;
+                  })
+            .then(this, make_finish_readiness_operation_cb<StartReply>(nullptr)));
 }
 
 void mp::Daemon::persist_state_for(const std::string& name, const VirtualMachine::State& state)
@@ -3739,89 +3745,6 @@ void mp::Daemon::create_vm(const CreateRequest* request,
     auto timeout = timeout_for(request->timeout());
 
     preparing_instances.insert(name);
-
-    auto prepare_future_watcher = new QFutureWatcher<mp::VirtualMachineDescription>();
-
-    QObject::connect(
-        prepare_future_watcher,
-        &QFutureWatcher<mp::VirtualMachineDescription>::finished,
-        [this, server, context, name, timeout, start, prepare_future_watcher] {
-            // Per-RPC ClientLogger lifecycle is managed by DaemonRpcContextImpl.
-
-            try
-            {
-                auto vm_desc = prepare_future_watcher->future().result();
-
-                vm_instance_specs[name] = {
-                    .num_cores = vm_desc.num_cores,
-                    .mem_size = vm_desc.mem_size,
-                    .disk_space = vm_desc.disk_space,
-                    .default_mac_address = vm_desc.default_mac_address,
-                    .extra_interfaces = vm_desc.extra_interfaces,
-                    .ssh_username = config->ssh_username,
-                    .state = VirtualMachine::State::stopped,
-                    .mounts = {},
-                    .deleted = false,
-                    .metadata = {},
-                    .clone_count = 0,
-                    .zone = vm_desc.zone,
-                };
-
-                operative_instances[name] = config->factory->create_virtual_machine(
-                    vm_desc,
-                    *config->ssh_key_provider,
-                    *this);
-                preparing_instances.erase(name);
-
-                persist_instances();
-
-                if (start)
-                {
-                    LaunchReply reply;
-                    reply.set_create_message("Starting " + name);
-                    server->Write(reply);
-
-                    operative_instances[name]->start();
-
-                    auto future_watcher = create_future_watcher(
-                        [this, server, name, zone = vm_desc.zone] {
-                            LaunchReply reply;
-                            reply.set_vm_instance_name(name);
-                            config->update_prompt->populate_if_time_to_show(
-                                reply.mutable_update_info());
-
-                            if (config->factory->supports_availability_zones())
-                                reply.set_zone(zone);
-                            server->Write(reply);
-                        });
-                    future_watcher->setFuture(
-                        async_wait_multiple_vms_ready<LaunchReply, LaunchRequest>(
-                            server,
-                            std::vector<std::string>{name},
-                            timeout,
-                            context,
-                            std::string()));
-                }
-                else
-                {
-                    context->set_value(grpc::Status::OK);
-                }
-            }
-            catch (const std::exception& e)
-            {
-                mp::top_catch_all(category, [this, name]() {
-                    preparing_instances.erase(name);
-                    release_resources(name);
-                    operative_instances.erase(name);
-                    persist_instances();
-                });
-
-                context->set_value(
-                    grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, e.what(), ""));
-            }
-
-            prepare_future_watcher->deleteLater();
-        });
 
     auto make_vm_description = [this, server, request, name, zone_name, checked_args]() mutable
         -> mp::VirtualMachineDescription {
@@ -3948,7 +3871,82 @@ void mp::Daemon::create_vm(const CreateRequest* request,
         }
     };
 
-    prepare_future_watcher->setFuture(QtConcurrent::run(make_vm_description));
+    auto finish_create = [this, server, context, name, timeout, start](
+                             QFuture<mp::VirtualMachineDescription> future) {
+        try
+        {
+            auto vm_desc = future.result();
+
+            vm_instance_specs[name] = {
+                .num_cores = vm_desc.num_cores,
+                .mem_size = vm_desc.mem_size,
+                .disk_space = vm_desc.disk_space,
+                .default_mac_address = vm_desc.default_mac_address,
+                .extra_interfaces = vm_desc.extra_interfaces,
+                .ssh_username = config->ssh_username,
+                .state = VirtualMachine::State::stopped,
+                .mounts = {},
+                .deleted = false,
+                .metadata = {},
+                .clone_count = 0,
+                .zone = vm_desc.zone,
+            };
+
+            operative_instances[name] = config->factory->create_virtual_machine(
+                vm_desc,
+                *config->ssh_key_provider,
+                *this);
+            preparing_instances.erase(name);
+
+            persist_instances();
+
+            if (start)
+            {
+                LaunchReply reply;
+                reply.set_create_message("Starting " + name);
+                server->Write(reply);
+
+                operative_instances[name]->start();
+
+                register_async_operation(
+                    async_wait_multiple_vms_ready<LaunchReply, LaunchRequest>(
+                        server,
+                        std::vector<std::string>{name},
+                        timeout)
+                        .then(this,
+                              [this, server, name, zone = vm_desc.zone](
+                                  const std::vector<ReadinessResult>& results) {
+                                  LaunchReply reply;
+                                  reply.set_vm_instance_name(name);
+                                  config->update_prompt->populate_if_time_to_show(
+                                      reply.mutable_update_info());
+
+                                  if (config->factory->supports_availability_zones())
+                                      reply.set_zone(zone);
+                                  server->Write(reply);
+                                  return results;
+                              })
+                        .then(this, make_finish_readiness_operation_cb<LaunchReply>(context)));
+            }
+            else
+            {
+                context->set_value(grpc::Status::OK);
+            }
+        }
+        catch (const std::exception& e)
+        {
+            mp::top_catch_all(category, [this, name]() {
+                preparing_instances.erase(name);
+                release_resources(name);
+                operative_instances.erase(name);
+                persist_instances();
+            });
+
+            context->set_value(grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, e.what(), ""));
+        }
+    };
+
+    register_async_operation(QtConcurrent::run(make_vm_description).then(this, finish_create));
 }
 
 void mp::Daemon::delete_vm(InstanceTable::iterator vm_it, DeleteReply& response)
@@ -4192,24 +4190,6 @@ mp::MountHandler::ShPtr mp::Daemon::make_mount(VirtualMachine* vm,
         return vm->make_native_mount_handler(target, mount);
 }
 
-QFutureWatcher<mp::Daemon::AsyncOperationStatus>* mp::Daemon::create_future_watcher(
-    std::function<void()> const& finished_op)
-{
-    auto uuid = mp::utils::make_uuid();
-    auto future_watcher = std::make_unique<QFutureWatcher<AsyncOperationStatus>>();
-    auto future_watcher_p = future_watcher.get();
-    async_future_watchers.insert({uuid, std::move(future_watcher)});
-
-    QObject::connect(future_watcher_p,
-                     &QFutureWatcher<AsyncOperationStatus>::finished,
-                     [this, uuid, finished_op] {
-                         finished_op();
-                         finish_async_operation(uuid);
-                     });
-
-    return future_watcher_p;
-}
-
 template <typename LogMsgReply, typename Request>
 QFuture<mp::ReadinessResult> mp::Daemon::async_wait_vm_ready_impl(
     const std::string& name,
@@ -4377,61 +4357,48 @@ mp::Daemon::async_wait_vm_ready(const std::string& name,
 }
 
 template <typename Reply, typename Request>
-QFuture<mp::Daemon::AsyncOperationStatus>
+QFuture<std::vector<mp::ReadinessResult>>
 mp::Daemon::async_wait_multiple_vms_ready(grpc::ServerReaderWriterInterface<Reply, Request>* server,
                                           const std::vector<std::string>& vms,
-                                          const std::chrono::seconds& timeout,
-                                          DaemonRpcContext* context,
-                                          const std::string& start_errors)
+                                          const std::chrono::seconds& timeout)
 {
     std::vector<QFuture<ReadinessResult>> futures;
     for (const auto& name : vms)
         futures.push_back(async_wait_vm_ready(name, timeout, server));
 
     return QtFuture::whenAll(futures.begin(), futures.end())
-        .then(
-            QtFuture::Launch::Async, // Run in a worker thread because server->Write might take time
-            [=, update_prompt = config->update_prompt.get()](
-                const QList<QFuture<ReadinessResult>>& finished_futures) {
-                if constexpr (std::is_same_v<Reply, StartReply> ||
-                              std::is_same_v<Reply, RestartReply>)
-                {
-                    if (server)
-                    {
-                        // If we're here, we're sure that update_prompt is still alive, since the
-                        // daemon must be still alive because this RPC hasn't finished yet
-                        // TODO: Move RPC specific behavior to the RPC handlers
-                        Reply reply;
-                        update_prompt->populate_if_time_to_show(reply.mutable_update_info());
-                        server->Write(reply);
-                    }
-                }
+        .then([](const QList<QFuture<ReadinessResult>>& finished_futures) {
+            std::vector<ReadinessResult> results;
+            results.reserve(finished_futures.size());
 
-                std::vector<ReadinessResult> results;
-                results.reserve(finished_futures.size());
+            for (const auto& future : finished_futures)
+                results.push_back(future.result());
 
-                for (const auto& future : finished_futures)
-                    results.push_back(future.result());
-
-                return AsyncOperationStatus{
-                    mp::grpc_status_for_readiness<Reply>(results, start_errors),
-                    context};
-            });
+            return results;
+        });
 }
 
-void mp::Daemon::finish_async_operation(const std::string& async_future_key)
+template <typename Reply>
+void mp::Daemon::finish_readiness_operation(DaemonRpcContext* context,
+                                            const std::string& errors,
+                                            QFuture<std::vector<ReadinessResult>> future)
 {
-    if (!async_future_watchers.contains(async_future_key))
-        return;
+    auto status = grpc::Status::OK;
+    try
+    {
+        status = grpc_status_for_readiness<Reply>(future.result(), errors);
 
-    auto async_op_result = async_future_watchers.at(async_future_key)->result();
-    async_future_watchers.erase(async_future_key);
+        if (!status.ok())
+            persist_instances();
+    }
+    catch (const std::exception& e)
+    {
+        status = grpc::Status{grpc::FAILED_PRECONDITION, e.what(), ""};
+        mpl::error(category, "Error occurred while waiting for VM to be ready: {}", e.what());
+    }
 
-    if (!async_op_result.status.ok())
-        persist_instances();
-
-    if (async_op_result.context)
-        async_op_result.context->set_value(async_op_result.status);
+    if (context)
+        context->set_value(status);
 }
 
 void mp::Daemon::update_manifests_all(const bool force_update)
@@ -4759,32 +4726,31 @@ void mp::Daemon::snapshot_restart_vm(
         // failure
         return context->set_value(final_status);
     }
-    auto future_watcher = std::make_unique<QFutureWatcher<AsyncOperationStatus>>();
-    auto future_key = utils::make_uuid();
-    QObject::connect(future_watcher.get(),
-                     &QFutureWatcher<AsyncOperationStatus>::finished,
-                     [this,
-                      future_watcher = future_watcher.get(),
-                      future_key,
-                      server,
-                      snapshot_name = final_reply.snapshot(),
-                      final_status] {
-                         auto async_op_status = future_watcher->future().result();
+    register_async_operation(
+        async_wait_multiple_vms_ready(server,
+                                      std::vector<std::string>{vm_name},
+                                      mp::default_timeout)
+            .then(this,
+                  [server, context, snapshot_name = final_reply.snapshot(), final_status](
+                      QFuture<std::vector<ReadinessResult>> future) {
+                      mp::SnapshotReply reply;
+                      try
+                      {
+                          auto status = mp::grpc_status_for_readiness<SnapshotReply>(
+                              future.result(),
+                              std::string());
 
-                         mp::SnapshotReply reply;
-                         if (!async_op_status.status.ok())
-                             reply.set_warnings(async_op_status.status.error_message());
-                         reply.set_snapshot(snapshot_name);
+                          if (!status.ok())
+                              reply.set_warnings(status.error_message());
+                      }
+                      catch (const std::exception& e)
+                      {
+                          reply.set_warnings(e.what());
+                      }
+                      reply.set_snapshot(snapshot_name);
 
-                         server->Write(reply);
+                      server->Write(reply);
 
-                         async_op_status.context->set_value(final_status);
-                         this->async_future_watchers.erase(future_key);
-                     });
-    future_watcher->setFuture(async_wait_multiple_vms_ready(server,
-                                                            std::vector<std::string>{vm_name},
-                                                            mp::default_timeout,
-                                                            context,
-                                                            std::string()));
-    async_future_watchers.insert({future_key, std::move(future_watcher)});
+                      context->set_value(final_status);
+                  }));
 }
