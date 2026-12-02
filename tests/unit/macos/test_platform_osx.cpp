@@ -398,4 +398,16 @@ TEST(PlatformOSX, removeAliasScriptThrowsIfCannotRemoveScript)
                          std::runtime_error,
                          mpt::match_what(StrEq("No such file or directory")));
 }
+
+// Rejected before mDNSResponder is contacted, so nothing is published.
+TEST(PlatformOSX, dnsProviderRejectsDomainsOutsideLocal)
+{
+    const auto provider = MP_PLATFORM.make_dns_provider();
+
+    EXPECT_THROW(provider->start(""), std::invalid_argument);
+    MP_EXPECT_THROW_THAT(provider->start("multipass.internal"),
+                         std::invalid_argument,
+                         mpt::match_what(HasSubstr("\".local\"")));
+    EXPECT_THROW(provider->start("multipass.localhost"), std::invalid_argument);
+}
 } // namespace
