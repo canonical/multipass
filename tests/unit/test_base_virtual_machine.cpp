@@ -32,6 +32,7 @@
 
 #include <shared/base_virtual_machine.h>
 
+#include <multipass/constants.h>
 #include <multipass/exceptions/file_open_failed_exception.h>
 #include <multipass/exceptions/ip_unavailable_exception.h>
 #include <multipass/exceptions/snapshot_exceptions.h>
@@ -119,7 +120,8 @@ struct MockBaseVirtualMachine : public mpt::MockVirtualMachineT<mp::BaseVirtualM
     MOCK_METHOD(std::optional<St>, fetch_backend_state, (), (override));
     MOCK_METHOD(void, handle_state_update, (), (override));
 
-    using mp::BaseVirtualMachine::desc;
+    using mp::BaseVirtualMachine::description;
+    using mp::BaseVirtualMachine::edit_description;
     using mp::BaseVirtualMachine::renew_ssh_session; // promote to public
 
     void simulate_state(St state)
@@ -260,6 +262,12 @@ struct BaseVM : public Test
 
         return vm.tmp_dir->filePath(
             QString::fromStdString(fmt::format("{:04}.snapshot.json", idx)));
+    }
+
+    boost::json::value persisted_description() const
+    {
+        return boost::json::parse(
+            mpt::load(vm.tmp_dir->filePath(mp::vm_description_file_name)).toStdString());
     }
 
     static std::string n_occurrences(const std::string& regex, int n)
@@ -865,9 +873,17 @@ TEST_F(BaseVM, restoresSnapshots)
     EXPECT_CALL(snapshot, get_mounts).WillRepeatedly(ReturnRef(original_specs.mounts));
     EXPECT_CALL(snapshot, get_metadata).WillRepeatedly(ReturnRef(original_specs.metadata));
 
+    auto [mock_file_ops, file_ops_guard] = mpt::MockFileOps::inject();
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _)).Times(1);
+
     vm.restore_snapshot(snapshot_name, changed_specs);
 
     EXPECT_EQ(original_specs, changed_specs);
+    EXPECT_EQ(vm.description().num_cores, original_specs.num_cores);
+    EXPECT_EQ(vm.description().mem_size, original_specs.mem_size);
+    EXPECT_EQ(vm.description().disk_space, original_specs.disk_space);
+    EXPECT_EQ(vm.description().extra_interfaces, original_specs.extra_interfaces);
+    EXPECT_EQ(vm.description().metadata, original_specs.metadata);
 }
 
 TEST_F(BaseVM, restoresSnapshotsWithExtraInterfaceDiff)
@@ -1358,7 +1374,55 @@ TEST_F(BaseVM, rollsbackFailedRestore)
     EXPECT_EQ(vm.take_snapshot(current_specs, "", "")->get_parent().get(), &last_snapshot);
 }
 
-TEST_F(BaseVM, rollsBackDescriptionOnFailedRestore)
+TEST_F(BaseVM, completesRestoreWhenDescriptionWriteFails)
+{
+    mock_snapshotting();
+
+    const mp::VMSpecs snapshot_specs{
+        .num_cores = 2,
+        .mem_size = mp::MemorySize{"2G"},
+        .disk_space = mp::MemorySize{"8G"},
+        .state = St::stopped,
+    };
+    vm.take_snapshot(snapshot_specs, "target", "");
+    vm.take_snapshot(snapshot_specs, "head", "");
+
+    auto& target = *snapshot_album[0];
+    EXPECT_CALL(target, get_state).WillRepeatedly(Return(snapshot_specs.state));
+    EXPECT_CALL(target, get_num_cores).WillRepeatedly(Return(snapshot_specs.num_cores));
+    EXPECT_CALL(target, get_mem_size).WillRepeatedly(Return(snapshot_specs.mem_size));
+    EXPECT_CALL(target, get_disk_space).WillRepeatedly(Return(snapshot_specs.disk_space));
+    EXPECT_CALL(target, get_mounts).WillRepeatedly(ReturnRef(snapshot_specs.mounts));
+    EXPECT_CALL(target, get_metadata).WillRepeatedly(ReturnRef(snapshot_specs.metadata));
+    EXPECT_CALL(target, apply);
+
+    auto current_specs = snapshot_specs;
+    current_specs.num_cores = 9;
+    current_specs.metadata["changed"] = true;
+
+    auto [mock_file_ops, file_ops_guard] = mpt::MockFileOps::inject<NiceMock>();
+    MP_DELEGATE_MOCK_CALLS_ON_BASE(*mock_file_ops, mkpath, mp::FileOps);
+    MP_DELEGATE_MOCK_CALLS_ON_BASE(*mock_file_ops, flush, mp::FileOps);
+    MP_DELEGATE_MOCK_CALLS_ON_BASE_WITH_MATCHERS(*mock_file_ops,
+                                                 open,
+                                                 mp::FileOps,
+                                                 (A<QIODevice&>(), A<QIODevice::OpenMode>()));
+    MP_DELEGATE_MOCK_CALLS_ON_BASE_WITH_MATCHERS(*mock_file_ops,
+                                                 write,
+                                                 mp::FileOps,
+                                                 (A<QIODevice&>(), A<const char*>(), A<qint64>()));
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _))
+        .WillOnce(Throw(std::runtime_error{"intentional"}));
+
+    EXPECT_NO_THROW(vm.restore_snapshot("target", current_specs));
+
+    EXPECT_EQ(current_specs, snapshot_specs);
+    EXPECT_EQ(vm.description().num_cores, snapshot_specs.num_cores);
+    EXPECT_EQ(vm.description().metadata, snapshot_specs.metadata);
+    EXPECT_EQ(vm.take_snapshot(snapshot_specs, "after", "")->get_parent().get(), &target);
+}
+
+TEST_F(BaseVM, leavesDescriptionUnchangedWhenRestoreFailsBeforeDescriptionUpdate)
 {
     mock_snapshotting();
 
@@ -1370,16 +1434,13 @@ TEST_F(BaseVM, rollsBackDescriptionOnFailedRestore)
     auto& snapshot = *snapshot_album[0];
 
     const std::vector<mp::NetworkInterface> snapshot_interfaces{{"id", "52:54:00:56:78:91", true}};
-    const auto orig_num_cores = vm.desc.num_cores;
-    const auto orig_interfaces = vm.desc.extra_interfaces;
+    const auto orig_num_cores = vm.description().num_cores;
+    const auto orig_interfaces = vm.description().extra_interfaces;
 
     EXPECT_CALL(snapshot, get_mounts).WillRepeatedly(ReturnRef(specs.mounts));
     EXPECT_CALL(snapshot, get_metadata).WillRepeatedly(ReturnRef(specs.metadata));
     EXPECT_CALL(snapshot, get_extra_interfaces).WillRepeatedly(Return(snapshot_interfaces));
-    EXPECT_CALL(snapshot, apply).WillOnce([this, orig_num_cores, &snapshot_interfaces] {
-        vm.desc.num_cores = orig_num_cores + 1;
-        vm.desc.extra_interfaces = snapshot_interfaces;
-    });
+    EXPECT_CALL(snapshot, apply);
     EXPECT_CALL(*mock_cloud_init_file_ops_injection.first,
                 update_cloud_init_with_new_extra_interfaces_and_new_id)
         .WillOnce(Throw(std::runtime_error{"intentional"}));
@@ -1387,8 +1448,8 @@ TEST_F(BaseVM, rollsBackDescriptionOnFailedRestore)
     auto current_specs = specs;
     EXPECT_ANY_THROW(vm.restore_snapshot(snapshot_name, current_specs));
 
-    EXPECT_EQ(vm.desc.num_cores, orig_num_cores);
-    EXPECT_EQ(vm.desc.extra_interfaces, orig_interfaces);
+    EXPECT_EQ(vm.description().num_cores, orig_num_cores);
+    EXPECT_EQ(vm.description().extra_interfaces, orig_interfaces);
 }
 
 TEST_F(BaseVM, waitForCloudInitNoErrorsAndDoneDoesNotThrow)
@@ -1683,17 +1744,17 @@ TEST_F(BaseVM, updateCpusCallsImplAndUpdatesDescription)
 
     vm.mp::BaseVirtualMachine::update_cpus(num_cores);
 
-    EXPECT_EQ(vm.desc.num_cores, num_cores);
+    EXPECT_EQ(vm.description().num_cores, num_cores);
 }
 
 TEST_F(BaseVM, updateCpusLeavesDescriptionWhenImplThrows)
 {
-    const auto orig_num_cores = vm.desc.num_cores;
+    const auto orig_num_cores = vm.description().num_cores;
     EXPECT_CALL(vm, update_cpus_impl(7)).WillOnce(Throw(std::runtime_error{"intentional"}));
 
     EXPECT_THROW(vm.mp::BaseVirtualMachine::update_cpus(7), std::runtime_error);
 
-    EXPECT_EQ(vm.desc.num_cores, orig_num_cores);
+    EXPECT_EQ(vm.description().num_cores, orig_num_cores);
 }
 
 TEST_F(BaseVM, resizeMemoryCallsImplAndUpdatesDescription)
@@ -1703,27 +1764,93 @@ TEST_F(BaseVM, resizeMemoryCallsImplAndUpdatesDescription)
 
     vm.mp::BaseVirtualMachine::resize_memory(new_size);
 
-    EXPECT_EQ(vm.desc.mem_size, new_size);
+    EXPECT_EQ(vm.description().mem_size, new_size);
 }
 
 TEST_F(BaseVM, resizeMemoryLeavesDescriptionWhenImplThrows)
 {
-    const auto orig_mem_size = vm.desc.mem_size;
+    const auto orig_mem_size = vm.description().mem_size;
     const auto new_size = mp::MemorySize{"3G"};
     EXPECT_CALL(vm, resize_memory_impl(new_size))
         .WillOnce(Throw(std::runtime_error{"intentional"}));
 
     EXPECT_THROW(vm.mp::BaseVirtualMachine::resize_memory(new_size), std::runtime_error);
 
-    EXPECT_EQ(vm.desc.mem_size, orig_mem_size);
+    EXPECT_EQ(vm.description().mem_size, orig_mem_size);
+}
+
+TEST_F(BaseVM, persistsDescriptionOnConstruction)
+{
+    EXPECT_EQ(persisted_description().at("state"), static_cast<int>(St::stopped));
+}
+
+TEST_F(BaseVM, persistsDescriptionWhenChanged)
+{
+    EXPECT_CALL(vm, update_cpus_impl(7));
+
+    vm.mp::BaseVirtualMachine::update_cpus(7);
+
+    EXPECT_EQ(persisted_description().at("num_cores"), 7);
+}
+
+TEST_F(BaseVM, keepsDescriptionWhenWriteFails)
+{
+    constexpr auto num_cores = 7;
+    EXPECT_CALL(vm, update_cpus_impl(num_cores));
+
+    auto [mock_file_ops, file_ops_guard] = mpt::MockFileOps::inject();
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _))
+        .WillOnce(Throw(std::runtime_error{"intentional"}));
+
+    EXPECT_NO_THROW(vm.mp::BaseVirtualMachine::update_cpus(num_cores));
+    EXPECT_EQ(vm.description().num_cores, num_cores);
+}
+
+TEST_F(BaseVM, constructionIgnoresDescriptionWriteFailure)
+{
+    auto [mock_file_ops, file_ops_guard] = mpt::MockFileOps::inject<NiceMock>();
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _))
+        .WillOnce(Throw(std::runtime_error{"intentional"}));
+
+    EXPECT_NO_THROW(StubBaseVirtualMachine{zone});
+}
+
+TEST_F(BaseVM, persistsStateChangesInDescription)
+{
+    vm.simulate_state(St::running);
+
+    EXPECT_EQ(persisted_description().at("state"), static_cast<int>(St::running));
+}
+
+TEST_F(BaseVM, stateChangeIgnoresDescriptionWriteFailure)
+{
+    auto [mock_file_ops, file_ops_guard] = mpt::MockFileOps::inject();
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _))
+        .WillOnce(Throw(std::runtime_error{"intentional"}));
+
+    EXPECT_NO_THROW(vm.simulate_state(St::running));
+    EXPECT_EQ(vm.fetch_state(), St::running);
+}
+
+TEST_F(BaseVM, persistsStateWhenBecomingAvailable)
+{
+    StubBaseVirtualMachine base_vm{zone, St::unavailable};
+
+    base_vm.set_available(true);
+
+    const auto persisted = boost::json::parse(
+        mpt::load(base_vm.tmp_dir->filePath(mp::vm_description_file_name)).toStdString());
+    EXPECT_EQ(persisted.at("state"), static_cast<int>(St::stopped));
 }
 
 TEST_F(BaseVM, addNetworkInterfaceCallsImplAndUpdatesDescription)
 {
     const mp::NetworkInterface existing{"eth0", "52:54:00:00:00:01", true};
     const mp::NetworkInterface new_if{"eth1", "52:54:00:00:00:02", false};
-    vm.desc.default_mac_address = "52:54:00:00:00:00";
-    vm.desc.extra_interfaces = {existing};
+    vm.edit_description([&](auto& d) {
+        d.default_mac_address = "52:54:00:00:00:00";
+        d.extra_interfaces = {existing};
+    });
 
     EXPECT_CALL(vm, add_network_interface_impl(new_if));
     EXPECT_CALL(*mock_cloud_init_file_ops_injection.first,
@@ -1731,7 +1858,7 @@ TEST_F(BaseVM, addNetworkInterfaceCallsImplAndUpdatesDescription)
 
     vm.mp::BaseVirtualMachine::add_network_interface(new_if);
 
-    EXPECT_THAT(vm.desc.extra_interfaces, ElementsAre(existing, new_if));
+    EXPECT_THAT(vm.description().extra_interfaces, ElementsAre(existing, new_if));
 }
 
 TEST_F(BaseVM, addNetworkInterfaceLeavesDescriptionWhenImplThrows)
@@ -1743,7 +1870,14 @@ TEST_F(BaseVM, addNetworkInterfaceLeavesDescriptionWhenImplThrows)
     EXPECT_THROW(vm.mp::BaseVirtualMachine::add_network_interface({"eth1", "", true}),
                  std::runtime_error);
 
-    EXPECT_THAT(vm.desc.extra_interfaces, IsEmpty());
+    EXPECT_THAT(vm.description().extra_interfaces, IsEmpty());
+}
+
+TEST_F(BaseVM, descriptionReportsCurrentState)
+{
+    vm.simulate_state(St::running);
+
+    EXPECT_EQ(vm.description().state, St::running);
 }
 
 } // namespace
