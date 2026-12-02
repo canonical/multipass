@@ -120,6 +120,10 @@ particular:
   generated/build output, or fix unrelated failures.
 - Ask before changing `packaging/`, `snap/`, `.github/workflows/`, or release and
   version metadata unless the task is specifically about them.
+- In CI, install snaps with `.github/actions/snap-install` and wrap steps that can
+  fail on network, mirror or store errors with `.github/actions/retry` (see their
+  READMEs) instead of adding ad-hoc retry loops. Test the retry action with
+  `node --test` from `.github/actions/retry`.
 - Add or update tests beside changed behavior.
 - Keep user-facing documentation in `docs/` (Sphinx: tutorial, how-to-guides,
   reference, explanation) in sync with behavior changes — new/changed commands,
