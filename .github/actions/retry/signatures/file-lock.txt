@@ -1,0 +1,3 @@
+# Windows: a freshly written file briefly locked by another process
+# (e.g. antivirus scanning a just-linked binary).
+being used by another process
