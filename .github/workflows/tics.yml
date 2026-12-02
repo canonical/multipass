@@ -13,7 +13,7 @@ jobs:
   build:
     if: ${{ github.repository == 'canonical/multipass' }}
 
-    runs-on: self-hosted-linux-amd64-noble-large-tiobe
+    runs-on: self-hosted-linux-amd64-noble-2xlarge-tiobe
 
     env:
       VCPKG_FORCE_SYSTEM_BINARIES: 1
