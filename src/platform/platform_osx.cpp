@@ -35,11 +35,11 @@
 #include "backends/applevz/applevz_virtual_machine_factory.h"
 #endif
 
+#include "shared/macos/dns_sd_provider.h"
 #include "shared/macos/process_factory.h"
 #include "shared/sshfs_server_process_spec.h"
 #include <daemon/default_vm_image_vault.h>
 #include <default_update_prompt.h>
-#include <network/stub_dns_provider.h>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -271,8 +271,9 @@ std::string mp::platform::Platform::bridge_nomenclature() const
 
 mp::DnsProvider::UPtr mp::platform::Platform::make_dns_provider() const
 {
-    // TODO: a LocalDnsProvider, routing the domain through /etc/resolver/<domain>
-    return std::make_unique<StubDnsProvider>();
+    // mDNSResponder publishes instances on the loopback interface itself, with no DNS server to
+    // run and no resolver configuration to install.
+    return std::make_unique<backend::DnsSdProvider>();
 }
 
 bool mp::platform::Platform::subnet_used_locally(mp::Subnet subnet) const

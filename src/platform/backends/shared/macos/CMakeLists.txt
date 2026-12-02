@@ -14,12 +14,14 @@
 
 add_library(shared_macos STATIC
   backend_utils.cpp
+  dns_sd_provider.cpp
   process_factory.cpp)
 
 include_directories(shared_macos
   ..)
 
 target_link_libraries(shared_macos
+  dns
   fmt::fmt-header-only
   ssh_common
   Qt6::Core)
