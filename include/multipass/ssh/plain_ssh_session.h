@@ -95,7 +95,7 @@ public: // but restricted
 private:
     struct RawSSHSessionDeleter
     {
-        void operator()(ssh_session_struct* session) const noexcept;
+        void operator()(ssh_session session) const noexcept;
     };
     using RawSSHSessionUptr = std::unique_ptr<ssh_session_struct, RawSSHSessionDeleter>;
 

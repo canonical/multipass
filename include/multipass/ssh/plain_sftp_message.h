@@ -67,9 +67,11 @@ public:
     bool reply_names() override;
 
 private:
+    using sftp_client_message = sftp_client_message_struct*;
+
     struct RawMsgDeleter
     {
-        void operator()(sftp_client_message_struct* message) const noexcept;
+        void operator()(sftp_client_message message) const noexcept;
     };
     using RawSftpMsgUptr = std::unique_ptr<sftp_client_message_struct, RawMsgDeleter>;
 

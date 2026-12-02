@@ -66,7 +66,7 @@ EventUPtr make_session_event(ssh_session raw_session, const std::string& cmd)
 }
 } // namespace
 
-void mp::PlainSSHProcess::ChannelDeleter::operator()(ssh_channel_struct* chan) const noexcept
+void mp::PlainSSHProcess::ChannelDeleter::operator()(ssh_channel chan) const noexcept
 {
     MP_LIBSSH.ssh_channel_free(chan);
 }

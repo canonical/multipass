@@ -99,10 +99,11 @@ public:
 private:
     using ssh_channel = ssh_channel_struct*;
     using ssh_session = ssh_session_struct*;
+    using sftp_session = sftp_session_struct*;
 
     struct RawSftpSessionDeleter
     {
-        void operator()(sftp_session_struct* session) const noexcept;
+        void operator()(sftp_session session) const noexcept;
     };
     using RawSftpSessionUptr = std::unique_ptr<sftp_session_struct, RawSftpSessionDeleter>;
 
