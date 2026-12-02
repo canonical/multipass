@@ -1,0 +1,3 @@
+# Store-side failures while processing a `snapcraft upload`; the revision is
+# rejected, so uploading the same file again is safe.
+Error checking upload uniqueness

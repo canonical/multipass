@@ -1,0 +1,33 @@
+name: Retry
+description: >-
+  Run a command and retry it when it fails. With `signatures`, a failure is
+  retried only if the command output matches one of the named signature sets
+  in signatures/; without it, any failure is retried. Every retry emits a
+  warning annotation and a step summary line. Scheduled runs never retry, so
+  nightly CI keeps surfacing infrastructure flakiness.
+
+inputs:
+  command:
+    description: Command to run. Runs in bash on Linux and macOS, and in pwsh on Windows.
+    required: true
+  label:
+    description: Name used in retry annotations. Defaults to the job id.
+    default: ''
+  max-attempts:
+    description: Maximum number of attempts, including the first one.
+    default: '3'
+  backoff:
+    description: Comma-separated seconds to wait before each retry. The last value repeats.
+    default: '30,60'
+  signatures:
+    description: >-
+      Comma-separated signature sets (file names in signatures/, without .txt).
+      Empty retries on any failure.
+    default: ''
+  working-directory:
+    description: Directory to run the command in.
+    default: ''
+
+runs:
+  using: node24
+  main: index.js
