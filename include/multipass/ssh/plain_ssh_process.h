@@ -31,7 +31,7 @@ struct ssh_channel_callbacks_struct;
 
 namespace multipass
 {
-class PlainSftpSession;
+class PlainSftpServerSession;
 
 class PlainSSHProcess : public SSHProcess
 {
@@ -63,7 +63,8 @@ public: // but restricted
     // Obtain a non-owning libssh channel handle.
     // The caller adopts thread-safety responsibility for the channel with respect to this
     // SSHProcess and the SSHSession it belongs to.
-    ssh_channel_struct* borrow_channel(const PrivatePassProvider<PlainSftpSession>::PrivatePass&);
+    ssh_channel_struct* borrow_channel(
+        const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&);
 
 private:
     struct ChannelDeleter

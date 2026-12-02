@@ -25,19 +25,19 @@ namespace multipass
 class SftpMessage;
 
 /**
- * A local SFTP session, serving SFTP to a remote client over version 3 of the protocol, which
- * revision 02 of the spec draft specifies (see sftp_protocol.h).
+ * A local SFTP server session, serving SFTP to a remote client over version 3 of the protocol,
+ * which revision 02 of the spec draft specifies (see sftp_protocol.h).
  *
  * @see https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02
  */
-class SftpSession
+class SftpServerSession
 {
 public:
-    virtual ~SftpSession() = default;
+    virtual ~SftpServerSession() = default;
 
     // No copies
-    SftpSession(const SftpSession&) = delete;
-    SftpSession& operator=(const SftpSession&) = delete;
+    SftpServerSession(const SftpServerSession&) = delete;
+    SftpServerSession& operator=(const SftpServerSession&) = delete;
 
     /**
      * Request cooperative cancellation of this session.
@@ -88,6 +88,6 @@ public:
     virtual std::optional<int> client_exit_code() = 0;
 
 protected:
-    SftpSession() = default;
+    SftpServerSession() = default;
 };
 } // namespace multipass

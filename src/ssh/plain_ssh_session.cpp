@@ -23,7 +23,7 @@
 #include <multipass/platform.h>
 #include <multipass/socket.h>
 #include <multipass/ssh/libssh_wrapper.h>
-#include <multipass/ssh/plain_sftp_session.h>
+#include <multipass/ssh/plain_sftp_server_session.h>
 #include <multipass/ssh/plain_ssh_process.h>
 #include <multipass/ssh/ssh_key_provider.h>
 #include <multipass/ssh/throw_on_error.h>
@@ -164,12 +164,15 @@ std::unique_ptr<mp::PlainSSHProcess> mp::PlainSSHSession::exec_plain(const std::
     return std::make_unique<PlainSSHProcess>(*raw_session.get(), cmd, std::move(lock));
 }
 
-std::unique_ptr<mp::SftpSession> mp::PlainSSHSession::make_sftp_session(
+std::unique_ptr<mp::SftpServerSession> mp::PlainSSHSession::make_sftp_server_session(
     const SftpClientSteward& client_steward,
     const std::string& source,
     const std::string& target) &&
 {
-    return std::make_unique<PlainSftpSession>(std::move(*this), client_steward, source, target);
+    return std::make_unique<PlainSftpServerSession>(std::move(*this),
+                                                    client_steward,
+                                                    source,
+                                                    target);
 }
 
 void mp::PlainSSHSession::shutdown_custom_socket()
@@ -185,7 +188,7 @@ void mp::PlainSSHSession::shutdown_custom_socket()
 }
 
 ssh_session multipass::PlainSSHSession::borrow_session(
-    const PrivatePassProvider<PlainSftpSession>::PrivatePass&) const
+    const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&) const
 {
     assert(!is_moved() && "precondition - cannot borrow a moved session");
     return raw_session.get();

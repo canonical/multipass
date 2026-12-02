@@ -21,7 +21,7 @@
 #include "mock_ssh_process.h"
 
 #include <multipass/ssh/ssh_session.h>
-#include <multipass/sshfs_mount/sftp_session.h>
+#include <multipass/sshfs_mount/sftp_server_session.h>
 
 namespace multipass::test
 {
@@ -45,8 +45,8 @@ struct MockSSHSession : public SSHSession
     }
 
     MOCK_METHOD(void, shutdown_custom_socket, (), (override));
-    MOCK_METHOD(std::unique_ptr<SftpSession>,
-                make_sftp_session,
+    MOCK_METHOD(std::unique_ptr<SftpServerSession>,
+                make_sftp_server_session,
                 (const SftpClientSteward& client_steward,
                  const std::string& source,
                  const std::string& target),

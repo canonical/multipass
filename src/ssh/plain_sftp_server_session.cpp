@@ -15,7 +15,7 @@
  *
  */
 
-#include <multipass/ssh/plain_sftp_session.h>
+#include <multipass/ssh/plain_sftp_server_session.h>
 
 #include <multipass/exceptions/ssh_exception.h>
 #include <multipass/format.h>
@@ -39,7 +39,7 @@ namespace
 {
 using namespace std::literals::chrono_literals;
 
-constexpr auto category = "sftp session";
+constexpr auto category = "sftp server session";
 constexpr auto client_exit_timeout = 250ms; // how long we wait on the client's exit status
 constexpr auto keepalive_interval = 30s;    // how long we wait idle before probing the peer
 
@@ -83,13 +83,14 @@ int poll_stdout(ssh_channel channel, int timeout)
 }
 } // namespace
 
-void mp::PlainSftpSession::RawSftpSessionDeleter::operator()(sftp_session session) const noexcept
+void mp::PlainSftpServerSession::RawSftpSessionDeleter::operator()(
+    sftp_session session) const noexcept
 {
     MP_LIBSSH.sftp_server_free(session);
 }
 
-mp::PlainSftpSession::RawSftpSessionUptr
-mp::PlainSftpSession::make_raw_sftp_session(ssh_session raw_session, ssh_channel channel)
+mp::PlainSftpServerSession::RawSftpSessionUptr
+mp::PlainSftpServerSession::make_raw_sftp_session(ssh_session raw_session, ssh_channel channel)
 {
     // libssh internals used in sftp_server_init are expanded here to avoid deprecation warnings.
     // TODO: move to callback-based sftp implementations.
@@ -131,10 +132,10 @@ mp::PlainSftpSession::make_raw_sftp_session(ssh_session raw_session, ssh_channel
     return raw_sftp_session;
 }
 
-mp::PlainSftpSession::PlainSftpSession(PlainSSHSession&& ssh_session_obj,
-                                       const SftpClientSteward& client_steward,
-                                       const std::string& source,
-                                       const std::string& target)
+mp::PlainSftpServerSession::PlainSftpServerSession(PlainSSHSession&& ssh_session_obj,
+                                                   const SftpClientSteward& client_steward,
+                                                   const std::string& source,
+                                                   const std::string& target)
     : plain_ssh_session{std::move(ssh_session_obj)},
       client_steward{client_steward},
       source{source},
@@ -143,7 +144,7 @@ mp::PlainSftpSession::PlainSftpSession(PlainSSHSession&& ssh_session_obj,
     spawn_client();
 }
 
-mp::PlainSftpSession::~PlainSftpSession()
+mp::PlainSftpServerSession::~PlainSftpServerSession()
 {
     raw_sftp_session.reset(); // mind the order: this borrows the process's channel
     client_process.reset();
@@ -152,7 +153,7 @@ mp::PlainSftpSession::~PlainSftpSession()
                   [this] { client_steward.clean_up_after_client(plain_ssh_session, source); });
 }
 
-void mp::PlainSftpSession::spawn_client()
+void mp::PlainSftpServerSession::spawn_client()
 {
     assert(!client_process && "precondition - no client may be running");
 
@@ -163,7 +164,7 @@ void mp::PlainSftpSession::spawn_client()
     client_rollback.dismiss();
 }
 
-void mp::PlainSftpSession::renew_client()
+void mp::PlainSftpServerSession::renew_client()
 {
     if (!stop_requested.load())
     {
@@ -179,12 +180,12 @@ void mp::PlainSftpSession::renew_client()
         mpl::debug(category, "Skipping SFTP client recovery due to stop request.");
 }
 
-void mp::PlainSftpSession::request_stop() noexcept
+void mp::PlainSftpServerSession::request_stop() noexcept
 {
     stop_requested.store(true);
 }
 
-std::unique_ptr<mp::SftpMessage> mp::PlainSftpSession::next_message()
+std::unique_ptr<mp::SftpMessage> mp::PlainSftpServerSession::next_message()
 {
     sftp_client_message raw_msg = nullptr;
     auto idle_t = 0ms;
@@ -219,7 +220,7 @@ std::unique_ptr<mp::SftpMessage> mp::PlainSftpSession::next_message()
     return raw_msg ? std::make_unique<PlainSftpMessage>(*raw_msg) : nullptr;
 }
 
-std::optional<int> mp::PlainSftpSession::client_exit_code()
+std::optional<int> mp::PlainSftpServerSession::client_exit_code()
 {
     return client_process && client_process->exit_recognized(client_exit_timeout)
              ? std::optional{client_process->exit_code()}

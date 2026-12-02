@@ -20,7 +20,7 @@
 #include <multipass/private_pass_provider.h>
 #include <multipass/ssh/plain_ssh_process.h>
 #include <multipass/ssh/plain_ssh_session.h>
-#include <multipass/sshfs_mount/sftp_session.h>
+#include <multipass/sshfs_mount/sftp_server_session.h>
 
 #include <atomic>
 #include <chrono>
@@ -35,11 +35,12 @@ namespace multipass
 class SftpClientSteward;
 
 /**
- * A concrete SftpSession backed by a remote SFTP client. It serves the SFTP protocol over an SSH
- * session to a client that is spawned on the guest, according to the specification provided by an
- * SftpClientSteward.
+ * A concrete SftpServerSession backed by a remote SFTP client. It serves the SFTP protocol over an
+ * SSH session to a client that is spawned on the guest, according to the specification provided by
+ * an SftpClientSteward.
  */
-class PlainSftpSession : public SftpSession, public PrivatePassProvider<PlainSftpSession>
+class PlainSftpServerSession : public SftpServerSession,
+                               public PrivatePassProvider<PlainSftpServerSession>
 {
 public:
     /**
@@ -52,23 +53,23 @@ public:
      * Consume an SSH session to serve SFTP to a remote client over it.
      *
      * @param ssh_session_obj The SSH session to serve on, which this consumes.
-     * @see SSHSession::make_sftp_session for the semantics of the remaining params.
+     * @see SSHSession::make_sftp_server_session for the semantics of the remaining params.
      */
-    PlainSftpSession(PlainSSHSession&& ssh_session_obj,
-                     const SftpClientSteward& client_steward,
-                     const std::string& source,
-                     const std::string& target);
-    ~PlainSftpSession() override;
+    PlainSftpServerSession(PlainSSHSession&& ssh_session_obj,
+                           const SftpClientSteward& client_steward,
+                           const std::string& source,
+                           const std::string& target);
+    ~PlainSftpServerSession() override;
 
-    PlainSftpSession(const PlainSftpSession&) = delete;
-    PlainSftpSession& operator=(const PlainSftpSession&) = delete;
+    PlainSftpServerSession(const PlainSftpServerSession&) = delete;
+    PlainSftpServerSession& operator=(const PlainSftpServerSession&) = delete;
 
     // Make class final before enabling these
-    PlainSftpSession(PlainSftpSession&&) = delete;
-    PlainSftpSession& operator=(PlainSftpSession&&) = delete;
+    PlainSftpServerSession(PlainSftpServerSession&&) = delete;
+    PlainSftpServerSession& operator=(PlainSftpServerSession&&) = delete;
 
     /**
-     * @copydoc SftpSession::request_stop
+     * @copydoc SftpServerSession::request_stop
      *
      * This will typically take up to #poll_interval to take effect, but it can take longer if:
      * @li reading a single SFTP message takes longer, e.g. because it arrives in chunks that are
@@ -81,14 +82,14 @@ public:
     std::unique_ptr<SftpMessage> next_message() override;
 
     /**
-     * @copydoc SftpSession::renew_client
+     * @copydoc SftpServerSession::renew_client
      *
      * This runs a new client in the guest, over the SSH session that this already holds.
      */
     void renew_client() override;
 
     /**
-     * @copydoc SftpSession::client_exit_code
+     * @copydoc SftpServerSession::client_exit_code
      *
      * This waits briefly for the client process's exit status, reporting no exit code when that
      * does not come through in time.

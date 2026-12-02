@@ -30,7 +30,7 @@ struct ssh_session_struct;
 namespace multipass
 {
 class SSHKeyProvider;
-class PlainSftpSession;
+class PlainSftpServerSession;
 class PlainSSHProcess;
 class SftpClientSteward;
 
@@ -69,9 +69,10 @@ public:
                                                               bool whisper = false);
 
     // clang-format off
-    std::unique_ptr<SftpSession> make_sftp_session(const SftpClientSteward& client_steward,
-                                                   const std::string& source,
-                                                   const std::string& target) && override;
+    std::unique_ptr<SftpServerSession> make_sftp_server_session(
+        const SftpClientSteward& client_steward,
+        const std::string& source,
+        const std::string& target) && override;
     // clang-format on
 
     [[nodiscard]] bool is_connected() const override;
@@ -88,7 +89,8 @@ public: // but restricted
      *
      * @pre !this->is_moved()
      */
-    ssh_session borrow_session(const PrivatePassProvider<PlainSftpSession>::PrivatePass&) const;
+    ssh_session borrow_session(
+        const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&) const;
 
 private:
     struct RawSSHSessionDeleter

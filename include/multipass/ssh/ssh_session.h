@@ -26,7 +26,7 @@ struct ssh_session_struct; // TODO@sftp remove once operator ssh_session is gone
 
 namespace multipass
 {
-class SftpSession;
+class SftpServerSession;
 class SftpClientSteward;
 
 class SSHSession
@@ -59,16 +59,17 @@ public:
                                                            bool whisper = false) = 0;
 
     /**
-     * Consume this SSH session to create an SFTP session, serving SFTP to a remote client.
+     * Consume this SSH session to create an SFTP server session, serving SFTP to a remote client.
      *
      * @param client_steward A reference to an SftpClientSteward, which must outlive this session.
      * @param source The local path to serve.
      * @param target The remote path to map the source to.
-     * @return The resulting SFTP session.
+     * @return The resulting SFTP server session.
      */
-    virtual std::unique_ptr<SftpSession> make_sftp_session(const SftpClientSteward& client_steward,
-                                                           const std::string& source,
-                                                           const std::string& target) && = 0;
+    virtual std::unique_ptr<SftpServerSession> make_sftp_server_session(
+        const SftpClientSteward& client_steward,
+        const std::string& source,
+        const std::string& target) && = 0;
 
     /**
      * @return Whether this object represents a session that is currently connected

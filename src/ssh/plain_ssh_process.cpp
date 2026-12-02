@@ -301,7 +301,7 @@ std::string mp::PlainSSHProcess::read_stream(StreamType type, int timeout)
 }
 
 ssh_channel mp::PlainSSHProcess::borrow_channel(
-    const PrivatePassProvider<PlainSftpSession>::PrivatePass&)
+    const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&)
 {
     auto local_lock = std::move(session_lock); // released at end; caller gets a non-owning handle
     return channel.get();
