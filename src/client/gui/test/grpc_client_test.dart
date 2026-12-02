@@ -7,13 +7,10 @@ import 'package:multipass_gui/update_available.dart';
 void main() {
   group('checkForUpdate', () {
     // checkForUpdate() writes to the global providerContainer, which is a
-    // `late final`, so it can only be assigned once per test file.
+    // `late final`, so it can only be assigned once per test file. Created in
+    // setUpAll, the container is disposed after all tests in the file.
     setUpAll(() {
-      providerContainer = ProviderContainer();
-    });
-
-    tearDownAll(() {
-      providerContainer.dispose();
+      providerContainer = ProviderContainer.test();
     });
 
     tearDown(() {
@@ -21,24 +18,20 @@ void main() {
       providerContainer.invalidate(notificationsProvider);
     });
 
-    for (final (name, reply) in <(String, RpcMessage)>[
-      ('LaunchReply', LaunchReply(updateInfo: UpdateInfo(version: '1.15.0'))),
-      ('InfoReply', InfoReply(updateInfo: UpdateInfo(version: '1.15.0'))),
-      ('ListReply', ListReply(updateInfo: UpdateInfo(version: '1.15.0'))),
-      (
-        'NetworksReply',
-        NetworksReply(updateInfo: UpdateInfo(version: '1.15.0')),
-      ),
-      ('StartReply', StartReply(updateInfo: UpdateInfo(version: '1.15.0'))),
-      ('RestartReply', RestartReply(updateInfo: UpdateInfo(version: '1.15.0'))),
-      ('VersionReply', VersionReply(updateInfo: UpdateInfo(version: '1.15.0'))),
+    final updateInfo = UpdateInfo(version: '1.15.0');
+
+    for (final reply in <RpcMessage>[
+      LaunchReply(updateInfo: updateInfo),
+      InfoReply(updateInfo: updateInfo),
+      ListReply(updateInfo: updateInfo),
+      NetworksReply(updateInfo: updateInfo),
+      StartReply(updateInfo: updateInfo),
+      RestartReply(updateInfo: updateInfo),
+      VersionReply(updateInfo: updateInfo),
     ]) {
-      test('forwards the update info of a $name', () {
+      test('forwards update info from ${reply.runtimeType}', () {
         checkForUpdate(reply);
-        expect(
-          providerContainer.read(updateProvider),
-          equals(UpdateInfo(version: '1.15.0')),
-        );
+        expect(providerContainer.read(updateProvider), equals(updateInfo));
       });
     }
 
