@@ -1,0 +1,55 @@
+name: CI action tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  Test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+
+    steps:
+      - name: Check out CI actions
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      # Matches the runtime the retry action declares (node24).
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Run retry action tests
+        working-directory: .github/actions/retry
+        run: node --test
+
+      # Exercises the action through the runner: fails once, then succeeds.
+      - name: Smoke test retry
+        uses: ./.github/actions/retry
+        with:
+          label: smoke test
+          backoff: 1
+          command: >-
+            node -e "const fs = require('fs'); const f = require('path').join(process.env.RUNNER_TEMP, 'retry-smoke');
+            const first = !fs.existsSync(f); fs.writeFileSync(f, ''); process.exit(first ? 1 : 0)"
+
+      - name: Smoke test snap-install
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/snap-install
+        with:
+          name: hello
+
+      - name: Check the snap works
+        if: runner.os == 'Linux'
+        run: /snap/bin/hello
