@@ -100,17 +100,31 @@ jobs:
         large-packages: false
         swap-storage: false
 
-    - name: Install Snapcraft
-      uses: samuelmeuli/action-snapcraft@v3
-
-    - name: Install LXD
-      uses: canonical/setup-lxd@d492474f6c8ceed1b716bb34c8f575a428871c70
-
     - name: Check out code
       uses: actions/checkout@v7
       with:
         fetch-depth: 0 # Need full history to derive version
         submodules: 'recursive'
+
+    - name: Install Snapcraft
+      uses: ./.github/actions/snap-install
+      with:
+        name: snapcraft
+        channel: stable
+        classic: true
+
+    # setup-lxd always contacts the store; installing its channel first with
+    # retries leaves it only a no-op refresh.
+    - name: Pre-install LXD
+      uses: ./.github/actions/snap-install
+      with:
+        name: lxd
+        channel: latest/candidate
+        refresh: true
+        flags: --cohort=+
+
+    - name: Install LXD
+      uses: canonical/setup-lxd@d492474f6c8ceed1b716bb34c8f575a428871c70
 
     - name: Determine build parameters
       id: build-params
@@ -171,41 +185,35 @@ jobs:
         /snap/bin/lxc profile device add default build disk source=${MULTIPASS_PART} path=/root/parts/multipass
         echo "build=${MULTIPASS_PART}/build" >> $GITHUB_OUTPUT
 
-    - name: Configure
-      # To alleviate the race condition in the Snapcraft's LXD
-      # integration where the snapd is auto-refreshing itself on
-      # container start.
-      #  https://github.com/canonical/craft-providers/issues/391
-      uses: nick-fields/retry@v4
+    # Each pull retries on network failures and on the snapd auto-refresh race
+    # in Snapcraft's LXD integration, which shows up in the first pull.
+    # https://github.com/canonical/craft-providers/issues/391
+    - name: Configure (inject-apt-mirrors)
+      uses: ./.github/actions/retry
       with:
-        # We have to set a value for this as it's not optional
-        # https://github.com/nick-fields/retry/issues/51
-        timeout_minutes: 720 # 12 hours
-        max_attempts: 5
-        retry_wait_seconds: 20
-        retry_on_exit_code: 42
-        command: |
-          run_snapcraft() {
-            tmpfile=$(mktemp)
+        label: snapcraft pull inject-apt-mirrors
+        command: /snap/bin/snapcraft pull --use-lxd inject-apt-mirrors
+        signatures: network,snapd-race
+        max-attempts: 5
+        backoff: 30,60,120
 
-            "$@" |& tee "$tmpfile"
-            exit_code=${PIPESTATUS[0]}
+    - name: Configure (configure-nuget-cache)
+      uses: ./.github/actions/retry
+      with:
+        label: snapcraft pull configure-nuget-cache
+        command: /snap/bin/snapcraft pull --use-lxd configure-nuget-cache
+        signatures: network,snapd-race
+        max-attempts: 5
+        backoff: 30,60,120
 
-            if [ $exit_code -eq 0 ]; then
-              return 0
-            fi
-
-            if grep -qE "daemon is stopping to wait for socket activation|Failed to wait for snap refreshes" "$tmpfile"; then
-              exit 42
-            fi
-
-            exit $exit_code
-          }
-          # The auto-refresh race would manifest itself in the first pull attempt.
-          # Hence wrapping only the first call.
-          run_snapcraft /snap/bin/snapcraft pull --use-lxd inject-apt-mirrors
-          /snap/bin/snapcraft pull --use-lxd configure-nuget-cache
-          /snap/bin/snapcraft pull --use-lxd multipass
+    - name: Configure (multipass)
+      uses: ./.github/actions/retry
+      with:
+        label: snapcraft pull multipass
+        command: /snap/bin/snapcraft pull --use-lxd multipass
+        signatures: network,snapd-race
+        max-attempts: 5
+        backoff: 30,60,120
 
     - name: Run clang-tidy through the diff
       if: ${{ false && matrix.build-type == 'Debug' }}
@@ -213,9 +221,11 @@ jobs:
         /snap/bin/snapcraft pull --use-lxd run-clang-tidy
 
     - name: Build
-      run: |
-        # Build the `multipass` part.
-        /snap/bin/snapcraft build --use-lxd multipass
+      uses: ./.github/actions/retry
+      with:
+        label: snapcraft build multipass
+        command: /snap/bin/snapcraft build --use-lxd multipass
+        signatures: network
 
     - name: Clear CCache stats
       run: ccache --show-stats --zero-stats
@@ -347,16 +357,26 @@ jobs:
         outcome: ${{ steps.measure-coverage.outcome }}
         test-id: Error with measuring coverage in ${{ matrix.build-type }} build
 
-    - name: Build and verify the snap
+    - name: Build the snap
+      if: ${{ matrix.build-type == 'Release' }}
+      uses: ./.github/actions/retry
+      with:
+        label: snapcraft
+        command: /snap/bin/snapcraft --use-lxd
+        signatures: network
+
+    - name: Install review-tools
+      if: ${{ matrix.build-type == 'Release' }}
+      uses: ./.github/actions/snap-install
+      with:
+        name: review-tools
+
+    - name: Verify the snap
       id: build-snap
       if: ${{ matrix.build-type == 'Release' }}
       env:
         SNAP_ENFORCE_RESQUASHFS: 0
       run: |
-        # Actually build the snap.
-        /snap/bin/snapcraft --use-lxd
-
-        sudo snap install review-tools
         /snap/bin/review-tools.snap-review --plugs=snap/local/plugs.json *.snap
 
         echo "snap-file=$( ls *.snap )" >> $GITHUB_OUTPUT
@@ -387,22 +407,43 @@ jobs:
 
     timeout-minutes: 15
     steps:
+    # Before the download: checkout cleans the workspace.
+    - name: Check out CI actions
+      uses: actions/checkout@v7
+      with:
+        sparse-checkout: .github/actions
+
     - name: Download the built snaps
       uses: actions/download-artifact@v8
       with:
         pattern: '*.snap'
         merge-multiple: true
 
-    - name: Install Snapcraft and log in
-      uses: samuelmeuli/action-snapcraft@v3
+    - name: Install Snapcraft
+      uses: ./.github/actions/snap-install
+      with:
+        name: snapcraft
+        channel: stable
+        classic: true
 
     - name: Publish the snaps
+      uses: ./.github/actions/retry
       env:
         SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
-      run: |
-        for snap in *.snap; do
-          snapcraft upload "$snap" --release ${{ needs.BuildAndTest.outputs.channel }}
-        done
+      with:
+        label: snapcraft upload
+        signatures: store-upload,network
+        # Snaps uploaded by an earlier attempt are skipped.
+        command: |
+          uploaded="$RUNNER_TEMP/uploaded-snaps"
+          touch "$uploaded"
+          for snap in *.snap; do
+            if grep -qxF "$snap" "$uploaded"; then
+              continue
+            fi
+            snapcraft upload "$snap" --release ${{ needs.BuildAndTest.outputs.channel }}
+            echo "$snap" >> "$uploaded"
+          done
 
     - name: Delete unused artifacts from github
       uses: geekyeggo/delete-artifact@v6

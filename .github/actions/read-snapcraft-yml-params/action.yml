@@ -10,8 +10,9 @@ runs:
   using: composite
   steps:
     - name: Install yq
-      shell: bash
-      run: sudo snap install yq
+      uses: ./.github/actions/snap-install
+      with:
+        name: yq
 
     - name: Extract CLANG_VERSION
       id: extract

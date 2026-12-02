@@ -217,7 +217,11 @@ jobs:
         ${{ github.workspace }}
 
     - name: Build
-      run: cmake --build ${{ env.BUILD_DIR }}
+      uses: ./.github/actions/retry
+      with:
+        label: cmake --build
+        command: cmake --build "$env:BUILD_DIR"
+        signatures: file-lock
 
     - name: Verify version metadata in build outputs
       shell: pwsh
@@ -232,11 +236,19 @@ jobs:
     # Test both configurations, but publish only the release build and its symbols.
     - name: Package
       if: ${{ matrix.build-type == 'RelWithDebInfo' }}
+      id: cmake-package-build
+      uses: ./.github/actions/retry
+      with:
+        label: cmake --target package
+        command: cmake --build . --target package
+        signatures: file-lock
+        working-directory: ${{ env.BUILD_DIR }}
+
+    - name: Locate package
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
       run: >
-        cmake --build . --target package
-
         echo "name=$( ( Get-ChildItem .\packages\en-US\multipass-*.msi ).Name )" >>
         $env:GITHUB_OUTPUT
 
@@ -244,7 +256,7 @@ jobs:
         $env:GITHUB_OUTPUT
 
     - name: Get package logs
-      if: ${{ failure() && steps.cmake-package.outcome == 'failure' }}
+      if: ${{ failure() && steps.cmake-package-build.outcome == 'failure' }}
       run: >
         ${{ format('cat {0}/_CPack_Packages/{1}', env.BUILD_DIR,
         runner.os == 'Windows' && 'win64/External/WiXOutput.log' || 'Darwin/productbuild/InstallOutput.log') }}
