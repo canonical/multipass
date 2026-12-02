@@ -45,8 +45,8 @@ public:
     explicit PlainSftpMessage(sftp_client_message_struct& message) noexcept;
 
     SftpMessageType type() const noexcept override;
-    std::string_view filename() const noexcept override;
-    std::string_view data() const noexcept override;
+    std::optional<std::string_view> filename() const noexcept override;
+    std::optional<std::string_view> data() const noexcept override;
     std::optional<std::string_view> submessage() const noexcept override;
     uint32_t open_flags() const noexcept override;
     uint64_t offset() const noexcept override;

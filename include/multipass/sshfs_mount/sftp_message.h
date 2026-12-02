@@ -49,16 +49,16 @@ public:
 
     /**
      * @return The path argument of the request (e.g. the file to open, the directory to create;
-     * for symlink requests, the link target); empty if the request carries none.
+     * for symlink requests, the link target); nullopt if the request carries none.
      */
-    virtual std::string_view filename() const noexcept = 0;
+    virtual std::optional<std::string_view> filename() const noexcept = 0;
 
     /**
      * @return The data argument of the request: the payload of a write request or the second path
-     * of two-path requests (e.g. the new path of a rename, the link path of a symlink); empty if
+     * of two-path requests (e.g. the new path of a rename, the link path of a symlink); nullopt if
      * the request carries none.
      */
-    virtual std::string_view data() const noexcept = 0;
+    virtual std::optional<std::string_view> data() const noexcept = 0;
 
     /**
      * @return The submessage name of an extended request (e.g. "posix-rename@openssh.com");

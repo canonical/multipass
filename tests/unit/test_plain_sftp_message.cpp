@@ -67,12 +67,12 @@ TEST_F(TestPlainSftpMessage, typeForwardsToLibssh)
     EXPECT_THAT(msg->type(), Eq(mp::SftpMessageType::write));
 }
 
-TEST_F(TestPlainSftpMessage, filenameEmptyWhenAbsent)
+TEST_F(TestPlainSftpMessage, filenameNulloptWhenAbsent)
 {
     const auto msg = make_message();
     EXPECT_CALL(mock_libssh, sftp_client_message_get_filename(&raw_msg)).WillOnce(Return(nullptr));
 
-    EXPECT_THAT(msg->filename(), IsEmpty());
+    EXPECT_THAT(msg->filename(), Eq(std::nullopt));
 }
 
 TEST_F(TestPlainSftpMessage, filenameForwardsToLibssh)
@@ -83,8 +83,8 @@ TEST_F(TestPlainSftpMessage, filenameForwardsToLibssh)
     EXPECT_CALL(mock_libssh, sftp_client_message_get_filename(&raw_msg)).WillOnce(Return(filename));
 
     const auto result = msg->filename();
-    EXPECT_THAT(result, StrEq(filename));
-    EXPECT_THAT(result.data(), Eq(filename)); // same address, no local var leak
+    EXPECT_THAT(result, Optional(std::string_view{filename}));
+    EXPECT_THAT(result->data(), Eq(filename)); // same address, no local var leak
 }
 
 TEST_F(TestPlainSftpMessage, dataEmptyWhenAbsent)
@@ -92,7 +92,7 @@ TEST_F(TestPlainSftpMessage, dataEmptyWhenAbsent)
     raw_msg.data = nullptr;
     const auto msg = make_message();
 
-    EXPECT_THAT(msg->data(), IsEmpty());
+    EXPECT_THAT(msg->data(), Eq(std::nullopt));
 }
 
 TEST_F(TestPlainSftpMessage, dataReadsBinarySafeContent)
@@ -105,7 +105,7 @@ TEST_F(TestPlainSftpMessage, dataReadsBinarySafeContent)
     EXPECT_CALL(mock_libssh, ssh_string_get_char(fake_data)).WillOnce(Return(raw));
     EXPECT_CALL(mock_libssh, ssh_string_len(fake_data)).WillOnce(Return(sizeof(raw)));
 
-    EXPECT_THAT(msg->data(), Eq(std::string_view{raw, sizeof(raw)}));
+    EXPECT_THAT(msg->data(), Optional(std::string_view{raw, sizeof(raw)}));
 }
 
 TEST_F(TestPlainSftpMessage, submessageNulloptWhenAbsent)

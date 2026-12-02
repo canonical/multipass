@@ -55,19 +55,19 @@ mp::SftpMessageType mp::PlainSftpMessage::type() const noexcept
     return static_cast<SftpMessageType>(MP_LIBSSH.sftp_client_message_get_type(message.get()));
 }
 
-std::string_view mp::PlainSftpMessage::filename() const noexcept
+std::optional<std::string_view> mp::PlainSftpMessage::filename() const noexcept
 {
     const auto* raw = MP_LIBSSH.sftp_client_message_get_filename(message.get());
     // ReSharper disable once CppDFALocalValueEscapesFunction
-    return raw ? std::string_view{raw} : std::string_view{};
+    return raw ? std::optional<std::string_view>{raw} : std::nullopt;
 }
 
-std::string_view mp::PlainSftpMessage::data() const noexcept
+std::optional<std::string_view> mp::PlainSftpMessage::data() const noexcept
 {
     if (auto* raw = message->data) // ssh_string carries a length, so this is binary safe
-        return {MP_LIBSSH.ssh_string_get_char(raw), MP_LIBSSH.ssh_string_len(raw)};
+        return std::string_view{MP_LIBSSH.ssh_string_get_char(raw), MP_LIBSSH.ssh_string_len(raw)};
 
-    return {};
+    return std::nullopt;
 }
 
 std::optional<std::string_view> mp::PlainSftpMessage::submessage() const noexcept
