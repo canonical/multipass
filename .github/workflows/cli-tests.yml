@@ -141,6 +141,7 @@ jobs:
           submodules: false
           sparse-checkout: |
             tests/cli
+            .github/actions
 
       - name: Set up Python virtual environment
         uses: astral-sh/setup-uv@v10.3.3
@@ -191,7 +192,10 @@ jobs:
 
       - name: Install package (Snap)
         if: runner.os == 'Linux' && steps.load-kvm.outcome != 'failure'
-        run: ${{ matrix.cmd-prologue }}${{ matrix.sudo-cmd }} snap install multipass --channel=${{ matrix['snap-channel'] }}
+        uses: ./.github/actions/snap-install
+        with:
+          name: multipass
+          channel: ${{ matrix['snap-channel'] }}
 
       - name: Install package (macOS)
         if: runner.os == 'macOS'

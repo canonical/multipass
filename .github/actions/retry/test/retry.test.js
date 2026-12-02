@@ -168,6 +168,7 @@ const INFRASTRUCTURE_LINES = {
   'snapd-race': [
     'error: daemon is stopping to wait for socket activation',
     'Failed to wait for snap refreshes',
+    'subprocess.TimeoutExpired: Command timed out',
   ],
   'store-upload': ['  - binary_sha3_384: Error checking upload uniqueness.'],
   'file-lock': ['The process cannot access the file because it is being used by another process.'],

@@ -2,3 +2,5 @@
 # https://github.com/canonical/craft-providers/issues/391
 daemon is stopping to wait for socket activation
 Failed to wait for snap refreshes
+# Timeouts while setting up the base instance.
+TimeoutExpired
