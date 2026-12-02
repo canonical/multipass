@@ -14,6 +14,7 @@ jobs:
     if: ${{ github.repository == 'canonical/multipass' }}
 
     runs-on: self-hosted-linux-amd64-noble-2xlarge-tiobe
+    timeout-minutes: 720
 
     env:
       VCPKG_FORCE_SYSTEM_BINARIES: 1
