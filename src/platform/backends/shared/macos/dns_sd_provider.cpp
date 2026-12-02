@@ -23,13 +23,18 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include <ifaddrs.h>
 #include <net/if.h>
+#include <netinet/in.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <exception>
 #include <memory>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace mp = multipass;
@@ -44,6 +49,35 @@ constexpr auto retry_delay_s = 5;
 bool is_connection_lost(DNSServiceErrorType error)
 {
     return error == kDNSServiceErr_ServiceNotRunning || error == kDNSServiceErr_DefunctConnection;
+}
+
+// The VM network bridge that `address` is on. Records are published there, as clients connecting by
+// name with Network.framework (e.g. ssh) go through the interface that answered.
+std::uint32_t interface_for(const mp::IPAddress& address)
+{
+    ifaddrs* raw = nullptr;
+    if (getifaddrs(&raw) != 0)
+        throw std::runtime_error{
+            fmt::format("Cannot list the network interfaces: {}", std::strerror(errno))};
+    const std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> interfaces{raw, &freeifaddrs};
+
+    const auto target = address.as_uint32();
+    for (auto* it = interfaces.get(); it; it = it->ifa_next)
+    {
+        // Only bridges: others, like Wi-Fi, would carry the names to the rest of the network.
+        if (!it->ifa_addr || !it->ifa_netmask || it->ifa_addr->sa_family != AF_INET ||
+            !(it->ifa_flags & IFF_UP) || !std::string_view{it->ifa_name}.starts_with("bridge"))
+            continue;
+
+        const auto ip = ntohl(reinterpret_cast<const sockaddr_in*>(it->ifa_addr)->sin_addr.s_addr);
+        const auto mask = ntohl(
+            reinterpret_cast<const sockaddr_in*>(it->ifa_netmask)->sin_addr.s_addr);
+        if ((ip & mask) == (target & mask))
+            if (const auto index = if_nametoindex(it->ifa_name))
+                return index;
+    }
+
+    throw std::runtime_error{fmt::format("{} is on no VM network bridge", address.as_string())};
 }
 
 // Runs a heap-allocated task from libdispatch, which takes plain functions.
@@ -149,10 +183,6 @@ void mp::backend::DnsSdProvider::remove_host(const std::string& host)
 
 void mp::backend::DnsSdProvider::connect()
 {
-    const auto loopback = if_nametoindex("lo0");
-    if (loopback == 0)
-        throw std::runtime_error{"Cannot find the loopback interface (lo0)"};
-
     DNSServiceRef new_connection = nullptr;
     if (const auto error = DNSServiceCreateConnection(&new_connection);
         error != kDNSServiceErr_NoError)
@@ -168,7 +198,6 @@ void mp::backend::DnsSdProvider::connect()
     }
 
     connection = new_connection;
-    loopback_index = loopback;
 }
 
 void mp::backend::DnsSdProvider::disconnect() noexcept
@@ -261,7 +290,7 @@ void mp::backend::DnsSdProvider::publish(const std::string& host)
         const auto error = DNSServiceRegisterRecord(connection,
                                                     &record,
                                                     kDNSServiceFlagsUnique,
-                                                    loopback_index,
+                                                    interface_for(address),
                                                     full_name.c_str(),
                                                     kDNSServiceType_A,
                                                     kDNSServiceClass_IN,

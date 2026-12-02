@@ -31,8 +31,8 @@
 namespace multipass::backend
 {
 /**
- * Publishes hosts as multicast DNS records on the loopback interface, through mDNSResponder
- * (DNS-SD).
+ * Publishes hosts as multicast DNS records on the VM network bridge they are on, through
+ * mDNSResponder (DNS-SD).
  *
  * mDNSResponder only answers with such records under ".local". As with any ".local" name, looking
  * up one that is not published takes a few seconds to fail.
@@ -76,7 +76,6 @@ private:
     // Identifies the current connection for the tasks queued about it, as a new connection may
     // reuse the address of a released one.
     std::uint64_t connection_generation = 0;
-    std::uint32_t loopback_index = 0;
     dispatch_source_t retry_timer = nullptr;
     std::map<std::string, std::vector<IPAddress>> hosts;
     std::map<std::string, std::vector<DNSRecordRef>> records;
