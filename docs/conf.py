@@ -197,6 +197,7 @@ extensions = [
     "sphinx_sitemap",
     # Project-specific extensions
     "sphinx_structured_toc",
+    "sphinx_terminal",
 ]
 
 # Excludes files or directories from processing
