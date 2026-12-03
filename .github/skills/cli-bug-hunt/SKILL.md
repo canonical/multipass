@@ -8,11 +8,14 @@ argument-hint: '<area> <memory-folder> [--allow-concurrency] [--allow-state-tamp
 
 ## Arguments
 
-This skill takes two arguments:
+This skill takes two positional arguments and optional opt-ins:
 
 1. `<area>`: the particular area of Multipass to explore (e.g. `networking`, `mounts`, `snapshots`, `aliases`). If missing, ask the user.
 2. `<memory-folder>`: the folder holding repro scripts of already-found bugs. New bugs are recorded here at the end.
    If it is not given, or you lack permission to read or write it, create a new folder in the current workspace (e.g. `./multipass-bug-hunt/`) and use that instead, telling the user which folder you used.
+3. Optional opt-ins (off by default; enable only when passed as flags or explicitly requested by the user):
+   - `--allow-concurrency`: allow concurrent execution of `multipass` CLI commands (e.g. overlapping `launch`, `delete`, or other commands with `&` and `wait`).
+   - `--allow-state-tampering`: allow controlled fault injection on Multipass's internal files, data directories, or daemon state (e.g. deleting or corrupting a state JSON file and restarting the daemon) to test how the CLI handles bad or missing internal state.
 
 ## Task
 
@@ -29,7 +32,7 @@ Before running any test, read `<memory-folder>` (see below) and write a plan: th
 - **Read `<memory-folder>` first.** Scripts there are bugs already found. Do not explore or report them again.
 - Only use `multipass` commands, or other tools that assist you (shell utilities, `snap`, `ip`, etc.). Never tamper directly with Multipass's internal files, data directories or daemon state.
 - If the codebase is available, use it only as a guide to find suspicious spots, never as the source of truth. Real CLI behavior decides what is a bug.
-- Do not exploit concurrency bugs (e.g. running commands with `&`), as concurrency is not currently supported, unless `<area>` explicitly asks for it.
+- Do not run `multipass` CLI commands concurrently (via `&` or parallel tool calls) — especially non-read-only commands such as `launch` or `delete`, which are inherently riskier — as concurrent CLI execution is not currently supported. Only test concurrent CLI execution when `--allow-concurrency` is enabled (or `<area>` explicitly asks for it), keeping runs bounded and synchronized with `wait`.
 - **Reproduce before reporting.** A bug is only included once you have confirmed it by reproducing it. Discard anything you cannot reproduce.
 - Clean up instances and other resources you create when done.
 
