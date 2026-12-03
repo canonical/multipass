@@ -45,7 +45,7 @@ runs:
       if: runner.os == 'Windows'
       shell: powershell
       run: |
-        $msi = "${{ inputs.pkg-path }}"
+        $msi = [IO.Path]::GetFullPath("${{ inputs.pkg-path }}")
         $log = Join-Path $env:RUNNER_TEMP '${{ inputs.log-name }}'
         Write-Host "Expanded: $msi"
 

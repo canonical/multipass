@@ -136,7 +136,7 @@ jobs:
                   'backend-driver': BACKEND_DRIVER,
                   'sudo-cmd': 'sudo',
                   'pkg-url': MACOS_PKG_URL,
-                  'pkg-download-destination': '$RUNNER_TEMP/multipass.pkg',
+                  'pkg-filename': 'multipass.pkg',
                   'cmd-prologue': '',
                   'concurrency-key': shortHash(MACOS_PKG_URL + JSON.stringify(runner))
                 });
@@ -155,7 +155,7 @@ jobs:
                     'backend-driver': BACKEND_DRIVER,
                     'sudo-cmd': 'gsudo',
                     'pkg-url': WINDOWS_PKG_URL,
-                    'pkg-download-destination': '$env:RUNNER_TEMP\\multipass.msi',
+                    'pkg-filename': 'multipass.msi',
                     'cmd-prologue': '',
                     'concurrency-key': shortHash(WINDOWS_PKG_URL + JSON.stringify(runner) + BACKEND_DRIVER)
                   });
@@ -199,7 +199,8 @@ jobs:
 
       - name: Download package with cURL
         if: ${{ matrix['pkg-url'] != '' }}
-        run: curl -fL "${{ matrix['pkg-url'] }}" -o ${{ matrix['pkg-download-destination'] }}
+        shell: bash
+        run: curl -fL "${{ matrix['pkg-url'] }}" -o "${{ runner.temp }}/${{ matrix['pkg-filename'] }}"
 
       ##################################################################
       # Platform-specific
@@ -224,7 +225,7 @@ jobs:
         uses: ./.github/actions/install-multipass
         with:
           snap-channel: ${{ matrix['snap-channel'] }}
-          pkg-path: ${{ matrix['pkg-download-destination'] }}
+          pkg-path: ${{ runner.temp }}/${{ matrix['pkg-filename'] }}
           sudo-cmd: ${{ matrix['sudo-cmd'] }}
           cmd-prologue: ${{ matrix['cmd-prologue'] }}
       ##################################################################
@@ -282,4 +283,4 @@ jobs:
         if: always() && runner.os == 'Windows'
         uses: ./.github/actions/uninstall-multipass
         with:
-          msi-paths: ${{ matrix['pkg-download-destination'] }}
+          msi-paths: ${{ runner.temp }}/${{ matrix['pkg-filename'] }}
