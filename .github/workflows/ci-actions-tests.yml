@@ -34,6 +34,10 @@ jobs:
         working-directory: .github/actions/retry
         run: node --test
 
+      - name: Test snap-install operation selection
+        if: runner.os == 'Linux'
+        run: bash .github/actions/snap-install/test.sh
+
       # Exercises the action through the runner: fails once, then succeeds.
       - name: Smoke test retry
         uses: ./.github/actions/retry

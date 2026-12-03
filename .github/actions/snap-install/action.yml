@@ -11,9 +11,9 @@ inputs:
   classic:
     description: Install with classic confinement.
     default: 'false'
-  refresh:
-    description: Refresh to `channel` instead if the snap is already installed.
-    default: 'false'
+  operation:
+    description: "install, refresh, or ensure-channel (install if absent, refresh otherwise)."
+    default: 'install'
   flags:
     description: Extra flags for `snap install` / `snap refresh`.
     default: ''
@@ -27,24 +27,9 @@ runs:
         SNAP_NAME: ${{ inputs.name }}
         SNAP_CHANNEL: ${{ inputs.channel }}
         SNAP_CLASSIC: ${{ inputs.classic }}
-        SNAP_REFRESH: ${{ inputs.refresh }}
+        SNAP_OPERATION: ${{ inputs.operation }}
+        SNAP_ACTION_PATH: ${{ github.action_path }}
         SNAP_FLAGS: ${{ inputs.flags }}
       with:
-        label: snap install ${{ inputs.name }}
-        command: |
-          args=()
-          if [ -n "$SNAP_CHANNEL" ]; then
-            args+=("--channel=$SNAP_CHANNEL")
-          fi
-          if [ "$SNAP_CLASSIC" = true ]; then
-            args+=(--classic)
-          fi
-          if [ -n "$SNAP_FLAGS" ]; then
-            read -ra extra <<< "$SNAP_FLAGS"
-            args+=("${extra[@]}")
-          fi
-          if [ "$SNAP_REFRESH" = true ] && snap list "$SNAP_NAME" > /dev/null 2>&1; then
-            sudo snap refresh "$SNAP_NAME" "${args[@]}"
-          else
-            sudo snap install "$SNAP_NAME" "${args[@]}"
-          fi
+        label: snap ${{ inputs.operation }} ${{ inputs.name }}
+        command: bash "$SNAP_ACTION_PATH/snap-install.sh"
