@@ -60,10 +60,10 @@ mp::NativeHandles mp::WindowsTerminal::native_handles() const
 
 bool mp::WindowsTerminal::cin_is_live() const
 {
-    // GetConsoleMode will fail if cin is not a console. If it does not fail, we check if cin can
-    // receive input.
-    DWORD mode;
-    return GetConsoleMode(cin_handle(), &mode) && (mode & ENABLE_LINE_INPUT);
+    DWORD mode{0};
+    // (mode & ENABLE_LINE_INPUT) falsely returns false if a parent terminal already placed the
+    // console in raw mode.
+    return GetConsoleMode(cin_handle(), &mode) != 0;
 }
 
 bool mp::WindowsTerminal::cout_is_live() const
