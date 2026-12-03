@@ -23,20 +23,28 @@ runs:
   steps:
     - name: Install ${{ inputs.name }}
       uses: ./.github/actions/retry
+      env:
+        SNAP_NAME: ${{ inputs.name }}
+        SNAP_CHANNEL: ${{ inputs.channel }}
+        SNAP_CLASSIC: ${{ inputs.classic }}
+        SNAP_REFRESH: ${{ inputs.refresh }}
+        SNAP_FLAGS: ${{ inputs.flags }}
       with:
         label: snap install ${{ inputs.name }}
         command: |
-          name='${{ inputs.name }}'
           args=()
-          if [ -n '${{ inputs.channel }}' ]; then
-            args+=('--channel=${{ inputs.channel }}')
+          if [ -n "$SNAP_CHANNEL" ]; then
+            args+=("--channel=$SNAP_CHANNEL")
           fi
-          if [ '${{ inputs.classic }}' = true ]; then
+          if [ "$SNAP_CLASSIC" = true ]; then
             args+=(--classic)
           fi
-          args+=(${{ inputs.flags }})
-          if [ '${{ inputs.refresh }}' = true ] && snap list "$name" > /dev/null 2>&1; then
-            sudo snap refresh "$name" "${args[@]}"
+          if [ -n "$SNAP_FLAGS" ]; then
+            read -ra extra <<< "$SNAP_FLAGS"
+            args+=("${extra[@]}")
+          fi
+          if [ "$SNAP_REFRESH" = true ] && snap list "$SNAP_NAME" > /dev/null 2>&1; then
+            sudo snap refresh "$SNAP_NAME" "${args[@]}"
           else
-            sudo snap install "$name" "${args[@]}"
+            sudo snap install "$SNAP_NAME" "${args[@]}"
           fi
