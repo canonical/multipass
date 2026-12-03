@@ -19,7 +19,7 @@ runs:
         $paths = $env:MSI_PATHS -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
 
         foreach ($rawPath in $paths) {
-          $msi = $ExecutionContext.InvokeCommand.ExpandString($rawPath)
+          $msi = [IO.Path]::GetFullPath($rawPath)
           if (Test-Path $msi) {
             $name = [IO.Path]::GetFileNameWithoutExtension($msi)
             $log = Join-Path $env:RUNNER_TEMP "$name-uninstall.log"

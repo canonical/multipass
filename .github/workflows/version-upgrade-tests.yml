@@ -182,8 +182,8 @@ jobs:
                   'sudo-cmd': 'sudo',
                   'from-pkg-url': FROM_MACOS_PKG_URL,
                   'to-pkg-url': TO_MACOS_PKG_URL,
-                  'from-pkg-download-destination': '$RUNNER_TEMP/multipass-from.pkg',
-                  'to-pkg-download-destination': '$RUNNER_TEMP/multipass-to.pkg',
+                  'from-pkg-filename': 'multipass-from.pkg',
+                  'to-pkg-filename': 'multipass-to.pkg',
                   'concurrency-key': shortHash(FROM_MACOS_PKG_URL + TO_MACOS_PKG_URL + JSON.stringify(runner))
                 });
               }
@@ -205,8 +205,8 @@ jobs:
                     'sudo-cmd': 'gsudo',
                     'from-pkg-url': FROM_WINDOWS_PKG_URL,
                     'to-pkg-url': TO_WINDOWS_PKG_URL,
-                    'from-pkg-download-destination': '$env:RUNNER_TEMP\\multipass-from.msi',
-                    'to-pkg-download-destination': '$env:RUNNER_TEMP\\multipass-to.msi',
+                    'from-pkg-filename': 'multipass-from.msi',
+                    'to-pkg-filename': 'multipass-to.msi',
                     'concurrency-key': shortHash(FROM_WINDOWS_PKG_URL + TO_WINDOWS_PKG_URL + JSON.stringify(runner) + BACKEND_DRIVER)
                   });
                 }
@@ -250,9 +250,10 @@ jobs:
 
       - name: Download packages with cURL
         if: ${{ matrix['from-pkg-url'] != '' }}
+        shell: bash
         run: |
-          curl -fL "${{ matrix['from-pkg-url'] }}" -o ${{ matrix['from-pkg-download-destination'] }}
-          curl -fL "${{ matrix['to-pkg-url'] }}" -o ${{ matrix['to-pkg-download-destination'] }}
+          curl -fL "${{ matrix['from-pkg-url'] }}" -o "${{ runner.temp }}/${{ matrix['from-pkg-filename'] }}"
+          curl -fL "${{ matrix['to-pkg-url'] }}" -o "${{ runner.temp }}/${{ matrix['to-pkg-filename'] }}"
 
       - name: Create and activate virtual environment
         run: |
@@ -271,7 +272,7 @@ jobs:
         uses: ./.github/actions/install-multipass
         with:
           snap-channel: ${{ matrix['from-snap-channel'] }}
-          pkg-path: ${{ matrix['from-pkg-download-destination'] }}
+          pkg-path: ${{ runner.temp }}/${{ matrix['from-pkg-filename'] }}
           sudo-cmd: ${{ matrix['sudo-cmd'] }}
           log-name: multipass-install-from.log
 
@@ -311,7 +312,7 @@ jobs:
         with:
           snap-channel: ${{ matrix['to-snap-channel'] }}
           snap-action: refresh
-          pkg-path: ${{ matrix['to-pkg-download-destination'] }}
+          pkg-path: ${{ runner.temp }}/${{ matrix['to-pkg-filename'] }}
           sudo-cmd: ${{ matrix['sudo-cmd'] }}
           log-name: multipass-install-to.log
 
@@ -376,5 +377,5 @@ jobs:
         uses: ./.github/actions/uninstall-multipass
         with:
           msi-paths: |
-            ${{ matrix['to-pkg-download-destination'] }}
-            ${{ matrix['from-pkg-download-destination'] }}
+            ${{ runner.temp }}/${{ matrix['to-pkg-filename'] }}
+            ${{ runner.temp }}/${{ matrix['from-pkg-filename'] }}
