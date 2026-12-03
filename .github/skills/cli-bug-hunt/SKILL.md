@@ -30,20 +30,21 @@ Before running any test, read `<memory-folder>` (see below) and write a plan: th
 ## Rules
 
 - **Read `<memory-folder>` first.** Scripts there are bugs already found. Do not explore or report them again.
-- Only use `multipass` commands, or other tools that assist you (shell utilities, `snap`, `ip`, etc.). Never tamper directly with Multipass's internal files, data directories or daemon state.
+- Only use `multipass` commands, plus auxiliary tools for diagnostics, verification, or root-cause analysis (shell utilities, `ip`, service tools, etc.). Do not tamper directly with Multipass's internal files, data directories, or daemon state unless `--allow-state-tampering` is enabled; when it is, limit changes to Multipass's own data/config files and daemon lifecycle, and always back up and restore the original state afterward.
 - If the codebase is available, use it only as a guide to find suspicious spots, never as the source of truth. Real CLI behavior decides what is a bug.
 - Do not run `multipass` CLI commands concurrently (via `&` or parallel tool calls) — especially non-read-only commands such as `launch` or `delete`, which are inherently riskier — as concurrent CLI execution is not currently supported. Only test concurrent CLI execution when `--allow-concurrency` is enabled (or `<area>` explicitly asks for it), keeping runs bounded and synchronized with `wait`.
 - **Reproduce before reporting.** A bug is only included once you have confirmed it by reproducing it. Discard anything you cannot reproduce.
-- Clean up instances and other resources you create when done.
+- Clean up instances, aliases, settings, and any other resources or state changes you create during exploration and when done.
 
 ## Reproduction scripts
 
 For every confirmed bug, write a script that runs the same commands and reproduces the issue. Put it in `<memory-folder>` (or the fallback workspace folder) at the end of the session.
 
-- Simple commands only (`multipass launch`, `multipass exec`, ...). **Do not use variables**, loops or helper functions; hard-code names and values.
+- Simple commands only (`multipass launch`, `multipass exec`, ..., plus `&`/`wait` or controlled file/daemon steps when opted in). **Do not use variables**, loops or helper functions; hard-code names and values.
 - Add a small explanation as comments at the top: what the bug is, expected behavior, and actual behavior.
 - One script per bug, with a descriptive file name.
-- Run each script once more to verify it reproduces the issue.
+- Make each script establish a clean starting state for any hard-coded resources, settings, or files it touches and clean up what it creates or modifies at the end (e.g. `multipass delete --purge ...`, `multipass unalias ...`, resetting `multipass set` keys, restoring backed-up files) so reruns neither fail on leftovers nor leak resources. If the bug itself prevents in-script cleanup, document the exact reset/cleanup commands in the top comments.
+- Reset any leftover state from exploratory testing before running each script once more to verify it reproduces the issue from a clean starting state, and perform any documented manual cleanup afterward.
 
 Example:
 
@@ -51,10 +52,12 @@ Example:
 #!/bin/sh
 # Bug: `multipass set` accepts an empty value for local.driver and breaks later calls.
 # Expected: an error is returned. Actual: the command succeeds and `multipass get` then fails.
+multipass set local.driver=qemu
 multipass set local.driver=
 multipass get local.driver
+multipass set local.driver=qemu
 ```
 
 ## Final report
 
-Briefly list each confirmed bug with its script path, plus areas explored that turned up nothing.
+Briefly list each confirmed bug with its script path and the output from its verification run, plus areas explored that turned up nothing.
