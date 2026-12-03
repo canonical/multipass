@@ -70,6 +70,7 @@ struct SSHFSMountHandlerTest : public ::Test
         // Deliberately spin the event loop to ensure all deleteLater()'ed QObjects are cleaned up,
         // so the mock tests are performed
         qApp->processEvents(QEventLoop::AllEvents);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
 
     void expect_and_fail_ssh_command(mpt::MockSSHSession& session, const std::string& cmd)
@@ -246,5 +247,129 @@ TEST_F(SSHFSMountHandlerTest, installSshfsTimeoutLogsInfo)
     mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
     EXPECT_THROW(sshfs_mount_handler.activate(&server, std::chrono::milliseconds(1)),
                  mp::SSHFSMissingError);
+}
+
+TEST_F(SSHFSMountHandlerTest, isActiveReflectsProcessLifecycleAndAllowsDeactivateAfterExit)
+{
+    mpt::MockProcess* created_process = nullptr;
+    factory->register_callback(
+        sshfs_server_callback([this, &created_process](mpt::MockProcess* process) {
+            created_process = process;
+            sshfs_prints_connected(process);
+            EXPECT_CALL(*process, terminate()).Times(0);
+        }));
+
+    auto activate_session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
+    EXPECT_CALL(vm, current_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, new_ssh_session()).WillOnce(Return(std::move(activate_session)));
+
+    mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
+    EXPECT_FALSE(sshfs_mount_handler.is_active());
+
+    sshfs_mount_handler.activate(&server);
+    ASSERT_NE(created_process, nullptr);
+    EXPECT_TRUE(sshfs_mount_handler.is_active());
+
+    emit created_process->finished({1, {}});
+    EXPECT_FALSE(sshfs_mount_handler.is_active());
+    EXPECT_NO_THROW(sshfs_mount_handler.deactivate());
+    EXPECT_FALSE(sshfs_mount_handler.is_active());
+}
+
+TEST_F(SSHFSMountHandlerTest, reactivateAfterUnexpectedProcessExitStartsNewProcess)
+{
+    mpt::MockProcess* current_process = nullptr;
+    factory->register_callback(
+        sshfs_server_callback([this, &current_process](mpt::MockProcess* process) {
+            current_process = process;
+            sshfs_prints_connected(process);
+        }));
+
+    mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
+    sshfs_mount_handler.activate(&server);
+    ASSERT_EQ(factory->process_list().size(), 1u);
+    ASSERT_NE(current_process, nullptr);
+    EXPECT_TRUE(sshfs_mount_handler.is_active());
+
+    emit current_process->finished({1, {}});
+    EXPECT_FALSE(sshfs_mount_handler.is_active());
+
+    EXPECT_CALL(mock_file_ops, status).Times(0);
+    sshfs_mount_handler.activate(&server);
+    EXPECT_EQ(factory->process_list().size(), 2u);
+    EXPECT_TRUE(sshfs_mount_handler.is_active());
+}
+
+TEST_F(SSHFSMountHandlerTest, deactivateSucceedsWhenProcessExitsDuringTermination)
+{
+    factory->register_callback(sshfs_server_callback([this](mpt::MockProcess* process) {
+        sshfs_prints_connected(process);
+        EXPECT_CALL(*process, terminate()).WillOnce([process] {
+            ON_CALL(*process, running()).WillByDefault(Return(false));
+        });
+        // QProcess::waitForFinished returns false if the process already transitioned to NotRunning
+        EXPECT_CALL(*process, wait_for_finished(_)).WillOnce(Return(false));
+        EXPECT_CALL(*process, kill()).Times(0);
+    }));
+
+    mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
+    sshfs_mount_handler.activate(&server);
+    EXPECT_NO_THROW(sshfs_mount_handler.deactivate());
+    EXPECT_FALSE(sshfs_mount_handler.is_active());
+}
+
+TEST_F(SSHFSMountHandlerTest, deactivateThrowsWhenRunningProcessRefusesToTerminate)
+{
+    factory->register_callback(sshfs_server_callback([this](mpt::MockProcess* process) {
+        sshfs_prints_connected(process);
+        ON_CALL(*process, read_all_standard_error()).WillByDefault(Return("stuck"));
+        EXPECT_CALL(*process, terminate()).Times(2);
+        EXPECT_CALL(*process, wait_for_finished(_))
+            .WillOnce(Return(false)) // non-forced deactivate fails
+            .WillOnce(Return(false)) // destructor forced deactivate fails graceful wait
+            .WillOnce(Return(true)); // destructor kill succeeds
+        EXPECT_CALL(*process, kill()).Times(1);
+    }));
+
+    mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
+    sshfs_mount_handler.activate(&server);
+    MP_EXPECT_THROW_THAT(sshfs_mount_handler.deactivate(),
+                         std::runtime_error,
+                         mpt::match_what(HasSubstr("Failed to terminate SSHFS mount process")));
+    EXPECT_TRUE(sshfs_mount_handler.is_active());
+}
+
+TEST_F(SSHFSMountHandlerTest, cleansUpStaleGuestFuseMountOnActivateAndRunningDeactivate)
+{
+    factory->register_callback(sshfs_server_callback([this](mpt::MockProcess* process) {
+        sshfs_prints_connected(process);
+        EXPECT_CALL(*process, terminate());
+        EXPECT_CALL(*process, wait_for_finished(_)).WillOnce(Return(true));
+    }));
+
+    auto activate_session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
+    EXPECT_CALL(*activate_session, exec(HasSubstr("which snap"), _));
+    EXPECT_CALL(*activate_session, exec(HasSubstr("snap list multipass-sshfs"), _));
+    EXPECT_CALL(*activate_session,
+                exec(AllOf(HasSubstr("findmnt --type fuse.sshfs --mountpoint"),
+                           HasSubstr("sudo umount -l"),
+                           HasSubstr(target_path)),
+                     _));
+
+    auto deactivate_session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
+    EXPECT_CALL(*deactivate_session,
+                exec(AllOf(HasSubstr("findmnt --type fuse.sshfs --mountpoint"),
+                           HasSubstr("sudo umount -l"),
+                           HasSubstr(target_path)),
+                     _));
+
+    EXPECT_CALL(vm, current_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, new_ssh_session())
+        .WillOnce(Return(std::move(activate_session)))
+        .WillOnce(Return(std::move(deactivate_session)));
+
+    mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
+    sshfs_mount_handler.activate(&server);
+    sshfs_mount_handler.deactivate();
 }
 } // namespace

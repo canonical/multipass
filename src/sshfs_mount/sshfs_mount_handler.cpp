@@ -21,6 +21,7 @@
 #include <multipass/ssh/ssh_session.h>
 #include <multipass/sshfs_mount/sshfs_mount_handler.h>
 #include <multipass/utils.h>
+#include <multipass/virtual_machine.h>
 
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -113,6 +114,26 @@ catch (const mp::ExitlessSSHProcessException& e)
     mpl::error(category, "Could not install 'multipass-sshfs' in '{}': {}", name, e.what());
     throw mp::SSHFSMissingError();
 }
+
+void unmount_stale_sshfs(const std::string& name,
+                         mp::SSHSession& session,
+                         const std::string& target)
+{
+    const auto resolved_target = mpu::get_resolved_target(session, target);
+    const auto escaped_target = mpu::escape_for_shell(resolved_target);
+    auto proc = session.exec(fmt::format(
+        "if findmnt --type fuse.sshfs --mountpoint {0} >/dev/null 2>&1; then sudo umount -l {0}; "
+        "fi",
+        escaped_target));
+    if (proc->exit_code() != 0)
+    {
+        mpl::warn(category,
+                  "Failed to unmount stale SSHFS mount \"{}\" in instance '{}': {}",
+                  target,
+                  name,
+                  mpu::trim_end(proc->read_std_error()));
+    }
+}
 } // namespace
 
 namespace multipass
@@ -140,6 +161,11 @@ SSHFSMountHandler::SSHFSMountHandler(VirtualMachine* vm,
               vm->get_name());
 }
 
+bool SSHFSMountHandler::is_active()
+{
+    return active && !has_stopped && process && process->running();
+}
+
 void SSHFSMountHandler::activate_impl(ServerVariant server, std::chrono::milliseconds timeout)
 {
     auto session = vm->new_ssh_session();
@@ -157,13 +183,17 @@ void SSHFSMountHandler::activate_impl(ServerVariant server, std::chrono::millise
         install_sshfs_for(vm->get_name(), *session, timeout);
     }
 
+    unmount_stale_sshfs(vm->get_name(), *session, target);
+
     // Can't obtain hostname/IP address until instance is running
     config.host = vm->ssh_hostname();
     config.port = vm->ssh_port();
 
+    has_stopped = false;
     process.reset(platform::make_sshfs_server_process(config).release());
 
     QObject::connect(process.get(), &Process::finished, [this](const ProcessState& exit_state) {
+        has_stopped = true;
         if (exit_state.completed_successfully())
         {
             mpl::info(category,
@@ -221,46 +251,74 @@ void SSHFSMountHandler::activate_impl(ServerVariant server, std::chrono::millise
 void SSHFSMountHandler::deactivate_impl(bool force)
 {
     mpl::info(category, "Stopping mount \"{}\" in instance '{}'", target, vm->get_name());
-    QObject::disconnect(process.get(), &Process::error_occurred, nullptr, nullptr);
 
-    constexpr auto process_wait_timeout = std::chrono::milliseconds{5000};
-    if (process->terminate(); !process->wait_for_finished(process_wait_timeout.count()))
+    if (process)
     {
-        auto fetch_stderr = [](Process& process) {
-            return fmt::format("Failed to terminate SSHFS mount process gracefully: {}",
-                               process.read_all_standard_error());
-        };
+        QObject::disconnect(process.get(), &Process::error_occurred, nullptr, nullptr);
 
-        const auto err = fetch_stderr(*process.get());
-
-        if (force)
+        constexpr auto process_wait_timeout = std::chrono::milliseconds{5000};
+        if (!has_stopped && process->running())
         {
-            mpl::warn(category,
-                      "Failed to gracefully stop mount \"{}\" in instance '{}': {}, trying to stop "
-                      "it forcefully.",
-                      target,
-                      vm->get_name(),
-                      err);
-            /**
-             * Let's try brute force this time.
-             */
-            process->kill();
-            const auto result = process->wait_for_finished(process_wait_timeout.count());
+            process->terminate();
+            if (!process->wait_for_finished(process_wait_timeout.count()) && !has_stopped &&
+                process->running())
+            {
+                auto fetch_stderr = [](Process& process) {
+                    return fmt::format("Failed to terminate SSHFS mount process gracefully: {}",
+                                       process.read_all_standard_error());
+                };
 
-            mpl::warn(category,
-                      "{} to forcefully stop mount \"{}\" in instance '{}': {}",
-                      result ? "Succeeded" : "Failed",
-                      target,
-                      vm->get_name(),
-                      result ? "" : fetch_stderr(*process.get()));
+                const auto err = fetch_stderr(*process);
+
+                if (force)
+                {
+                    mpl::warn(category,
+                              "Failed to gracefully stop mount \"{}\" in instance '{}': {}, trying "
+                              "to stop it forcefully.",
+                              target,
+                              vm->get_name(),
+                              err);
+                    /**
+                     * Let's try brute force this time.
+                     */
+                    process->kill();
+                    const auto result = process->wait_for_finished(process_wait_timeout.count()) ||
+                                        has_stopped || !process->running();
+
+                    mpl::warn(category,
+                              "{} to forcefully stop mount \"{}\" in instance '{}': {}",
+                              result ? "Succeeded" : "Failed",
+                              target,
+                              vm->get_name(),
+                              result ? "" : fetch_stderr(*process));
+                }
+                else
+                    throw std::runtime_error{err};
+            }
         }
-        else
-            throw std::runtime_error{err};
+
+        // Finally, call reset() to disconnect all the signals and defer the deletion
+        // to the owning thread, in this case it's the QT main.
+        process.reset();
+        has_stopped = true;
     }
 
-    // Finally, call reset() to disconnect all the signals and defer the deletion
-    // to the owning thread, in this case it's the QT main.
-    process.reset();
+    if (!force && vm->current_state() == VirtualMachine::State::running)
+    {
+        try
+        {
+            auto session = vm->new_ssh_session();
+            unmount_stale_sshfs(vm->get_name(), *session, target);
+        }
+        catch (const std::exception& e)
+        {
+            mpl::warn(category,
+                      "Failed to check/unmount \"{}\" in instance '{}': {}",
+                      target,
+                      vm->get_name(),
+                      e.what());
+        }
+    }
 }
 
 SSHFSMountHandler::~SSHFSMountHandler()

@@ -22,6 +22,8 @@
 #include <multipass/qt_delete_later_unique_ptr.h>
 #include <multipass/sshfs_server_config.h>
 
+#include <atomic>
+
 namespace multipass
 {
 class SSHFSMountHandler : public MountHandler
@@ -33,11 +35,13 @@ public:
                       VMMount mount_spec);
     ~SSHFSMountHandler() override;
 
+    bool is_active() override;
     void activate_impl(ServerVariant server, std::chrono::milliseconds timeout) override;
     void deactivate_impl(bool force) override;
 
 private:
     qt_delete_later_unique_ptr<Process> process;
     SSHFSServerConfig config;
+    std::atomic<bool> has_stopped{false};
 };
 } // namespace multipass
