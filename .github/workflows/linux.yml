@@ -120,7 +120,7 @@ jobs:
       with:
         name: lxd
         channel: latest/candidate
-        refresh: true
+        operation: ensure-channel
         flags: --cohort=+
 
     - name: Install LXD

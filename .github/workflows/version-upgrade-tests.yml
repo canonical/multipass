@@ -126,7 +126,7 @@ jobs:
         with:
           name: multipass
           channel: ${{ env.TO_SNAP_CHANNEL }}
-          refresh: true
+          operation: refresh
 
       - name: Wait for the upgraded daemon
         if: steps.seed.outputs.seed-exit == ''

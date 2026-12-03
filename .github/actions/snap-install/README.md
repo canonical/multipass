@@ -23,12 +23,12 @@ step. The action runs `sudo snap`, so it only works on Linux runners.
 | `name` | (required) | Snap to install. |
 | `channel` | empty | Channel to install from. Empty uses the store default. |
 | `classic` | `false` | Install with classic confinement. |
-| `refresh` | `false` | If the snap is already installed, refresh it to `channel` instead. |
+| `operation` | `install` | `install` installs; `refresh` requires an installed snap; `ensure-channel` installs if absent and refreshes otherwise. |
 | `flags` | empty | Extra flags for `snap install` / `snap refresh`, e.g. `--cohort=+`. |
 
 Any failure is retried: up to 3 attempts, waiting 30s and then 60s, and never on
 scheduled runs. Installing a snap that is already present succeeds without
-contacting the store unless `refresh` is set.
+contacting the store when `operation` is `install`.
 
 ## Pre-installing for third-party actions
 
@@ -42,7 +42,7 @@ example, `canonical/setup-lxd` refreshes `lxd` from `latest/candidate`:
   with:
     name: lxd
     channel: latest/candidate
-    refresh: true
+    operation: ensure-channel
     flags: --cohort=+
 
 - name: Install LXD
