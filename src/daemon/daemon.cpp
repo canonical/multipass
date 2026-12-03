@@ -3760,10 +3760,10 @@ void mp::Daemon::restore_mounts_after_failed_suspend(VirtualMachine& vm)
         return;
 
     const auto name = vm.get_name();
-    const auto errors =
-        async_wait_for_ssh_and_start_mounts_for<StartReply, StartRequest>(name,
-                                                                          mp::default_timeout,
-                                                                          nullptr);
+    const auto errors = async_wait_for_ssh_and_start_mounts_for<StartReply, StartRequest>(
+        name,
+        mp::default_timeout,
+        nullptr);
     if (!errors.empty())
         mpl::warn(name, "Failed to restore mounts after a failed suspend: {}", errors);
 }
