@@ -431,7 +431,7 @@ TEST_F(TestDaemonMount, mountsReportedFromOtherThreadsArePersistedOnTheDaemonThr
                 filename] = plant_instance_json(fake_json_contents(mac_addr, extra_interfaces));
     config_builder.data_directory = temp_dir->path();
 
-    const std::unordered_map<std::string, mp::VMMount> mounts{
+    const mp::VMMountMap mounts{
         {fake_target_path,
          {mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native}}};
 
@@ -460,8 +460,8 @@ TEST_F(TestDaemonMount, queuedMountReportUsesCurrentMountsAfterDaemonUpdate)
     config_builder.data_directory = temp_dir->path();
 
     const mp::VMMount mount{mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
-    const std::unordered_map<std::string, mp::VMMount> stale_mounts{{fake_target_path, mount}};
-    const std::unordered_map<std::string, mp::VMMount> current_mounts{};
+    const mp::VMMountMap stale_mounts{{fake_target_path, mount}};
+    const mp::VMMountMap current_mounts{};
 
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(mock_instance_name));
@@ -496,7 +496,7 @@ TEST_F(TestDaemonMount, mountsReportedForUnknownOrDeletedInstancesAreIgnored)
     mp::VMStatusMonitor& monitor = daemon;
 
     const std::string ghost_name{"ghost"};
-    const std::unordered_map<std::string, mp::VMMount> mounts{
+    const mp::VMMountMap mounts{
         {fake_target_path,
          {mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native}}};
     monitor.update_mounts_for(ghost_name, mounts);
@@ -524,8 +524,8 @@ TEST_F(TestDaemonMount, mountsReportedForUnknownOrDeletedInstancesAreIgnored)
 TEST_F(TestDaemonMount, mountsReportedDuringConstructionArePersisted)
 {
     const mp::VMMount mount{mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
-    const std::unordered_map<std::string, mp::VMMount> initial{{"/good", mount}, {"/bad", mount}};
-    const std::unordered_map<std::string, mp::VMMount> reduced{{"/good", mount}};
+    const mp::VMMountMap initial{{"/good", mount}, {"/bad", mount}};
+    const mp::VMMountMap reduced{{"/good", mount}};
 
     const auto [temp_dir, filename] = plant_instance_json(
         fake_json_contents(mac_addr, extra_interfaces, initial));

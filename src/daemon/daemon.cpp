@@ -3657,8 +3657,7 @@ void mp::Daemon::update_metadata_for(const std::string& name, const boost::json:
     persist_instances();
 }
 
-void mp::Daemon::update_mounts_for(const std::string& name,
-                                   const std::unordered_map<std::string, VMMount>& mounts)
+void mp::Daemon::update_mounts_for(const std::string& name, const VMMountMap& mounts)
 {
     if (QThread::currentThread() == thread())
     {
@@ -3683,8 +3682,7 @@ void mp::Daemon::update_mounts_for(const std::string& name,
         Qt::QueuedConnection);
 }
 
-void mp::Daemon::apply_mounts_for(const std::string& name,
-                                  const std::unordered_map<std::string, VMMount>& mounts)
+void mp::Daemon::apply_mounts_for(const std::string& name, const VMMountMap& mounts)
 {
     const auto spec_it = vm_instance_specs.find(name);
     if (spec_it == vm_instance_specs.end())
@@ -3700,12 +3698,10 @@ void mp::Daemon::apply_mounts_for(const std::string& name,
     persist_instances();
 }
 
-std::unordered_map<std::string, mp::VMMount> mp::Daemon::retrieve_mounts_for(
-    const std::string& name)
+mp::VMMountMap mp::Daemon::retrieve_mounts_for(const std::string& name)
 {
     const auto spec_it = vm_instance_specs.find(name);
-    return spec_it == vm_instance_specs.end() ? std::unordered_map<std::string, VMMount>{}
-                                              : spec_it->second.mounts;
+    return spec_it == vm_instance_specs.end() ? VMMountMap{} : spec_it->second.mounts;
 }
 
 const mp::VirtualMachine* mp::Daemon::find_registered_vm(const std::string& name) const
