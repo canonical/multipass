@@ -208,6 +208,7 @@ private:
 
     void init_mounts(const std::string& name);
     void stop_mounts(const std::string& name);
+    void restore_mounts_after_failed_suspend(VirtualMachine& vm);
 
     // This returns whether any specs were updated (and need persisting)
     bool update_mounts(VMSpecs& vm_specs,
