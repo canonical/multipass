@@ -237,8 +237,7 @@ TEST_F(QemuMountHandlerTest, replacingMountDuringActivationPreservesReplacementA
         [&](const std::string& target, const mp::VMMount& spec) {
             return std::make_unique<mp::QemuMountHandler>(&vm, &key_provider, target, spec);
         },
-        [](const auto&) {},
-        [] { return false; }};
+        [](const auto&) {}};
     mounts.load({{default_target, mount}});
 
     EXPECT_CALL(mock_file_ops, status)

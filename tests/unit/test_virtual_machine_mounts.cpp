@@ -76,7 +76,7 @@ struct VirtualMachineMounts : public Test
     {
         auto* handler = expect_handler(target, spec);
         EXPECT_CALL(report, Call(_));
-        mounts.add(target, spec, server);
+        mounts.add(target, spec, server, /*activate=*/false);
         Mock::VerifyAndClearExpectations(&report);
 
         return handler;
@@ -96,11 +96,7 @@ struct VirtualMachineMounts : public Test
     StrictMock<MockFunction<mp::MountHandler::UPtr(const std::string&, const mp::VMMount&)>>
         make_handler;
     StrictMock<MockFunction<void(const MountMap&)>> report;
-    bool running = false;
-    mp::VirtualMachineMounts mounts{"vm",
-                                    make_handler.AsStdFunction(),
-                                    report.AsStdFunction(),
-                                    [this] { return running; }};
+    mp::VirtualMachineMounts mounts{"vm", make_handler.AsStdFunction(), report.AsStdFunction()};
 };
 
 TEST_F(VirtualMachineMounts, loadReportsOnlyWhenMountsAreDropped)
@@ -120,23 +116,22 @@ TEST_F(VirtualMachineMounts, loadDoesNotReportWhenAllMountsLoad)
     EXPECT_EQ(mounts.specs(), (MountMap{{"/good", native}}));
 }
 
-TEST_F(VirtualMachineMounts, addActivatesWhenRunningAndReports)
+TEST_F(VirtualMachineMounts, addActivatesWhenRequestedAndReports)
 {
-    running = true;
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(*handler, activate_impl);
     EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
 
-    mounts.add("/t", native, server);
+    mounts.add("/t", native, server, /*activate=*/true);
 }
 
-TEST_F(VirtualMachineMounts, addDoesNotActivateWhenNotRunning)
+TEST_F(VirtualMachineMounts, addDoesNotActivateWhenNotRequested)
 {
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(*handler, activate_impl).Times(0);
     EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
 
-    mounts.add("/t", native, server);
+    mounts.add("/t", native, server, /*activate=*/false);
     EXPECT_EQ(mounts.specs(), (MountMap{{"/t", native}}));
 }
 
@@ -144,13 +139,12 @@ TEST_F(VirtualMachineMounts, addRejectsTargetInUse)
 {
     add_inactive("/t", native);
 
-    EXPECT_THROW(mounts.add("/t", classic, server), mp::MountTargetInUseError);
+    EXPECT_THROW(mounts.add("/t", classic, server, /*activate=*/false), mp::MountTargetInUseError);
     EXPECT_EQ(mounts.specs(), (MountMap{{"/t", native}}));
 }
 
 TEST_F(VirtualMachineMounts, concurrentAddsWaitForActivationThenCheckTheirTargets)
 {
-    running = true;
     mp::Signal activating, release;
     auto* handler = expect_handler("/t", native);
     expect_handler("/other", classic);
@@ -161,11 +155,14 @@ TEST_F(VirtualMachineMounts, concurrentAddsWaitForActivationThenCheckTheirTarget
     EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
     EXPECT_CALL(report, Call(MountMap{{"/t", native}, {"/other", classic}}));
 
-    auto first = std::async(std::launch::async, [&] { mounts.add("/t", native, server); });
+    auto first =
+        std::async(std::launch::async, [&] { mounts.add("/t", native, server, /*activate=*/true); });
     activating.wait();
 
-    auto duplicate = std::async(std::launch::async, [&] { mounts.add("/t", classic, server); });
-    auto other = std::async(std::launch::async, [&] { mounts.add("/other", classic, server); });
+    auto duplicate = std::async(std::launch::async,
+                                [&] { mounts.add("/t", classic, server, /*activate=*/true); });
+    auto other = std::async(std::launch::async,
+                            [&] { mounts.add("/other", classic, server, /*activate=*/true); });
     EXPECT_EQ(duplicate.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
     EXPECT_EQ(other.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
     EXPECT_THAT(mounts.specs(), IsEmpty());
@@ -178,28 +175,25 @@ TEST_F(VirtualMachineMounts, concurrentAddsWaitForActivationThenCheckTheirTarget
 
 TEST_F(VirtualMachineMounts, addWrapsActivationFailuresAndRollsBack)
 {
-    running = true;
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(*handler, activate_impl).WillOnce(Throw(std::runtime_error{"boom"}));
 
-    MP_EXPECT_THROW_THAT(mounts.add("/t", native, server),
+    MP_EXPECT_THROW_THAT(mounts.add("/t", native, server, /*activate=*/true),
                          mp::MountActivationError,
                          mpt::match_what(StrEq("boom")));
     EXPECT_TRUE(mounts.empty());
 
     expect_handler("/t", native);
-    running = false;
     EXPECT_CALL(report, Call(_));
-    EXPECT_NO_THROW(mounts.add("/t", native, server));
+    EXPECT_NO_THROW(mounts.add("/t", native, server, /*activate=*/false));
 }
 
 TEST_F(VirtualMachineMounts, addPropagatesSshfsMissingUnwrapped)
 {
-    running = true;
     auto* handler = expect_handler("/t", classic);
     EXPECT_CALL(*handler, activate_impl).WillOnce(Throw(mp::SSHFSMissingError{}));
 
-    EXPECT_THROW(mounts.add("/t", classic, server), mp::SSHFSMissingError);
+    EXPECT_THROW(mounts.add("/t", classic, server, /*activate=*/true), mp::SSHFSMissingError);
     EXPECT_TRUE(mounts.empty());
 }
 
@@ -207,7 +201,7 @@ TEST_F(VirtualMachineMounts, addPropagatesCreationFailuresAndReleasesTarget)
 {
     EXPECT_CALL(make_handler, Call("/t", _)).WillOnce(Throw(std::runtime_error{"no source"}));
 
-    MP_EXPECT_THROW_THAT(mounts.add("/t", native, server),
+    MP_EXPECT_THROW_THAT(mounts.add("/t", native, server, /*activate=*/false),
                          std::runtime_error,
                          mpt::match_what(StrEq("no source")));
     EXPECT_TRUE(mounts.empty());
@@ -215,12 +209,11 @@ TEST_F(VirtualMachineMounts, addPropagatesCreationFailuresAndReleasesTarget)
 
 TEST_F(VirtualMachineMounts, removeDeactivatesThenErasesAndReports)
 {
-    running = true;
     auto* handler = expect_handler("/t", native);
     expect_handler("/kept", native);
     EXPECT_CALL(report, Call(_)).Times(2);
-    mounts.add("/t", native, server);
-    mounts.add("/kept", native, server);
+    mounts.add("/t", native, server, /*activate=*/true);
+    mounts.add("/kept", native, server, /*activate=*/true);
 
     InSequence seq;
     EXPECT_CALL(*handler, deactivate_impl(false));
@@ -233,10 +226,9 @@ TEST_F(VirtualMachineMounts, removeDeactivatesThenErasesAndReports)
 
 TEST_F(VirtualMachineMounts, removeKeepsMountWhenDeactivationFails)
 {
-    running = true;
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(report, Call(_));
-    mounts.add("/t", native, server);
+    mounts.add("/t", native, server, /*activate=*/true);
 
     EXPECT_CALL(*handler, deactivate_impl(false)).WillOnce(Throw(std::runtime_error{"busy"}));
 
@@ -261,12 +253,11 @@ TEST_F(VirtualMachineMounts, removeAllReturnsFailuresAndReportsOnce)
     logger_scope.mock_logger->expect_log(mpl::Level::warning,
                                          R"(Failed to remove mount "/busy" from 'vm': busy)");
 
-    running = true;
     auto* busy = expect_handler("/busy", native);
     expect_handler("/free", native);
     EXPECT_CALL(report, Call(_)).Times(2);
-    mounts.add("/busy", native, server);
-    mounts.add("/free", native, server);
+    mounts.add("/busy", native, server, /*activate=*/true);
+    mounts.add("/free", native, server, /*activate=*/true);
 
     EXPECT_CALL(*busy, deactivate_impl).WillOnce(Throw(std::runtime_error{"busy"}));
     EXPECT_CALL(report, Call(MountMap{{"/busy", native}}));
@@ -422,7 +413,6 @@ TEST_F(VirtualMachineMounts, replaceWaitsForDyingHandlerBeforeRecreatingSameSpec
 
 TEST_F(VirtualMachineMounts, replaceWaitsForInFlightAddBeforeReplacing)
 {
-    running = true;
     mp::Signal activating, release;
     auto* added = expect_handler("/t", native);
     EXPECT_CALL(*added, activate_impl).WillOnce([&](auto&&...) {
@@ -437,7 +427,8 @@ TEST_F(VirtualMachineMounts, replaceWaitsForInFlightAddBeforeReplacing)
         EXPECT_CALL(report, Call(MountMap{{"/t", classic}}));
     }
 
-    auto adding = std::async(std::launch::async, [&] { mounts.add("/t", native, server); });
+    auto adding =
+        std::async(std::launch::async, [&] { mounts.add("/t", native, server, /*activate=*/true); });
     activating.wait();
 
     auto replacing = std::async(std::launch::async, [&] { mounts.replace({{"/t", classic}}); });
@@ -464,7 +455,8 @@ TEST_F(VirtualMachineMounts, addWaitsForReplaceInFlight)
     auto replacing = std::async(std::launch::async, [&] { mounts.replace({{"/t", classic}}); });
     destroying.wait();
 
-    auto adding = std::async(std::launch::async, [&] { mounts.add("/t", native, server); });
+    auto adding = std::async(std::launch::async,
+                             [&] { mounts.add("/t", native, server, /*activate=*/false); });
     EXPECT_EQ(adding.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
 
     release.signal();
@@ -518,10 +510,9 @@ TEST_F(VirtualMachineMounts, replaceDoesNotHoldMapLockDuringHandlerCreation)
 
 TEST_F(VirtualMachineMounts, stopAllForcesDeactivation)
 {
-    running = true;
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(report, Call(_));
-    mounts.add("/t", native, server);
+    mounts.add("/t", native, server, /*activate=*/true);
 
     EXPECT_CALL(*handler, deactivate_impl(true));
 

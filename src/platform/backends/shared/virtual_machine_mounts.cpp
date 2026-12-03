@@ -28,12 +28,10 @@ namespace mpl = multipass::logging;
 
 mp::VirtualMachineMounts::VirtualMachineMounts(std::string vm_name,
                                                HandlerFactory make_handler,
-                                               Reporter report,
-                                               RunningPredicate is_running)
+                                               Reporter report)
     : vm_name{std::move(vm_name)},
       make_handler{std::move(make_handler)},
-      report{std::move(report)},
-      is_running{std::move(is_running)}
+      report{std::move(report)}
 {
 }
 
@@ -86,14 +84,15 @@ void mp::VirtualMachineMounts::unload()
 
 void mp::VirtualMachineMounts::add(const std::string& target,
                                    const VMMount& mount,
-                                   ServerVariant server)
+                                   ServerVariant server,
+                                   bool activate)
 {
     const std::lock_guard op_lock{op_mutex};
     if (handlers.contains(target))
         throw MountTargetInUseError{target, vm_name};
 
     auto handler = make_handler(target, mount);
-    if (is_running())
+    if (activate)
     {
         mpl::debug(vm_name, R"(Activating mount "{}" => "{}")", mount.get_source_path(), target);
         try

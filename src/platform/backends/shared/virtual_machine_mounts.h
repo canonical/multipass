@@ -42,8 +42,7 @@ namespace multipass
 // Every change to the set of mounts is published and reported under specs_mutex, so reports
 // arrive in order.
 // Callers are expected to coordinate instance start/stop transitions against add() so that
-// is_running() does not race activate_all() or stop_all(). Since is_running() is called under
-// op_mutex, it must not acquire any lock held by callers of activate_all() or stop_all().
+// activate does not race activate_all() or stop_all().
 class VirtualMachineMounts : private DisabledCopyMove
 {
 public:
@@ -52,12 +51,8 @@ public:
         std::function<MountHandler::UPtr(const std::string& target, const VMMount& mount)>;
     // Must neither throw nor call back into this
     using Reporter = std::function<void(const MountMap& mounts)>;
-    using RunningPredicate = std::function<bool()>;
 
-    VirtualMachineMounts(std::string vm_name,
-                         HandlerFactory make_handler,
-                         Reporter report,
-                         RunningPredicate is_running);
+    VirtualMachineMounts(std::string vm_name, HandlerFactory make_handler, Reporter report);
 
     // Initial population: creates handlers for the given specs (expects empty), dropping (with a
     // warning) those that cannot be created. Reports only if something was dropped.
@@ -70,7 +65,7 @@ public:
     // Destroys all handlers without reporting.
     void unload();
 
-    void add(const std::string& target, const VMMount& mount, ServerVariant server);
+    void add(const std::string& target, const VMMount& mount, ServerVariant server, bool activate);
     void remove(const std::string& target);
     std::vector<std::pair<std::string, std::string>> remove_all();
     MountActivationResult activate_all(ServerVariant server);
@@ -89,7 +84,6 @@ private:
     const std::string vm_name;
     const HandlerFactory make_handler;
     const Reporter report;
-    const RunningPredicate is_running;
 
     // Serializes all mount operations per VM and owns handlers; always acquired before specs_mutex.
     std::mutex op_mutex;
