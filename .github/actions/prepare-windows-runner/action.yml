@@ -29,21 +29,6 @@ runs:
         & $gsudo.Source -v
 
     - name: Remove leftover Multipass installation
-      shell: powershell
-      run: |
-        $uninstallKeys = @(
-          'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-          'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-        )
-        $installed = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
-          Where-Object { $_.DisplayName -like 'Multipass*' -and $_.PSChildName -match '^\{[0-9A-Fa-f-]+\}$' }
-
-        foreach ($app in $installed) {
-          $productCode = $app.PSChildName
-          Write-Host "Removing leftover installation: $($app.DisplayName) ($productCode)"
-          $proc = Start-Process -FilePath msiexec.exe -ArgumentList @('/x', $productCode, '/qn', '/norestart') -Wait -PassThru
-          Write-Host "msiexec uninstall exit code: $($proc.ExitCode)"
-          if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 1605) {
-            throw "Failed to uninstall leftover Multipass ($productCode), exit code: $($proc.ExitCode)"
-          }
-        }
+      uses: ./.github/actions/uninstall-multipass
+      with:
+        fail-on-error: "true"
