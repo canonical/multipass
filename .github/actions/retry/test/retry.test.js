@@ -386,12 +386,17 @@ test('action', async (t) => {
         Object.assign(
             env,
             {INPUT_COMMAND : 'sleep 30', INPUT_BACKOFF : '30', 'INPUT_MAX-ATTEMPTS' : '3'});
-        const child = spawn(process.execPath, [ INDEX ], {env, stdio : 'ignore'});
+        const child = spawn(process.execPath,
+                            [ INDEX ],
+                            {env, stdio : [ 'ignore', 'pipe', 'ignore' ]});
+        let stdout = '';
+        child.stdout.on('data', (chunk) => { stdout += chunk; });
         const started = Date.now();
         setTimeout(() => child.kill('SIGINT'), 500);
-        const [code] = await once(child, 'exit');
+        const [code] = await once(child, 'close');
         assert.equal(code, 128 + os.constants.signals.SIGINT);
         assert.ok(Date.now() - started < 10000, 'cancellation should not wait for retries');
+        assert.doesNotMatch(stdout, /::warning title=CI retry::/);
     });
 
     await t.test('preserves full Windows exit codes', {skip : !isWindows}, (t) => {

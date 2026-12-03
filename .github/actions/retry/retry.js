@@ -293,13 +293,20 @@ async function main(env = process.env, io = {
             ...options,
             patterns,
             matchRequired : patterns.length > 0,
-            run : () => runOnce(invocation, {
-                cwd : options.workingDirectory,
-                logFile,
-                stdout : io.stdout,
-                stderr : io.stderr,
-                onChild : (c) => { child = c; },
-            }),
+            run : async () => {
+                const rc = await runOnce(invocation, {
+                    cwd : options.workingDirectory,
+                    logFile,
+                    stdout : io.stdout,
+                    stderr : io.stderr,
+                    onChild : (c) => { child = c; },
+                });
+                if (cancelled !== undefined)
+                {
+                    throw Object.assign(new Error('cancelled'), {rc : cancelled});
+                }
+                return rc;
+            },
             findMatch : () => findMatchInFile(logFile, patterns),
             sleep : (seconds) => new Promise((resolve) => {
                                      if (cancelled !== undefined)
