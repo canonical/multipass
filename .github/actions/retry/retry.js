@@ -264,7 +264,17 @@ async function main(env = process.env, io = {
             {
                 if (process.platform === 'win32')
                 {
-                    child.kill(signal);
+                    if (child.pid !== undefined)
+                    {
+                        spawn('taskkill', [ '/pid', String(child.pid), '/T', '/F' ], {
+                            stdio : 'ignore',
+                            windowsHide : true,
+                        }).on('error', () => { child.kill(signal); });
+                    }
+                    else
+                    {
+                        child.kill(signal);
+                    }
                 }
                 else
                 {
