@@ -36,7 +36,7 @@ using namespace testing;
 
 namespace
 {
-using MountMap = mp::VirtualMachineMounts::MountMap;
+using MountMap = mp::VMMountMap;
 
 struct TestMountHandler : public mp::MountHandler
 {

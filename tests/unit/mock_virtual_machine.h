@@ -141,7 +141,7 @@ struct MockVirtualMachineT : public T
                 make_native_mount_handler,
                 (const std::string&, const VMMount&),
                 (override));
-    MOCK_METHOD((std::unordered_map<std::string, VMMount>), get_mounts, (), (const, override));
+    MOCK_METHOD(VMMountMap, get_mounts, (), (const, override));
     MOCK_METHOD(VirtualMachine::SnapshotVista,
                 view_snapshots,
                 (VirtualMachine::SnapshotPredicate),

@@ -85,7 +85,7 @@ public:
     {
         throw NotImplementedOnThisBackendException("native mounts");
     }
-    [[nodiscard]] std::unordered_map<std::string, VMMount> get_mounts() const override
+    [[nodiscard]] VMMountMap get_mounts() const override
     {
         return {};
     }

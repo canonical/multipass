@@ -45,21 +45,20 @@ namespace multipass
 class VirtualMachineMounts : private DisabledCopyMove
 {
 public:
-    using MountMap = std::unordered_map<std::string, VMMount>;
     using HandlerFactory =
         std::function<MountHandler::UPtr(const std::string& target, const VMMount& mount)>;
     // Must neither throw nor call mutating methods on this
-    using Reporter = std::function<void(const MountMap& mounts)>;
+    using Reporter = std::function<void(const VMMountMap& mounts)>;
 
     VirtualMachineMounts(std::string vm_name, HandlerFactory make_handler, Reporter report);
 
     // Initial population: creates handlers for the given specs (expects empty), dropping (with a
     // warning) those that cannot be created. Reports only if something was dropped.
-    void load(const MountMap& specs);
+    void load(const VMMountMap& specs);
 
     // Replaces the current mounts with the given specs, keeping handlers whose spec is unchanged.
     // Nothing is activated. Reports if the resulting set differs from the previous one.
-    void replace(const MountMap& specs);
+    void replace(const VMMountMap& specs);
 
     // Destroys all handlers without reporting.
     void unload();
@@ -70,14 +69,14 @@ public:
     MountActivationResult activate_all(ServerVariant server);
     void stop_all();
 
-    MountMap specs() const;
+    VMMountMap specs() const;
     bool empty() const;
 
 private:
     using HandlerMap = std::unordered_map<std::string, MountHandler::UPtr>;
 
-    std::size_t retire_obsolete_handlers(const MountMap& specs);
-    std::size_t populate(const MountMap& specs);
+    std::size_t retire_obsolete_handlers(const VMMountMap& specs);
+    std::size_t populate(const VMMountMap& specs);
     void publish(bool notify = true);
 
     const std::string vm_name;
@@ -88,6 +87,6 @@ private:
     std::mutex op_mutex;
     HandlerMap handlers;
     mutable std::mutex specs_mutex;
-    MountMap published_specs;
+    VMMountMap published_specs;
 };
 } // namespace multipass
