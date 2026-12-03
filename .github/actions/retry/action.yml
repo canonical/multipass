@@ -17,7 +17,7 @@ inputs:
     description: Maximum number of attempts, including the first one.
     default: '3'
   backoff:
-    description: Comma-separated seconds to wait before each retry. The last value repeats.
+    description: Comma-separated base seconds to wait before each retry (±25% jitter). The last value repeats.
     default: '30,60'
   signatures:
     description: >-

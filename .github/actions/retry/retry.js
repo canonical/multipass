@@ -124,9 +124,10 @@ async function findMatchInFile(file, patterns)
     return undefined;
 }
 
-function backoffDelay(backoff, attempt)
+function backoffDelay(backoff, attempt, random = Math.random)
 {
-    return backoff[Math.min(attempt - 1, backoff.length - 1)];
+    const base = backoff[Math.min(attempt - 1, backoff.length - 1)];
+    return Math.round(base * (0.75 + 0.5 * random()));
 }
 
 function escapeAnnotation(text)
@@ -200,8 +201,17 @@ function runOnce({file, args}, {cwd, logFile, stdout, stderr, onChild})
 }
 
 // The retry decisions, with side effects injected so tests can drive them.
-async function retryLoop(
-    {run, findMatch, sleep, report, maxAttempts, backoff, matchRequired, label})
+async function retryLoop({
+    run,
+    findMatch,
+    sleep,
+    report,
+    maxAttempts,
+    backoff,
+    matchRequired,
+    label,
+    random = Math.random,
+})
 {
     for (let attempt = 1;; attempt++)
     {
@@ -220,7 +230,7 @@ async function retryLoop(
             }
             reason += `, matched "${match}"`;
         }
-        const delay = backoffDelay(backoff, attempt);
+        const delay = backoffDelay(backoff, attempt, random);
         report(`${label}: attempt ${attempt}/${maxAttempts} failed (${reason}); retrying in ${
             delay}s`);
         await sleep(delay);
