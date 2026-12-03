@@ -257,7 +257,6 @@ We value your input and contributions! Here are some ways you can join our commu
 ```{toctree}
 :hidden:
 :titlesonly:
-:maxdepth: 2
 
 Home <self>
 tutorial/index
