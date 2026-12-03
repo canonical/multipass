@@ -196,7 +196,9 @@ jobs:
               for (const runner of parseRunners('windows-runners', WINDOWS_RUNNERS)) {
                 // Hyper-V is not supported on the default GitHub-hosted Windows runner because it
                 // does not have the full Hyper-V feature enabled; allow it when a custom runner is set.
-                if (runner !== 'windows-latest' || !['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
+                const isDefaultWindows = runner === 'windows-latest' ||
+                  (Array.isArray(runner) && runner.length === 1 && runner[0] === 'windows-latest');
+                if (!isDefaultWindows || !['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
                   matrix.include.push({
                     os: runner,
                     label: `Windows (${formatRunner(runner)}, ${BACKEND_DRIVER})`,
@@ -256,9 +258,15 @@ jobs:
           curl -fL "${{ matrix['to-pkg-url'] }}" -o "${{ runner.temp }}/${{ matrix['to-pkg-filename'] }}"
 
       - name: Create and activate virtual environment
+        shell: bash
         run: |
-          python3 -m venv .venv
-          echo "PATH=${GITHUB_WORKSPACE}/.venv/bin:$PATH" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python -m venv .venv
+            echo "${GITHUB_WORKSPACE}\\.venv\\Scripts" >> "$GITHUB_PATH"
+          else
+            python3 -m venv .venv
+            echo "${GITHUB_WORKSPACE}/.venv/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Install cli-tests dependencies
         run: pip install -e ./tests/cli/
@@ -379,3 +387,10 @@ jobs:
           msi-paths: |
             ${{ runner.temp }}/${{ matrix['to-pkg-filename'] }}
             ${{ runner.temp }}/${{ matrix['from-pkg-filename'] }}
+
+      - name: Check upgrade test results
+        if: always() && (steps.seed.outputs.seed-exit != '' || steps.verify.outputs.verify-exit != '')
+        shell: bash
+        run: |
+          echo "Upgrade tests failed (seed-exit=${{ steps.seed.outputs.seed-exit }}, verify-exit=${{ steps.verify.outputs.verify-exit }})" >&2
+          exit 1
