@@ -93,6 +93,13 @@ public:
                 (ssh_channel channel, uint32_t* exit_code, char** exit_signal, int* core_dumped),
                 (const, override));
 
+    MOCK_METHOD(int, ssh_channel_send_eof, (ssh_channel channel), (const, override));
+    MOCK_METHOD(void,
+                ssh_channel_set_blocking,
+                (ssh_channel channel, int blocking),
+                (const, override));
+    MOCK_METHOD(uint32_t, ssh_channel_window_size, (ssh_channel channel), (const, override));
+
     // --- channel callbacks ---------------------------------------------------
     MOCK_METHOD(void, ssh_callbacks_initialize, (ssh_channel_callbacks cb), (const, override));
     MOCK_METHOD(int,

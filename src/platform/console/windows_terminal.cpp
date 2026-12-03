@@ -19,7 +19,6 @@
 
 #include <fcntl.h>
 #include <io.h>
-#include <iostream>
 
 namespace mp = multipass;
 
