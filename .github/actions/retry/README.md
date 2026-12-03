@@ -25,7 +25,7 @@ step.
 | `command` | (required) | Command to run: bash on Linux and macOS, pwsh on Windows. |
 | `label` | job id | Name shown in retry annotations. |
 | `max-attempts` | `3` | Maximum attempts, including the first one. |
-| `backoff` | `30,60` | Seconds to wait before each retry; the last value repeats. |
+| `backoff` | `30,60` | Base seconds to wait before each retry (±25% jitter); the last value repeats. |
 | `signatures` | empty | Comma-separated signature sets. Empty retries on any failure. |
 | `working-directory` | empty | Directory to run the command in. |
 

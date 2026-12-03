@@ -90,9 +90,19 @@ test('loadPatterns', async (t) => {
     });
 });
 
-test('backoffDelay repeats the last value', () => {
-    assert.deepEqual([ 1, 2, 3, 4 ].map((attempt) => retry.backoffDelay([ 30, 60 ], attempt)),
-                     [ 30, 60, 60, 60 ]);
+test('backoffDelay', async (t) => {
+    await t.test('repeats the last value', () => {
+        assert.deepEqual(
+            [ 1, 2, 3, 4 ].map((attempt) => retry.backoffDelay([ 30, 60 ], attempt, () => 0.5)),
+            [ 30, 60, 60, 60 ],
+        );
+    });
+
+    await t.test('applies +-25% jitter and keeps 0 at 0', () => {
+        assert.equal(retry.backoffDelay([ 60 ], 1, () => 0), 45);
+        assert.equal(retry.backoffDelay([ 60 ], 1, () => 1), 75);
+        assert.equal(retry.backoffDelay([ 0 ], 1, () => 1), 0);
+    });
 });
 
 test('escapeAnnotation',
@@ -110,6 +120,7 @@ test('retryLoop', async (t) => {
             maxAttempts : 3,
             backoff : [ 30, 60 ],
             label : 'step',
+            random : () => 0.5,
         };
         return {calls, options};
     }
