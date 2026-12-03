@@ -1,7 +1,7 @@
 ---
 name: cli-bug-hunt
-description: 'Long exploratory CLI testing session against the Multipass snap to find and reproduce bugs in a given area, writing simple repro scripts to a memory folder. Takes two args: the Multipass area to test and the memory folder.'
-argument-hint: '<area> <memory-folder>'
+description: 'Long exploratory CLI testing session against Multipass to find and reproduce bugs in a given area, writing simple repro scripts to a memory folder. Takes the Multipass area to test, a memory folder, and optional opt-ins.'
+argument-hint: '<area> <memory-folder> [--allow-concurrency] [--allow-state-tampering]'
 ---
 
 # Multipass CLI bug hunt
@@ -16,7 +16,7 @@ This skill takes two arguments:
 
 ## Task
 
-The environment has a `multipass` snap installed and possibly the matching codebase. Run a long CLI testing session exploring and breaking edge cases in `<area>`. Do not just do the ordinary: look for unusual inputs, odd command sequences, boundary values, repeated/partial/interrupted operations, bad state transitions, and so on.
+The environment has Multipass installed and possibly the matching codebase. Run a long CLI testing session exploring and breaking edge cases in `<area>`. Do not just do the ordinary: look for unusual inputs, odd command sequences, boundary values, repeated/partial/interrupted operations, bad state transitions, and so on.
 
 The goal is to find ways of breaking Multipass **through the CLI**.
 
