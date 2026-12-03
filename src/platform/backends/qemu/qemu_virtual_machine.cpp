@@ -417,6 +417,7 @@ void mp::QemuVirtualMachine::suspend()
     if ((state == State::running || state == State::delayed_shutdown) && vm_process->running())
     {
         const auto was_updating_shutdown_status = update_shutdown_status;
+        const auto previous_state = state;
         if (update_shutdown_status)
         {
             state = State::suspending;
@@ -444,7 +445,7 @@ void mp::QemuVirtualMachine::suspend()
             update_shutdown_status = was_updating_shutdown_status;
             if (state == State::suspending)
             {
-                state = State::running;
+                state = previous_state;
                 handle_state_update();
             }
             throw std::runtime_error{fmt::format("Failed to suspend {}: {}", vm_name, error_msg)};

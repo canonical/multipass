@@ -398,6 +398,42 @@ TEST_F(QemuBackend, suspendThrowsAndKeepsRunningWhenSavevmFails)
     EXPECT_CALL(mock_monitor, persist_state_for).Times(AnyNumber());
 }
 
+TEST_F(QemuBackend, suspendKeepsDelayedShutdownStateWhenSavevmFails)
+{
+    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
+        return std::move(mock_qemu_platform);
+    });
+
+    NiceMock<mpt::MockVMStatusMonitor> mock_monitor;
+    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
+
+    auto powerdown_written = std::make_shared<bool>(false);
+    process_factory->register_callback(handle_qemu_system_savevm_error(powerdown_written));
+
+    auto machine = backend.create_virtual_machine(default_description, key_provider, mock_monitor);
+
+    EXPECT_CALL(mock_monitor, persist_state_for(_, _));
+    EXPECT_CALL(mock_monitor, on_resume());
+    machine->start();
+
+    machine->state = mp::VirtualMachine::State::delayed_shutdown;
+
+    logger_scope.mock_logger->screen_logs(mpl::Level::error);
+    logger_scope.mock_logger->expect_log(mpl::Level::error, "Failed to suspend", AtLeast(1));
+
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::suspending));
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::delayed_shutdown));
+    MP_EXPECT_THROW_THAT(machine->suspend(),
+                         std::runtime_error,
+                         mpt::match_what(HasSubstr("Migration is disabled")));
+
+    // the daemon's delayed shutdown timer is still pending, so the state must not turn to running
+    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::delayed_shutdown);
+
+    // let the destructor shut down quietly
+    EXPECT_CALL(mock_monitor, persist_state_for).Times(AnyNumber());
+}
+
 TEST_F(QemuBackend, QMPErrorGetsLogged)
 {
     EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
