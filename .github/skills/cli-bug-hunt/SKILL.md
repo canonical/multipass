@@ -43,7 +43,7 @@ For every confirmed bug, write a script that runs the same commands and reproduc
 - Simple commands only (`multipass launch`, `multipass exec`, ..., plus `&`/`wait` or controlled file/daemon steps when opted in). **Do not use variables**, loops or helper functions; hard-code names and values.
 - Add a small explanation as comments at the top: what the bug is, expected behavior, and actual behavior.
 - One script per bug, with a descriptive file name.
-- Make each script establish a clean starting state for any hard-coded resources, settings, or files it touches and clean up what it creates or modifies at the end (e.g. `multipass delete --purge ...`, `multipass unalias ...`, resetting `multipass set` keys, restoring backed-up files) so reruns neither fail on leftovers nor leak resources. If the bug itself prevents in-script cleanup, document the exact reset/cleanup commands in the top comments.
+- Make each script establish a clean starting state for any hard-coded resources, settings, or files it touches and clean up what it creates or modifies at the end (e.g. `multipass delete --force ...`, `multipass unalias ...`, resetting `multipass set` keys, restoring backed-up files) so reruns neither fail on leftovers nor leak resources. If the bug itself prevents in-script cleanup, document the exact reset/cleanup commands in the top comments.
 - Reset any leftover state from exploratory testing before running each script once more to verify it reproduces the issue from a clean starting state, and perform any documented manual cleanup afterward.
 
 Example:
