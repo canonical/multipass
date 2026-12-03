@@ -155,8 +155,8 @@ TEST_F(VirtualMachineMounts, concurrentAddsWaitForActivationThenCheckTheirTarget
     EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
     EXPECT_CALL(report, Call(MountMap{{"/t", native}, {"/other", classic}}));
 
-    auto first =
-        std::async(std::launch::async, [&] { mounts.add("/t", native, server, /*activate=*/true); });
+    auto first = std::async(std::launch::async,
+                            [&] { mounts.add("/t", native, server, /*activate=*/true); });
     activating.wait();
 
     auto duplicate = std::async(std::launch::async,
@@ -427,8 +427,8 @@ TEST_F(VirtualMachineMounts, replaceWaitsForInFlightAddBeforeReplacing)
         EXPECT_CALL(report, Call(MountMap{{"/t", classic}}));
     }
 
-    auto adding =
-        std::async(std::launch::async, [&] { mounts.add("/t", native, server, /*activate=*/true); });
+    auto adding = std::async(std::launch::async,
+                             [&] { mounts.add("/t", native, server, /*activate=*/true); });
     activating.wait();
 
     auto replacing = std::async(std::launch::async, [&] { mounts.replace({{"/t", classic}}); });

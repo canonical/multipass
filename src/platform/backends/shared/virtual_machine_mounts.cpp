@@ -29,9 +29,7 @@ namespace mpl = multipass::logging;
 mp::VirtualMachineMounts::VirtualMachineMounts(std::string vm_name,
                                                HandlerFactory make_handler,
                                                Reporter report)
-    : vm_name{std::move(vm_name)},
-      make_handler{std::move(make_handler)},
-      report{std::move(report)}
+    : vm_name{std::move(vm_name)}, make_handler{std::move(make_handler)}, report{std::move(report)}
 {
 }
 
