@@ -30,6 +30,8 @@ jobs:
       hooks: ${{ steps.filter.outputs.hooks }}
       is-tag: ${{ steps.check-tag.outputs.is-tag }}
       cli-tests: ${{ steps.filter.outputs.cli-tests }}
+      cli-tests-smoke: ${{ steps.filter.outputs.cli-tests-smoke }}
+      upgrade-tests-smoke: ${{ steps.filter.outputs.upgrade-tests-smoke }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -83,6 +85,16 @@ jobs:
               - 'tests/cli/**'
               - 'tests/cli-test-ut/**'
               - '.github/workflows/cli-tests-ut.yml'
+            cli-tests-smoke:
+              - '.github/workflows/cli-tests.yml'
+              - '.github/actions/install-multipass/**'
+              - '.github/actions/prepare-windows-runner/**'
+              - '.github/actions/uninstall-multipass/**'
+            upgrade-tests-smoke:
+              - '.github/workflows/version-upgrade-tests.yml'
+              - '.github/actions/install-multipass/**'
+              - '.github/actions/prepare-windows-runner/**'
+              - '.github/actions/uninstall-multipass/**'
             hooks:
               - "git-hooks/**"
 
@@ -131,11 +143,30 @@ jobs:
     if: needs.filter.outputs.cli-tests == 'true'
     uses: "./.github/workflows/cli-tests-ut.yml"
 
+  cli-tests-smoke:
+    name: CLI Tests (smoke test)
+    needs: filter
+    if: needs.filter.outputs.cli-tests-smoke == 'true' && needs.filter.outputs.code != 'true' && needs.filter.outputs.is-tag != 'true'
+    uses: "./.github/workflows/cli-tests.yml"
+    with:
+      snap-channel: edge
+      pytest-extra-args: "-k test_version"
+
+  upgrade-tests-smoke:
+    name: Version Upgrade Tests (smoke test)
+    needs: filter
+    if: needs.filter.outputs.upgrade-tests-smoke == 'true' && needs.filter.outputs.code != 'true' && needs.filter.outputs.is-tag != 'true'
+    uses: "./.github/workflows/version-upgrade-tests.yml"
+    with:
+      from-snap-channel: stable
+      to-snap-channel: edge
+      pytest-extra-args: "-k settings"
+
   finalize:
     name: Finalize
     runs-on: ubuntu-slim
     if: ${{ always() }}
-    needs: [docs, lint, linux, windows, macos, hooks, cli-tests-ut]
+    needs: [docs, lint, linux, windows, macos, hooks, cli-tests-ut, cli-tests-smoke, upgrade-tests-smoke]
     steps:
       - name: Docs failure check
         if: ${{
@@ -157,5 +188,9 @@ jobs:
         run: exit 1
 
       - name: CLI tests failure check
-        if: ${{ needs.cli-tests-ut.result == 'failure' || needs.cli-tests-ut.result == 'cancelled' }}
+        if: ${{
+          needs.cli-tests-ut.result == 'failure' || needs.cli-tests-ut.result == 'cancelled' ||
+          needs.cli-tests-smoke.result == 'failure' || needs.cli-tests-smoke.result == 'cancelled' ||
+          needs.upgrade-tests-smoke.result == 'failure' || needs.upgrade-tests-smoke.result == 'cancelled'
+          }}
         run: exit 1
