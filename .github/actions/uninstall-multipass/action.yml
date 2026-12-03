@@ -1,0 +1,36 @@
+name: Uninstall Multipass (Windows)
+description: >
+  Uninstalls Multipass MSI package(s) on Windows and removes the downloaded MSI files.
+
+inputs:
+  msi-paths:
+    description: "Newline-separated list of MSI file paths to uninstall and remove"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Uninstall package (Windows)
+      if: runner.os == 'Windows'
+      shell: powershell
+      env:
+        MSI_PATHS: ${{ inputs.msi-paths }}
+      run: |
+        $paths = $env:MSI_PATHS -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+
+        foreach ($rawPath in $paths) {
+          $msi = $ExecutionContext.InvokeCommand.ExpandString($rawPath)
+          if (Test-Path $msi) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($msi)
+            $log = Join-Path $env:RUNNER_TEMP "$name-uninstall.log"
+            $proc = Start-Process -FilePath msiexec.exe -ArgumentList @('/x', $msi, '/qn', '/norestart', '/l*vx!', $log) -Wait -PassThru
+            Write-Host "msiexec uninstall ($name) exit code: $($proc.ExitCode)"
+            if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 1605) {
+              if (Test-Path $log) {
+                Get-Content -Path $log -Tail 200
+              }
+              Write-Warning "MSI uninstall ($name) returned exit code $($proc.ExitCode)"
+            }
+            Remove-Item -Path $msi -Force -ErrorAction SilentlyContinue
+          }
+        }

@@ -1,0 +1,75 @@
+name: Install Multipass
+description: >
+  Installs or upgrades Multipass on Linux (Snap), macOS (.pkg), or Windows (.msi).
+
+inputs:
+  snap-channel:
+    description: "Snap channel to install or refresh from (Linux)"
+    required: false
+    default: ""
+  snap-action:
+    description: "Snap command to run: install or refresh (Linux)"
+    required: false
+    default: "install"
+  pkg-path:
+    description: "Path to the downloaded .pkg or .msi package (macOS/Windows)"
+    required: false
+    default: ""
+  sudo-cmd:
+    description: "Privilege escalation command (e.g. sudo or gsudo)"
+    required: false
+    default: "sudo"
+  cmd-prologue:
+    description: "Optional command prefix (e.g. arch -arch x86_64)"
+    required: false
+    default: ""
+  log-name:
+    description: "Log filename under RUNNER_TEMP for Windows MSI installation"
+    required: false
+    default: "multipass-install.log"
+
+runs:
+  using: composite
+  steps:
+    - name: Install package (Snap)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: ${{ inputs.cmd-prologue }}${{ inputs.sudo-cmd }} snap ${{ inputs.snap-action }} multipass --channel="${{ inputs.snap-channel }}"
+
+    - name: Install package (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: ${{ inputs.cmd-prologue }} ${{ inputs.sudo-cmd }} installer -verboseR -pkg ${{ inputs.pkg-path }} -target /
+
+    - name: Install package (Windows)
+      if: runner.os == 'Windows'
+      shell: powershell
+      run: |
+        $msi = "${{ inputs.pkg-path }}"
+        $log = Join-Path $env:RUNNER_TEMP '${{ inputs.log-name }}'
+        Write-Host "Expanded: $msi"
+
+        $args = @(
+          '/i', $msi,
+          '/qn', '/norestart',
+          '/l*vx!', $log,
+          'ADDLOCAL=ALL',
+          'ALLUSERS=1'
+        )
+
+        $proc = Start-Process -FilePath msiexec.exe -ArgumentList $args -Wait -PassThru
+        $code = $proc.ExitCode
+
+        Write-Host "msiexec exit code: $code"
+        if (Test-Path $log) {
+          Get-Content -Path $log
+        } else {
+          Write-Warning "Log not found at: $log"
+        }
+
+        if ($code -ne 0) {
+          throw "MSI install failed with exit code $code"
+        }
+
+        # Add installation path to the GITHUB_PATH so subsequent steps can use the binaries
+        "$env:ProgramFiles\Multipass\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
