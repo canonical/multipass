@@ -27,6 +27,11 @@ on:
         type: string
         description: "Extra arguments to be passed to the pytest invocation"
         default: ""
+      shards:
+        type: number
+        description: "Number of parallel runners to split the suite across"
+        required: false
+        default: 4
   workflow_dispatch:
     inputs: *inputs
 
@@ -41,6 +46,7 @@ env:
   WINDOWS_PKG_URL: ${{ inputs['windows-pkg-url'] }}
   PYTEST_EXTRA_ARGS: ${{ inputs['pytest-extra-args'] }}
   BACKEND_DRIVER: ${{ inputs['backend-driver'] }}
+  SHARDS: ${{ inputs.shards }}
   PYTHONUTF8: "1" # force Python UTF-8 mode (needed for Windows)
   PYTHONIOENCODING: "utf-8"
 
@@ -57,12 +63,16 @@ jobs:
         with:
           script: |
             const crypto = require('crypto');
-            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, PYTEST_EXTRA_ARGS, BACKEND_DRIVER} = process.env
+            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, PYTEST_EXTRA_ARGS, BACKEND_DRIVER, SHARDS} = process.env
             const matrix = { include: [] };
 
             for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL }))
               if (value === '')
                 throw new Error(`${name.toLowerCase().replaceAll('_', '-')} set but empty!`);
+
+            if (!/^[1-9][0-9]*$/.test(SHARDS))
+              throw new Error(`shards must be a positive integer, got '${SHARDS}'`);
+            const splits = Number(SHARDS);
 
             const shortHash = str => crypto.createHash("sha256").update(str).digest("hex").slice(0, 12);
 
@@ -122,7 +132,7 @@ jobs:
             // Keep the original targets for the per-target timing jobs.
             const targets = matrix.include;
             for (const target of targets) {
-              target.splits = 4;
+              target.splits = splits;
               target['durations-key'] = `cli-durations-${target.os}-${target['daemon-controller']}-${target['backend-driver']}`;
             }
             matrix.include = targets.flatMap(target =>
