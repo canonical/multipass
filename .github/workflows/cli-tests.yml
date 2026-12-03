@@ -147,7 +147,9 @@ jobs:
               for (const runner of parseRunners('windows-runners', WINDOWS_RUNNERS)) {
                 // Hyper-V is not supported on the default GitHub-hosted Windows runner because it
                 // does not have the full Hyper-V feature enabled; allow it when a custom runner is set.
-                if (runner !== 'windows-latest' || !['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
+                const isDefaultWindows = runner === 'windows-latest' ||
+                  (Array.isArray(runner) && runner.length === 1 && runner[0] === 'windows-latest');
+                if (!isDefaultWindows || !['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
                   matrix.include.push({
                     os: runner,
                     label: `Windows (${formatRunner(runner)}, ${BACKEND_DRIVER})`,
