@@ -238,8 +238,11 @@ void mp::VirtualMachineMounts::publish(bool notify)
     for (const auto& [target, handler] : handlers)
         next.emplace(target, handler->get_mount_spec());
 
-    const std::lock_guard lock{specs_mutex};
-    published_specs = std::move(next);
+    {
+        const std::lock_guard lock{specs_mutex};
+        published_specs = std::move(next);
+    }
+
     if (notify)
         report(published_specs);
 }

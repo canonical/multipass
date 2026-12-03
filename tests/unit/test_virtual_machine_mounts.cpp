@@ -120,7 +120,9 @@ TEST_F(VirtualMachineMounts, addActivatesWhenRequestedAndReports)
 {
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(*handler, activate_impl);
-    EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
+    EXPECT_CALL(report, Call(MountMap{{"/t", native}})).WillOnce([&](const MountMap& reported) {
+        EXPECT_EQ(mounts.specs(), reported);
+    });
 
     mounts.add("/t", native, server, /*activate=*/true);
 }
