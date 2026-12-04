@@ -47,4 +47,5 @@ markers = [
     "exec: Exec tests",
     "az: Availability zone tests",
     "restart: Restart tests",
+    "requires_multipass(spec): Skip test unless Multipass version matches specifier.",
 ]
