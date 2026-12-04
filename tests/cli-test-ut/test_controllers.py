@@ -55,3 +55,53 @@ class TestWaitForSelfAutorestart:
 
         assert ctrl._active_enter_timestamp_monotonic == 2000
         assert ctrl._get_active_enter_timestamp_monotonic.await_count == 4
+
+
+class TestWinsvcWaitExitAndExitCode:
+    """Tests for wait_exit() and exit_code() in WindowsServiceMultipassdController."""
+
+    @pytest.mark.asyncio
+    async def test_wait_exit_ignores_transient_query_failure(self):
+        ctrl = object.__new__(WindowsServiceMultipassdController)
+        ctrl._get_state = AsyncMock(
+            side_effect=["RUNNING", None, "RUNNING", "STOP_PENDING", "STOPPED"]
+        )
+        ctrl.exit_code = AsyncMock(return_value=0)
+
+        with patch("asyncio.sleep", new_callable=AsyncMock):
+            code = await ctrl.wait_exit()
+
+        assert code == 0
+        assert ctrl._get_state.await_count == 5
+        ctrl.exit_code.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_wait_exit_returns_none_after_repeated_query_failures(self):
+        ctrl = object.__new__(WindowsServiceMultipassdController)
+        ctrl._get_state = AsyncMock(side_effect=[None, None, None, None, None])
+        ctrl.exit_code = AsyncMock(return_value=0)
+
+        with patch("asyncio.sleep", new_callable=AsyncMock):
+            code = await ctrl.wait_exit()
+
+        assert code is None
+        assert ctrl._get_state.await_count == 5
+        ctrl.exit_code.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "sc_info,expected",
+        [
+            ({"WIN32_EXIT_CODE": "0  (0x0)", "SERVICE_EXIT_CODE": "0  (0x0)"}, 0),
+            ({"WIN32_EXIT_CODE": "1067  (0x42b)", "SERVICE_EXIT_CODE": "0  (0x0)"}, 1067),
+            ({"WIN32_EXIT_CODE": "1066  (0x42a)", "SERVICE_EXIT_CODE": "42  (0x2a)"}, 42),
+            ({"SERVICE_EXIT_CODE": "7  (0x7)"}, 7),
+            ({}, None),
+        ],
+        ids=["clean-stop", "win32-crash", "service-specific", "service-only", "empty"],
+    )
+    async def test_exit_code_interprets_win32_and_service_codes(self, sc_info, expected):
+        ctrl = object.__new__(WindowsServiceMultipassdController)
+        ctrl._query_sc = AsyncMock(return_value=sc_info)
+
+        assert await ctrl.exit_code() == expected
