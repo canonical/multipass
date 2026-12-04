@@ -73,6 +73,22 @@ class TestBackgroundEventLoop:
         loop.shutdown()
         loop.shutdown()
 
+    def test_ctrl_c_during_shutdown_propagates_after_cleanup(self, monkeypatch):
+        loop = BackgroundEventLoop()
+        loop.start()
+        worker = loop.run(asyncio.sleep(3600))
+        sleep = time.sleep
+
+        def interrupt_once(delay):
+            monkeypatch.setattr(time, "sleep", sleep)
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(time, "sleep", interrupt_once)
+        with pytest.raises(KeyboardInterrupt):
+            loop.shutdown()
+        assert worker.cancelled()
+        assert not loop.thread.is_alive()
+
     def test_start_is_idempotent(self):
         """Calling start() twice should keep the original loop thread running."""
         loop = BackgroundEventLoop()
