@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <multipass/ip_address.h>
 #include <multipass/path.h>
 #include <multipass/singleton.h>
 
@@ -48,6 +49,7 @@ public:
     using Singleton<Backend>::Singleton;
 
     virtual std::string create_bridge_with(const std::string& interface);
+    virtual void set_bridge_dns(const QString& bridge_name, const IPAddress& addr);
 
     // For detecting KVM
     virtual void check_for_kvm_support();

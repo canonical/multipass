@@ -46,12 +46,19 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <net/if.h>
+
 namespace mp = multipass;
 namespace mpl = multipass::logging;
 namespace mpdbus = multipass::backend::dbus;
 
-typedef QMap<QString, QVariantMap> VariantMapMap;
-Q_DECLARE_METATYPE(VariantMapMap) // for DBus
+using VariantMapMap = QMap<QString, QVariantMap>;
+using VariantListIPAddress = QList<mp::IPAddress>;
+
+// For DBus
+Q_DECLARE_METATYPE(VariantMapMap)
+Q_DECLARE_METATYPE(mp::IPAddress);
+Q_DECLARE_METATYPE(VariantListIPAddress);
 
 namespace
 {
@@ -157,6 +164,35 @@ auto make_bridge_rollback_guard(std::string_view log_category,
 
 } // namespace
 
+namespace multipass
+{
+QDBusArgument& operator<<(QDBusArgument& args, const IPAddress& addr)
+{
+    args.beginStructure();
+    args << AF_INET;
+    QByteArray data((char*)addr.octets.data(), addr.octets.size());
+    args << data;
+    args.endStructure();
+    return args;
+}
+
+const QDBusArgument& operator>>(const QDBusArgument& args, IPAddress& addr)
+{
+    int family;
+    QByteArray data;
+    args.beginStructure();
+    args >> family >> data;
+    args.endStructure();
+
+    if (data.size() != 4)
+        throw std::runtime_error("invalid IP address");
+    for (int i = 0; i != 4; i++)
+        addr.octets[i] = data[i];
+
+    return args;
+}
+} // namespace multipass
+
 // @precondition no bridge exists for this interface
 // @precondition interface identifies an ethernet device
 std::string mp::Backend::create_bridge_with(const std::string& interface)
@@ -215,6 +251,33 @@ std::string mp::Backend::create_bridge_with(const std::string& interface)
               child_name);
 
     return ret;
+}
+
+void mp::Backend::set_bridge_dns(const QString& bridge_name, const mp::IPAddress& addr)
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        qDBusRegisterMetaType<IPAddress>();
+        qDBusRegisterMetaType<VariantListIPAddress>();
+    });
+
+    try
+    {
+        const auto& system_bus = get_checked_system_bus();
+        auto resolve_mgr = get_checked_interface(system_bus,
+                                                 resolve_bus_name,
+                                                 resolve_mgr_obj,
+                                                 resolve_mgr_ifc);
+
+        int ifindex = if_nametoindex(bridge_name.toStdString().c_str());
+        VariantListIPAddress addrs;
+        addrs.push_back(addr);
+        checked_dbus_call<void>(*resolve_mgr, "SetLinkDNS", ifindex, addrs);
+    }
+    catch (const std::exception& e)
+    {
+        mpl::error("set link dns", "failed to set DNS: {}", e);
+    }
 }
 
 void mp::Backend::check_for_kvm_support()
