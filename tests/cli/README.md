@@ -136,7 +136,9 @@ The runner will only run the tests that failed in the last test run.
 
 ### Increasing verbosity
 
-By default, the tests run silently and only report the PASS/FAIL status, unless a failure happens. The following additional flags can be used to selectively increase the verbosity of the output from the test run:
+By default (via `addopts` in `tests/cli/pyproject.toml`), pytest runs with `-v -ra --tb=short --show-capture=all --print-all-output`: each test case's name is printed, CLI and daemon output is captured silently for passing tests, and all captured output is dumped on failure. Pass `-s` to stream captured output live during the run.
+
+The following flags control what is written to stdout (all enabled by default via `--print-all-output`):
 
 #### `--print-cli-output`
 

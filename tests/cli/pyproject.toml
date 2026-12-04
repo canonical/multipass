@@ -23,6 +23,7 @@ known_first_party = ["cli_tests"]
 "__init__.py" = ["F401"]
 
 [tool.pytest.ini_options]
+addopts = "-v -ra --tb=short --show-capture=all --print-all-output"
 filterwarnings = ["ignore:.*multi-threaded.*forkpty.*:DeprecationWarning"]
 markers = [
     "snapshot: Snapshot tests.",
