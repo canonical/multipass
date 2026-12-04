@@ -116,6 +116,11 @@ private:
      */
     void spawn_client();
 
+    /**
+     * Tear down the current SFTP session and its client, if any.
+     */
+    void drop_client() noexcept;
+
     PlainSSHSession plain_ssh_session;
     const SftpClientSteward& client_steward;
     const std::string source;

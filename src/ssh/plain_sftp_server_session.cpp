@@ -145,8 +145,7 @@ mp::PlainSftpServerSession::PlainSftpServerSession(PlainSSHSession&& ssh_session
 
 mp::PlainSftpServerSession::~PlainSftpServerSession()
 {
-    raw_sftp_session.reset(); // mind the order: this borrows the process's channel
-    client_process.reset();
+    drop_client();
 
     top_catch_all(category,
                   [this] { client_steward.clean_up_after_client(plain_ssh_session, source); });
@@ -163,15 +162,19 @@ void mp::PlainSftpServerSession::spawn_client()
     client_rollback.dismiss();
 }
 
+void mp::PlainSftpServerSession::drop_client() noexcept
+{
+    raw_sftp_session.reset(); // mind the order: this borrows client_process's channel
+    client_process.reset();
+}
+
 void mp::PlainSftpServerSession::renew_client()
 {
     if (!stop_requested.load())
     {
         mpl::debug(category, "Attempting SFTP client recovery.");
 
-        raw_sftp_session.reset(); // mind the order: this borrows the process's channel
-        client_process.reset();
-
+        drop_client();
         client_steward.clean_up_after_client(plain_ssh_session, source);
         spawn_client();
     }
