@@ -94,6 +94,16 @@ class TestWinptySpawnReadIncoming:
         pty_proc.fileobj.settimeout.assert_called_once_with(1.0)
         assert _drain_queue(spawn._read_queue) == ["hello\r\n", None]
 
+    def test_settimeout_os_error_enqueues_eof(self, winpty_spawn_cls):
+        pty_proc = MagicMock()
+        pty_proc.fileobj.settimeout.side_effect = OSError(10038, "closed socket")
+        spawn = _make_spawn(winpty_spawn_cls, pty_proc)
+
+        spawn._read_incoming()
+
+        pty_proc.read.assert_not_called()
+        assert _drain_queue(spawn._read_queue) == [None]
+
     def test_unexpected_error_still_enqueues_eof(self, winpty_spawn_cls):
         pty_proc = MagicMock()
         pty_proc.read.side_effect = ["partial", RuntimeError("boom")]
