@@ -136,7 +136,9 @@ The runner will only run the tests that failed in the last test run.
 
 ### Increasing verbosity
 
-By default, the tests run silently and only report the PASS/FAIL status, unless a failure happens. The following additional flags can be used to selectively increase the verbosity of the output from the test run:
+By default (via `addopts` in `tests/cli/pyproject.toml`), pytest runs with `-v -ra --tb=short --show-capture=all --print-all-output`: each test case's name is printed, CLI and daemon output is captured silently for passing tests, and all captured output is dumped on failure. Pass `-s` to stream captured output live during the run.
+
+The following flags control what is written to stdout (all enabled by default via `--print-all-output`):
 
 #### `--print-cli-output`
 
@@ -210,9 +212,11 @@ pytest tests/cli/cli_tests.py --bin-dir build/bin/ --storage-dir=/tmp/multipass-
 
 #### Daemon health check
 
-Before each CLI command, the test harness runs a lightweight daemon liveness probe (`multipass version` with a short timeout). If the daemon is believed to be up but does not respond, the session aborts immediately instead of hanging on the offending command's own timeout. The check is skipped when the daemon was intentionally stopped by the test.
+Before each CLI command, the test harness runs a lightweight daemon liveness probe (`multipass version` with a short timeout). A busy daemon gets several probes; if the daemon is believed to be up but none of them succeed, the session aborts with the reason instead of hanging on the offending command's own timeout. The check is skipped when the daemon was intentionally stopped by the test.
 
-- `--health-check-timeout` (default `5`): seconds to wait for the probe before treating the daemon as unresponsive.
+- `--health-check-timeout` (default `15`): seconds to wait for each probe before counting it as failed.
+- `--health-check-attempts` (default `3`): number of probes before the session is aborted.
+- `--health-check-retry-delay` (default `2`): seconds to wait between probes.
 - `--no-daemon-health-check`: disable the per-step health check.
 
 ### Setting default resources and parameters for the test VM

@@ -21,6 +21,7 @@
 import sys
 import subprocess
 import shutil
+import json
 import logging
 import threading
 import re
@@ -31,9 +32,9 @@ import os
 from contextlib import contextmanager, ExitStack, suppress
 from functools import partial
 from packaging import version
+from packaging.specifiers import SpecifierSet
 
 import pytest
-from pytest import Session
 
 from cli.utilities import (
     wait_for_future,
@@ -56,6 +57,7 @@ from cli.multipass import (
     get_multipass_path,
     get_multipassd_path,
     get_multipass_version,
+    TestSessionFailure,
 )
 
 from cli.config import cfg
@@ -189,9 +191,23 @@ def pytest_addoption(parser):
 
     parser.addoption(
         "--health-check-timeout",
-        default=5,
+        default=15,
         type=int,
-        help="Timeout (seconds) for the per-step daemon health check.",
+        help="Timeout (seconds) for each probe of the per-step daemon health check.",
+    )
+
+    parser.addoption(
+        "--health-check-attempts",
+        default=3,
+        type=int,
+        help="Number of probes before the daemon health check gives up.",
+    )
+
+    parser.addoption(
+        "--health-check-retry-delay",
+        default=2,
+        type=float,
+        help="Delay (seconds) between daemon health check probes.",
     )
 
 
@@ -241,6 +257,8 @@ def pytest_configure(config):
     cfg.daemon_health_check = not config.getoption(
         "--no-daemon-health-check")
     cfg.health_check_timeout = config.getoption("--health-check-timeout")
+    cfg.health_check_attempts = config.getoption("--health-check-attempts")
+    cfg.health_check_retry_delay = config.getoption("--health-check-retry-delay")
 
     # If user gave --storage-dir, use it
     if not cfg.storage_dir:
@@ -254,6 +272,16 @@ def pytest_configure(config):
     cfg.data_dir = determine_data_dir()
 
     logging.debug(f"pytest_configure :: final config {cfg}")
+
+
+def pytest_runtest_makereport(item, call):
+    """Abort the session once any test phase raises TestSessionFailure.
+
+    pytest checks `session.shouldfail` between tests, so the current test
+    finishes (including teardown) and no further tests run.
+    """
+    if call.excinfo is not None and call.excinfo.errisinstance(TestSessionFailure):
+        item.session.shouldfail = str(call.excinfo.value)
 
 
 def pytest_assertrepr_compare(op, left, right):
@@ -365,6 +393,23 @@ def pytest_collection_modifyitems(config, items):
         maybe_skip_snapshot_test(item)
         maybe_skip_suspend_test(item)
         maybe_skip_az_test(item)
+        if item.get_closest_marker("requires_multipass"):
+            if "_check_requires_multipass" not in item.fixturenames:
+                daemon_fixtures = (
+                    "multipassd",
+                    "multipassd_class_scoped",
+                    "multipassd_session_scoped",
+                    "_daemon_running",
+                )
+                after = max(
+                    (
+                        item.fixturenames.index(name) + 1
+                        for name in daemon_fixtures
+                        if name in item.fixturenames
+                    ),
+                    default=0,
+                )
+                item.fixturenames.insert(after, "_check_requires_multipass")
 
 
 def pytest_runtest_setup(item):
@@ -402,9 +447,27 @@ def pytest_runtest_setup(item):
             f"Version-gated test {item} skipped ({current} {op_str} {target})")
 
 
-def remove_temporary_storage_dir(target_dir):
+def remove_temporary_storage_dir(target_dir, retries=1, delay=0.5):
+    import os
     import shutil
-    shutil.rmtree(target_dir)
+    import stat
+    import time
+
+    def _handle_remove_readonly(func, path, exc):
+        if isinstance(exc, PermissionError):
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        else:
+            raise exc
+
+    for attempt in range(retries):
+        try:
+            shutil.rmtree(target_dir, onexc=_handle_remove_readonly)
+            return
+        except PermissionError:
+            if attempt + 1 >= retries:
+                raise
+            time.sleep(delay)
 
 
 def make_temporary_storage_dir():
@@ -416,13 +479,19 @@ def make_temporary_storage_dir():
             a non-root user cannot remove it. Therefore, try
             privilege escalation if nuking as normal fails."""
             try:
-                remove_temporary_storage_dir(str(tmpdir))
+                remove_temporary_storage_dir(
+                    str(tmpdir), retries=5 if sys.platform == "win32" else 1
+                )
                 print(f"\n🧹 ✅ Cleaned up {tmpdir} normally.")
             except PermissionError:
                 print(
                     f"\n🧹 ⚠️ Permission denied, escalating privilege {tmpdir}")
                 run_in_new_interpreter(
-                    remove_temporary_storage_dir, str(tmpdir), privileged=True)
+                    remove_temporary_storage_dir,
+                    str(tmpdir),
+                    5 if sys.platform == "win32" else 1,
+                    privileged=True,
+                )
 
         # Register finalizer to cleanup on exit
         atexit.register(cleanup)
@@ -479,18 +548,55 @@ def _inhibit_system_sleep():
     )
 
 
+def _gsudo_status(gsudo_exe):
+    result = subprocess.run(
+        [gsudo_exe, "status", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        with suppress(json.JSONDecodeError):
+            return json.loads(result.stdout)
+    return {}
+
+
 @pytest.fixture(autouse=True, scope="session")
 def ensure_sudo_auth():
     """Ensure sudo is authenticated before running tests"""
     try:
         if sys.platform == "win32":
-            # Enable credential caching
-            subprocess.run(
-                [*get_sudo_tool(), "cache", "on", "-d", "-1"],
+            gsudo_exe = get_sudo_tool()[0]
+            status = _gsudo_status(gsudo_exe)
+            if status.get("IsElevated") or status.get("CacheAvailable"):
+                yield
+                return
+
+            pid = str(os.getpid())
+            result = subprocess.run(
+                [gsudo_exe, "cache", "on", "-p", pid, "-d", "-1"],
                 capture_output=True,
+                text=True,
                 timeout=90,
                 check=False,
             )
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                pytest.fail(
+                    f"Failed to start gsudo credentials cache (exit {result.returncode}): {detail}"
+                )
+            try:
+                yield
+            finally:
+                subprocess.run(
+                    [gsudo_exe, "cache", "off", "-p", pid],
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+            return
+
         # Test if sudo is already authenticated
         result = subprocess.run(
             [*get_sudo_tool(), "-n", "true"],
@@ -603,6 +709,14 @@ def environment_setup():
         controller_class.teardown_environment()
 
 
+def _delete_all_instances(**kwargs):
+    """Delete all instances using `--force`, falling back to `--purge` on older versions."""
+    with multipass("delete", "--all", "--force", **kwargs) as result:
+        if result:
+            return result
+    return multipass("delete", "--all", "--purge", **kwargs)
+
+
 @contextmanager
 def multipassd_impl():
     if cfg.daemon_controller == "none":
@@ -613,8 +727,7 @@ def multipassd_impl():
     try:
         controller = make_daemon_controller(cfg.daemon_controller)()
     except ControllerPrerequisiteError as exc:
-        Session.shouldfail = str(exc)
-        raise
+        raise TestSessionFailure(str(exc)) from exc
 
     with ExitStack() as stack:
         loop = stack.enter_context(BackgroundEventLoop())
@@ -627,6 +740,13 @@ def multipassd_impl():
         # Ensure that the governor.stop() is called on context exit.
         stack.callback(lambda: wait_for_future(
             loop.run(governor.stop_async())))
+
+        if cfg.remove_all_instances and wait_for_future(loop.run(controller.is_active())):
+            with suppress(Exception):
+                logging.debug(
+                    "multipassd_impl :: deleting existing instances before stopping daemon"
+                )
+                _delete_all_instances(retry=0)
 
         # Stop the governor if already running (for cleanup)
         wait_for_future(loop.run(governor.stop_async()))
@@ -642,11 +762,32 @@ def multipassd_impl():
         # Ensure the right driver is set
         set_driver(governor)
 
+        if cfg.remove_all_instances:
+            with _delete_all_instances() as result:
+                if not result:
+                    logging.warning(
+                        f"multipassd_impl :: `multipass delete --all` failed: {result.content}"
+                    )
+
         cfg.active_governor = governor
         try:
             yield governor
         finally:
             cfg.active_governor = None
+
+
+@pytest.fixture(scope="function")
+def _check_requires_multipass(request):
+    """Evaluate `@requires_multipass(...)` markers after the daemon is up."""
+    marks = list(request.node.iter_markers("requires_multipass"))
+    if not marks:
+        return
+
+    current = get_multipass_version()
+    for mark in marks:
+        spec = mark.args[0]
+        if current not in SpecifierSet(spec):
+            pytest.skip(f"Requires Multipass {spec} (got {current})")
 
 
 @pytest.fixture(scope="function")
@@ -677,7 +818,12 @@ def windows_privileged_mounts(multipassd):
         # Check if privileged mounts are already enabled
         if "true" in multipass("get", "local.privileged-mounts"):
             return
+        if multipassd is None:
+            pytest.skip(
+                "Requires local.privileged-mounts=true or a daemon controller"
+            )
         assert multipass("set", "local.privileged-mounts=1")
+        multipassd.wait_for_restart()
 
 
 @pytest.fixture(scope="function")
