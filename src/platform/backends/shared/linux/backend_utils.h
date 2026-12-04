@@ -35,12 +35,10 @@ class ProcessFactory;
 
 namespace backend
 {
-class CreateBridgeException : public std::runtime_error
+class DBusException : public std::runtime_error
 {
 public:
-    CreateBridgeException(const std::string& detail,
-                          const QDBusError& dbus_error,
-                          bool rollback = false);
+    DBusException(const std::string& detail, const QDBusError& dbus_error);
 };
 } // namespace backend
 
