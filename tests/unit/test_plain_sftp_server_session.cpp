@@ -583,15 +583,17 @@ TEST_F(TestPlainSftpServerSession, nextMessageReturnsNullWhenStopRequestedWhileI
 
 TEST_F(TestPlainSftpServerSession, clientExitCodeReportsGracefulClientExit)
 {
+    constexpr auto success_code = 0;
+
     expect_client_spawns<1>();
 
     const auto sftp_server_session = make_sftp_server_session();
     ASSERT_THAT(sftp_server_session, NotNull());
 
     // only now: a client that had already exited would keep the session from starting
-    exec_results[client_cmd] = {.exit_code = 0};
+    exec_results[client_cmd] = {.exit_code = success_code};
 
-    EXPECT_THAT(sftp_server_session->client_exit_code(), Optional(0));
+    EXPECT_THAT(sftp_server_session->client_exit_code(), Optional(success_code));
 }
 
 TEST_F(TestPlainSftpServerSession, clientExitCodeReportsFailedClientExit)

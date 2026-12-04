@@ -169,18 +169,20 @@ TEST_F(TestPlainSftpMessage, openFlagsForwardsToLibssh)
 
 TEST_F(TestPlainSftpMessage, offsetReadsRawField)
 {
-    raw_msg.offset = 123456789ull;
+    constexpr auto offset = 123456789ull;
+    raw_msg.offset = offset;
     const auto msg = make_message();
 
-    EXPECT_THAT(msg->offset(), Eq(123456789ull));
+    EXPECT_THAT(msg->offset(), Eq(offset));
 }
 
 TEST_F(TestPlainSftpMessage, lengthReadsRawField)
 {
-    raw_msg.len = 4096;
+    constexpr auto length = 4096u;
+    raw_msg.len = length;
     const auto msg = make_message();
 
-    EXPECT_THAT(msg->length(), Eq(4096u));
+    EXPECT_THAT(msg->length(), Eq(length));
 }
 
 TEST_F(TestPlainSftpMessage, attributesNulloptWhenAbsent)
@@ -257,14 +259,12 @@ TEST_F(TestPlainSftpMessage, replyStatusForwardsToLibssh)
 {
     const auto msg = make_message();
 
+    constexpr auto status = mp::SftpStatus::no_such_file;
     const auto why = "because";
-    EXPECT_CALL(mock_libssh,
-                sftp_reply_status(&raw_msg,
-                                  static_cast<uint32_t>(mp::SftpStatus::no_such_file),
-                                  StrEq(why)))
+    EXPECT_CALL(mock_libssh, sftp_reply_status(&raw_msg, static_cast<uint32_t>(status), StrEq(why)))
         .WillOnce(Return(SSH_OK));
 
-    EXPECT_TRUE(msg->reply_status(mp::SftpStatus::no_such_file, why));
+    EXPECT_TRUE(msg->reply_status(status, why));
 }
 
 TEST_F(TestPlainSftpMessage, replyStatusFailsOnLibsshError)
@@ -343,10 +343,11 @@ TEST_F(TestPlainSftpMessage, replyDataFailsOnLibsshError)
 TEST_F(TestPlainSftpMessage, replyNameForwardsToLibssh)
 {
     const auto msg = make_message();
-    EXPECT_CALL(mock_libssh, sftp_reply_name(&raw_msg, StrEq("target"), IsNull()))
+    constexpr auto* name = "target";
+    EXPECT_CALL(mock_libssh, sftp_reply_name(&raw_msg, StrEq(name), IsNull()))
         .WillOnce(Return(SSH_OK));
 
-    EXPECT_TRUE(msg->reply_name("target"));
+    EXPECT_TRUE(msg->reply_name(name));
 }
 
 TEST_F(TestPlainSftpMessage, replyNameFailsOnLibsshError)

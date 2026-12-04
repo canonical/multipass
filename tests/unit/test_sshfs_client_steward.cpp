@@ -120,6 +120,7 @@ struct TestSshfsClientSteward : public Test
     constexpr static auto target = "/guest/target";
     static inline const auto findmnt_cmd = fmt::format("findmnt --source :{:?} -o TARGET -n",
                                                        source);
+    static inline const auto umount_cmd = fmt::format("sudo -n umount {:?}", target);
     constexpr static auto snap_env_cmd = "snap run multipass-sshfs.env";
     constexpr static auto which_cmd = "sudo -n which sshfs";
     constexpr static auto distro_sshfs = "/usr/bin/sshfs";
@@ -136,13 +137,16 @@ struct TestSshfsClientSteward : public Test
 
 TEST_F(TestSshfsClientSteward, buildsCommandAroundSnapSshfs)
 {
-    exec_results[snap_env_cmd] = {.std_out = "LD_LIBRARY_PATH=/snap/multipass-sshfs/x1/lib\n"
-                                             "SNAP=/snap/multipass-sshfs/x1\n"};
+    constexpr auto ld_library_path = "LD_LIBRARY_PATH=/snap/multipass-sshfs/x1/lib";
+    constexpr auto snap_dir = "/snap/multipass-sshfs/x1";
+    exec_results[snap_env_cmd] = {
+        .std_out = fmt::format("{}\nSNAP={}\n", ld_library_path, snap_dir)};
     expect_fuse_version_warning();
 
     EXPECT_THAT(steward.compose_client_command(session, source, target),
-                Eq(fmt::format("sudo -n env LD_LIBRARY_PATH=/snap/multipass-sshfs/x1/lib "
-                               "/snap/multipass-sshfs/x1/bin/sshfs {} :\"{}\" \"{}\"",
+                Eq(fmt::format("sudo -n env {} {}/bin/sshfs {} :\"{}\" \"{}\"",
+                               ld_library_path,
+                               snap_dir,
                                base_options,
                                source,
                                target)));
@@ -211,7 +215,6 @@ TEST_F(TestSshfsClientSteward, leavesFuseOptionsOutWhenTheVersionIsAbsent)
 
 TEST_F(TestSshfsClientSteward, cleanUpUnmountsStaleMount)
 {
-    const auto umount_cmd = fmt::format("sudo -n umount {:?}", target);
     exec_results[findmnt_cmd] = {.std_out = fmt::format("{}\n", target)};
 
     EXPECT_CALL(session, exec).Times(AnyNumber());
@@ -233,11 +236,11 @@ TEST_F(TestSshfsClientSteward, cleanUpSkipsUnmountWhenNothingMounted)
 
 TEST_F(TestSshfsClientSteward, cleanUpThrowsWhenUnmountFails)
 {
+    const std::string error = "not mounted";
     exec_results[findmnt_cmd] = {.std_out = fmt::format("{}\n", target)};
-    exec_results[fmt::format("sudo -n umount {:?}", target)] = {.exit_code = 1,
-                                                                .std_err = "not mounted"};
+    exec_results[umount_cmd] = {.exit_code = 1, .std_err = error};
 
     MP_EXPECT_THROW_THAT(steward.clean_up_after_client(session, source),
                          std::runtime_error,
-                         mpt::match_what(HasSubstr("not mounted")));
+                         mpt::match_what(HasSubstr(error)));
 }
