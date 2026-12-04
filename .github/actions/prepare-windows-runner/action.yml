@@ -1,0 +1,34 @@
+name: Prepare Windows Runner
+description: >
+  Prepares a Windows runner for Multipass CLI/upgrade tests by prioritizing Git
+  Bash on PATH, ensuring gsudo is available, and removing any leftover Multipass
+  MSI installations.
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure Git Bash PATH priority
+      shell: powershell
+      run: |
+        $gitBin = "C:\Program Files\Git\bin"
+        if (Test-Path $gitBin) {
+          $gitBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        }
+
+    - name: Install prerequisites
+      shell: powershell
+      run: |
+        choco install gsudo -y --no-progress
+        $env:PATH = @(
+          [System.Environment]::GetEnvironmentVariable("Path", "Machine"),
+          [System.Environment]::GetEnvironmentVariable("Path", "User"),
+          $env:PATH
+        ) -join ";"
+        $gsudo = Get-Command gsudo -ErrorAction Stop
+        (Split-Path -Parent $gsudo.Source) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        & $gsudo.Source -v
+
+    - name: Remove leftover Multipass installation
+      uses: ./.github/actions/uninstall-multipass
+      with:
+        fail-on-error: "true"
