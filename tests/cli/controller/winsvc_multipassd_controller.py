@@ -273,11 +273,27 @@ class WindowsServiceMultipassdController:
         return state is not None and state != "STOPPED"
 
     async def wait_exit(self) -> Optional[int]:
-        # Wait until service is not RUNNING
-        while await self.is_active():
+        # Wait until the service is confirmed STOPPED. Ignore transient query
+        # failures so a single failed `sc.exe queryex` cannot falsely report a
+        # still-running service as exited.
+        consecutive_failures = 0
+        max_consecutive_failures = 5
+        while True:
+            state = await self._get_state()
+            if state == "STOPPED":
+                return await self.exit_code()
+            if state is None:
+                consecutive_failures += 1
+                if consecutive_failures >= max_consecutive_failures:
+                    logging.warning(
+                        "winsvc :: failed to query service state %d times in a row; "
+                        "treating service exit code as unknown",
+                        consecutive_failures,
+                    )
+                    return None
+            else:
+                consecutive_failures = 0
             await asyncio.sleep(0.5)
-        # Return last service exit code if available
-        return await self.exit_code()
 
     def supports_self_autorestart(self) -> bool:
         return True
@@ -293,26 +309,28 @@ class WindowsServiceMultipassdController:
         await asyncio.wait_for(_wait(), timeout)
 
     async def exit_code(self) -> Optional[int]:
-        """Return SERVICE_EXIT_CODE if available, else WIN32_EXIT_CODE, else None."""
+        """Return SERVICE_EXIT_CODE when WIN32_EXIT_CODE is
+        ERROR_SERVICE_SPECIFIC_ERROR (1066), else WIN32_EXIT_CODE, else None."""
         info = await self._query_sc()
         if not info:
             return None
-        # Prefer the service-provided exit code
-        if info.get("SERVICE_EXIT_CODE") is not None:
-            try:
-                exit_code = re.search(
-                    r'(\d+)', info["SERVICE_EXIT_CODE"]).group(1)
-                return int(exit_code)
-            except Exception:
-                pass
-        if info.get("WIN32_EXIT_CODE") is not None:
-            try:
-                exit_code = re.search(
-                    r'(\d+)', info["WIN32_EXIT_CODE"]).group(1)
-                return int(exit_code)
-            except Exception:
-                pass
-        return None
+
+        def _parse_code(key: str) -> Optional[int]:
+            raw = info.get(key)
+            if raw is None:
+                return None
+            match = re.search(r"(\d+)", raw)
+            return int(match.group(1)) if match else None
+
+        win32_code = _parse_code("WIN32_EXIT_CODE")
+        service_code = _parse_code("SERVICE_EXIT_CODE")
+        error_service_specific_error = 1066
+
+        if win32_code == error_service_specific_error and service_code is not None:
+            return service_code
+        if win32_code is not None:
+            return win32_code
+        return service_code
 
     async def _get_state(self) -> Optional[str]:
         info = await self._query_sc()
