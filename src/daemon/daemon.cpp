@@ -3372,86 +3372,94 @@ void mp::Daemon::create_vm(const CreateRequest* request,
 
     auto prepare_future_watcher = new QFutureWatcher<mp::VirtualMachineDescription>();
 
-    QObject::connect(prepare_future_watcher,
-                     &QFutureWatcher<mp::VirtualMachineDescription>::finished,
-                     [this, server, context, name, timeout, start, prepare_future_watcher] {
-                         // Per-RPC ClientLogger lifecycle is managed by DaemonRpcContextImpl.
+    QObject::connect(
+        prepare_future_watcher,
+        &QFutureWatcher<mp::VirtualMachineDescription>::finished,
+        [this, zone_name, server, context, name, timeout, start, prepare_future_watcher] {
+            // Per-RPC ClientLogger lifecycle is managed by DaemonRpcContextImpl.
 
-                         try
-                         {
-                             auto vm_desc = prepare_future_watcher->future().result();
+            try
+            {
+                // If the zone was made unavailable while the Qt thread was preparing the instance,
+                // we cannot continue launching
+                if (!zone_name.empty() && config->factory->supports_availability_zones() &&
+                    !config->az_manager->get_zone(zone_name).is_available())
+                    throw AvailabilityZoneUnavailable{zone_name};
 
-                             vm_instance_specs[name] = {
-                                 vm_desc.num_cores,
-                                 vm_desc.mem_size,
-                                 vm_desc.disk_space,
-                                 vm_desc.default_mac_address,
-                                 vm_desc.extra_interfaces,
-                                 config->ssh_username,
-                                 VirtualMachine::State::off,
-                                 {},
-                                 false,
-                                 {},
-                                 0,
-                                 vm_desc.zone,
-                             };
-                             operative_instances[name] = config->factory->create_virtual_machine(
-                                 vm_desc,
-                                 *config->ssh_key_provider,
-                                 *this);
-                             preparing_instances.erase(name);
+                auto vm_desc = prepare_future_watcher->future().result();
 
-                             persist_instances();
+                vm_instance_specs[name] = {
+                    vm_desc.num_cores,
+                    vm_desc.mem_size,
+                    vm_desc.disk_space,
+                    vm_desc.default_mac_address,
+                    vm_desc.extra_interfaces,
+                    config->ssh_username,
+                    VirtualMachine::State::off,
+                    {},
+                    false,
+                    {},
+                    0,
+                    vm_desc.zone,
+                };
 
-                             if (start)
-                             {
-                                 LaunchReply reply;
-                                 reply.set_create_message("Starting " + name);
-                                 server->Write(reply);
+                operative_instances[name] = config->factory->create_virtual_machine(
+                    vm_desc,
+                    *config->ssh_key_provider,
+                    *this);
+                preparing_instances.erase(name);
 
-                                 operative_instances[name]->start();
+                persist_instances();
 
-                                 auto future_watcher = create_future_watcher(
-                                     [this, server, name, zone = vm_desc.zone] {
-                                         LaunchReply reply;
-                                         reply.set_vm_instance_name(name);
-                                         config->update_prompt->populate_if_time_to_show(
-                                             reply.mutable_update_info());
+                if (start)
+                {
+                    LaunchReply reply;
+                    reply.set_create_message("Starting " + name);
+                    server->Write(reply);
 
-                                         if (config->factory->supports_availability_zones())
-                                             reply.set_zone(zone);
-                                         server->Write(reply);
-                                     });
-                                 future_watcher->setFuture(QtConcurrent::run(
-                                     &Daemon::async_wait_for_ready_all<LaunchReply, LaunchRequest>,
-                                     this,
-                                     server,
-                                     std::vector<std::string>{name},
-                                     timeout,
-                                     context,
-                                     std::string(),
-                                     std::string()));
-                             }
-                             else
-                             {
-                                 context->set_value(grpc::Status::OK);
-                             }
-                         }
-                         catch (const std::exception& e)
-                         {
-                             mp::top_catch_all(category, [this, name]() {
-                                 preparing_instances.erase(name);
-                                 release_resources(name);
-                                 operative_instances.erase(name);
-                                 persist_instances();
-                             });
+                    operative_instances[name]->start();
 
-                             context->set_value(
-                                 grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, e.what(), ""));
-                         }
+                    auto future_watcher = create_future_watcher(
+                        [this, server, name, zone = vm_desc.zone] {
+                            LaunchReply reply;
+                            reply.set_vm_instance_name(name);
+                            config->update_prompt->populate_if_time_to_show(
+                                reply.mutable_update_info());
 
-                         prepare_future_watcher->deleteLater();
-                     });
+                            if (config->factory->supports_availability_zones())
+                                reply.set_zone(zone);
+                            server->Write(reply);
+                        });
+                    future_watcher->setFuture(QtConcurrent::run(
+                        &Daemon::async_wait_for_ready_all<LaunchReply, LaunchRequest>,
+                        this,
+                        server,
+                        std::vector<std::string>{name},
+                        timeout,
+                        context,
+                        std::string(),
+                        std::string()));
+                }
+                else
+                {
+                    context->set_value(grpc::Status::OK);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                mp::top_catch_all(category, [this, name]() {
+                    preparing_instances.erase(name);
+                    release_resources(name);
+                    operative_instances.erase(name);
+                    persist_instances();
+                });
+
+                context->set_value(
+                    grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, e.what(), ""));
+            }
+
+            prepare_future_watcher->deleteLater();
+        });
 
     auto make_vm_description = [this, server, request, name, zone_name, checked_args]() mutable
         -> mp::VirtualMachineDescription {

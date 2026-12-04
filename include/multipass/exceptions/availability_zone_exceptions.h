@@ -30,6 +30,14 @@ struct AvailabilityZoneNotFound final : FormattedExceptionBase<>
     }
 };
 
+struct AvailabilityZoneUnavailable final : FormattedExceptionBase<>
+{
+    explicit AvailabilityZoneUnavailable(const std::string& name)
+        : FormattedExceptionBase{"Zone {:?} is unavailable", name}
+    {
+    }
+};
+
 struct NoAvailabilityZoneAvailable final : std::runtime_error
 {
     NoAvailabilityZoneAvailable() : std::runtime_error{"no AZ is available"}
