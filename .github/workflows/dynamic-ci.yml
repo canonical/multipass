@@ -30,6 +30,7 @@ jobs:
       hooks: ${{ steps.filter.outputs.hooks }}
       is-tag: ${{ steps.check-tag.outputs.is-tag }}
       cli-tests: ${{ steps.filter.outputs.cli-tests }}
+      ci-actions: ${{ steps.filter.outputs.ci-actions }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -59,6 +60,7 @@ jobs:
               - '.github/workflows/automatic-doc-checks.yml'
               - 'docs/**'
             code:
+              - ".github/actions/**"
               - ".github/workflows/linux*"
               - ".github/workflows/macos.yml"
               - ".github/workflows/windows.yml"
@@ -85,6 +87,9 @@ jobs:
               - '.github/workflows/cli-tests-ut.yml'
             hooks:
               - "git-hooks/**"
+            ci-actions:
+              - ".github/actions/**"
+              - ".github/workflows/ci-actions-tests.yml"
 
 
   docs:
@@ -131,11 +136,17 @@ jobs:
     if: needs.filter.outputs.cli-tests == 'true'
     uses: "./.github/workflows/cli-tests-ut.yml"
 
+  ci-actions:
+    name: CI action tests
+    needs: filter
+    if: needs.filter.outputs.ci-actions == 'true'
+    uses: "./.github/workflows/ci-actions-tests.yml"
+
   finalize:
     name: Finalize
     runs-on: ubuntu-slim
     if: ${{ always() }}
-    needs: [docs, lint, linux, windows, macos, hooks, cli-tests-ut]
+    needs: [docs, lint, linux, windows, macos, hooks, cli-tests-ut, ci-actions]
     steps:
       - name: Docs failure check
         if: ${{
@@ -158,4 +169,8 @@ jobs:
 
       - name: CLI tests failure check
         if: ${{ needs.cli-tests-ut.result == 'failure' || needs.cli-tests-ut.result == 'cancelled' }}
+        run: exit 1
+
+      - name: CI action tests failure check
+        if: ${{ needs.ci-actions.result == 'failure' || needs.ci-actions.result == 'cancelled' }}
         run: exit 1

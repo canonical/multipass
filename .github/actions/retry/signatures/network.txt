@@ -1,0 +1,28 @@
+# Network, mirror and store failures. One case-insensitive JavaScript regex
+# per line. Some lines can also come from a broken change (a bad
+# build-package, a bad vcpkg bump); retrying those costs a couple of minutes,
+# not a full CI run.
+
+# Connectivity
+Network is unreachable
+connection timed out
+connection reset by peer
+Could not connect to
+Connection failed \[IP:
+context deadline exceeded
+Client\.Timeout exceeded
+A network related operation failed in a context of no network access
+
+# apt mirrors
+Mirror sync in progress
+File has unexpected size
+Failed to refresh package list
+Cannot install all requested build packages
+
+# Snap Store
+unable to contact snap store
+unexpected HTTP status code 5[0-9][0-9]
+Error installing snap '
+
+# vcpkg
+Bootstrapping vcpkg failed
