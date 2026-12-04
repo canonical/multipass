@@ -127,11 +127,11 @@ void unmount_stale_sshfs(const std::string& name,
         escaped_target));
     if (proc->exit_code() != 0)
     {
-        mpl::warn(category,
-                  "Failed to unmount stale SSHFS mount \"{}\" in instance '{}': {}",
-                  target,
-                  name,
-                  mpu::trim_end(proc->read_std_error()));
+        mpl::trace(category,
+                   "Failed to unmount stale SSHFS mount \"{}\" in instance '{}': {}",
+                   target,
+                   name,
+                   mpu::trim_end(proc->read_std_error()));
     }
 }
 } // namespace
@@ -297,23 +297,6 @@ void SSHFSMountHandler::deactivate_impl(bool force)
         // Finally, call reset() to disconnect all the signals and defer the deletion
         // to the owning thread, in this case it's the QT main.
         process.reset();
-    }
-
-    if (!force && vm->current_state() == VirtualMachine::State::running)
-    {
-        try
-        {
-            auto session = vm->new_ssh_session();
-            unmount_stale_sshfs(vm->get_name(), *session, target);
-        }
-        catch (const std::exception& e)
-        {
-            mpl::warn(category,
-                      "Failed to check/unmount \"{}\" in instance '{}': {}",
-                      target,
-                      vm->get_name(),
-                      e.what());
-        }
     }
 }
 

@@ -341,7 +341,7 @@ TEST_F(SSHFSMountHandlerTest, deactivateThrowsWhenRunningProcessRefusesToTermina
     EXPECT_TRUE(sshfs_mount_handler.is_active());
 }
 
-TEST_F(SSHFSMountHandlerTest, cleansUpStaleGuestFuseMountOnActivateAndRunningDeactivate)
+TEST_F(SSHFSMountHandlerTest, cleansUpStaleGuestFuseMountOnActivate)
 {
     factory->register_callback(sshfs_server_callback([this](mpt::MockProcess* process) {
         sshfs_prints_connected(process);
@@ -358,17 +358,7 @@ TEST_F(SSHFSMountHandlerTest, cleansUpStaleGuestFuseMountOnActivateAndRunningDea
                            HasSubstr(target_path)),
                      _));
 
-    auto deactivate_session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
-    EXPECT_CALL(*deactivate_session,
-                exec(AllOf(HasSubstr("findmnt --type fuse.sshfs --mountpoint"),
-                           HasSubstr("sudo umount -l"),
-                           HasSubstr(target_path)),
-                     _));
-
-    EXPECT_CALL(vm, current_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
-    EXPECT_CALL(vm, new_ssh_session())
-        .WillOnce(Return(std::move(activate_session)))
-        .WillOnce(Return(std::move(deactivate_session)));
+    EXPECT_CALL(vm, new_ssh_session()).WillOnce(Return(std::move(activate_session)));
 
     mp::SSHFSMountHandler sshfs_mount_handler{&vm, &key_provider, target_path, mount};
     sshfs_mount_handler.activate(&server);
