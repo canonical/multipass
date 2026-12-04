@@ -51,6 +51,7 @@ class HeaderSelection extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final columnLabels = {
       'STATE': l10n.vmStatState,
+      'ZONE': l10n.vmTableColumnZone,
       'CPU USAGE': l10n.vmStatCpuUsage,
       'MEMORY USAGE': l10n.vmStatMemoryUsage,
       'DISK USAGE': l10n.vmStatDiskUsage,
@@ -68,11 +69,11 @@ class HeaderSelection extends StatelessWidget {
         );
       }).toList(),
       child: Container(
-        width: 120,
-        height: 42,
+        constraints: const BoxConstraints(minWidth: 120, minHeight: 42),
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(border: Border.all(color: Colors.grey)),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             SvgPicture.asset(
