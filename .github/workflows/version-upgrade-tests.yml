@@ -149,7 +149,7 @@ jobs:
 
       - name: Upload upgrade manifest
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: upgrade-manifest
           path: ${{ env.MANIFEST }}
