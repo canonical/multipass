@@ -190,6 +190,11 @@ mp::VMMountMap mp::BaseVirtualMachine::get_mounts() const
     return mounts.specs();
 }
 
+std::unordered_map<std::string, std::string> mp::BaseVirtualMachine::get_mount_errors() const
+{
+    return mounts.errors();
+}
+
 void mp::BaseVirtualMachine::add_mount(const std::string& target,
                                        const VMMount& mount,
                                        ServerVariant server)

@@ -524,7 +524,7 @@ TEST_F(TestDaemonMount, mountsReportedDuringConstructionArePersisted)
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), reduced);
 }
 
-TEST_F(TestDaemonMount, queuedPruningDoesNotUndoLaterUnmount)
+TEST_F(TestDaemonMount, queuedRemovalDoesNotUndoLaterUnmount)
 {
     const mp::VMMount mount{mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
     const std::unordered_map<std::string, mp::VMMount> initial{{"/good", mount}, {"/bad", mount}};
@@ -544,19 +544,15 @@ TEST_F(TestDaemonMount, queuedPruningDoesNotUndoLaterUnmount)
             MP_DELEGATE_MOCK_CALLS_ON_BASE(*vm, get_name, mp::BaseVirtualMachine);
             EXPECT_CALL(*vm, make_native_mount_handler("/good", _))
                 .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
-            auto bad = std::make_unique<NiceMock<mpt::MockMountHandler>>();
-            EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"bad mount"}));
-            EXPECT_CALL(*vm, make_native_mount_handler("/bad", _)).WillOnce(Return(std::move(bad)));
+            EXPECT_CALL(*vm, make_native_mount_handler("/bad", _))
+                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
             instance->load_mounts();
             return instance;
         });
     mp::Daemon daemon{config_builder.build()};
     mp::VMStatusMonitor& monitor = daemon;
 
-    std::thread{[&] {
-        const auto result = vm->activate_mounts(mp::ServerVariant{});
-        EXPECT_THAT(result.pruned, ElementsAre(Pair("/bad", "bad mount")));
-    }}.join();
+    std::thread{[&] { vm->remove_mount("/bad"); }}.join();
 
     vm->remove_mount("/good");
     EXPECT_THAT(monitor.retrieve_mounts_for(mock_instance_name), IsEmpty());
