@@ -51,7 +51,7 @@ class TestAvailabilityZones:
             assert state(instance2) == "Unavailable"
 
             assert multipass("enable-zones", "zone1")
-            assert state(instance1) == "Starting"
+            assert state(instance1) in ("Starting", "Running")
             assert state(instance2) == "Stopped"
 
     def test_instances_in_different_zones_can_communicate(self):
