@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 
 namespace multipass
 {
@@ -172,7 +173,22 @@ protected:
     void set_state(State state);
     virtual void handle_state_update();
 
+    // A copy taken under the lock.
+    [[nodiscard]] VirtualMachineDescription description() const;
+
+    // The callback must not re-enter edit_description(), acquire other locks, or call backends.
+    // A throwing callback is not rolled back and must leave desc valid; no write is attempted.
+    template <typename F>
+    void edit_description(F&& mutate)
+    {
+        const std::lock_guard lock{desc_mutex};
+        std::forward<F>(mutate)(desc);
+        persist_description();
+    }
+
 private:
+    void persist_description() const; // caller holds desc_mutex
+
     using SnapshotMap = std::unordered_map<std::string, std::shared_ptr<Snapshot>>;
 
     template <typename LockT>
@@ -205,8 +221,7 @@ private:
     void restore_rollback_helper(const Path& head_path,
                                  const std::shared_ptr<Snapshot>& old_head,
                                  const VMSpecs& old_specs,
-                                 VMSpecs& specs,
-                                 const VirtualMachineDescription& old_desc);
+                                 VMSpecs& specs);
 
     bool updated_deleted_head(std::shared_ptr<Snapshot>& snapshot, const Path& head_path);
     auto make_deleted_head_rollback(const Path& head_path, const bool& wrote_head);
@@ -227,7 +242,6 @@ private:
 
 protected:
     const std::string vm_name;
-    VirtualMachineDescription desc;
     VMStatusMonitor& monitor;
     const SSHKeyProvider& key_provider;
     AvailabilityZone& zone;
@@ -238,7 +252,8 @@ protected:
     std::mutex state_mutex;
 
 private:
-    VirtualMachine::State state;
+    VirtualMachineDescription desc;
+    mutable std::mutex desc_mutex;
     std::string saved_error_msg = "";
     std::unique_ptr<SSHSession> ssh_session = nullptr;
     SnapshotMap snapshots;
@@ -281,6 +296,7 @@ inline const std::string& multipass::BaseVirtualMachine::get_name() const noexce
 
 inline std::string multipass::BaseVirtualMachine::ssh_username() const
 {
+    const std::lock_guard lock{desc_mutex};
     return desc.ssh_username;
 }
 
@@ -301,6 +317,7 @@ inline void multipass::BaseVirtualMachine::refresh_start()
 
 inline bool multipass::BaseVirtualMachine::is_core() const
 {
+    const std::lock_guard lock{desc_mutex};
     return desc.image.original_release.find("Core") != std::string::npos;
 }
 
@@ -319,5 +336,6 @@ inline std::string multipass::BaseVirtualMachine::core_image_disk_resize_message
 
 inline multipass::VirtualMachine::State multipass::BaseVirtualMachine::cached_state() const
 {
-    return state;
+    const std::lock_guard lock{desc_mutex};
+    return desc.state;
 }

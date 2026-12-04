@@ -775,6 +775,7 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_shutdown_halt)
 TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_shutdown_poweroff_suspended_removes_saved_state)
 {
     auto [mock_file_ops, guard] = mpt::MockFileOps::inject<StrictMock>();
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _)).Times(AnyNumber());
     default_open_success();
 
     bool state_file_removed = false;
@@ -818,6 +819,7 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests,
        vm_shutdown_poweroff_suspended_saved_state_removal_failure_throws)
 {
     auto [mock_file_ops, guard] = mpt::MockFileOps::inject<StrictMock>();
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _)).Times(AnyNumber());
     default_open_success();
 
     bool state_file_removal_attempted = false;
