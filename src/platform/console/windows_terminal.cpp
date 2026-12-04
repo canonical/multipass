@@ -19,7 +19,6 @@
 
 #include <fcntl.h>
 #include <io.h>
-#include <iostream>
 
 namespace mp = multipass;
 
@@ -44,8 +43,8 @@ HANDLE cerr_handle()
 mp::WindowsTerminal::WindowsTerminal()
     : input_code_page{GetConsoleCP()}, output_code_page{GetConsoleOutputCP()}
 {
-    SetConsoleCP(CP_UTF8);
-    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);       // Get UTF-8 bytes
+    SetConsoleOutputCP(CP_UTF8); // Output UTF-8 bytes
 }
 
 mp::WindowsTerminal::~WindowsTerminal()
@@ -61,10 +60,10 @@ mp::NativeHandles mp::WindowsTerminal::native_handles() const
 
 bool mp::WindowsTerminal::cin_is_live() const
 {
-    // GetConsoleMode will fail if cin is not a console. If it does not fail, we check if cin can
-    // receive input.
-    DWORD mode;
-    return GetConsoleMode(cin_handle(), &mode) && (mode & ENABLE_LINE_INPUT);
+    DWORD mode{0};
+    // (mode & ENABLE_LINE_INPUT) falsely returns false if a parent terminal already placed the
+    // console in raw mode.
+    return GetConsoleMode(cin_handle(), &mode) != 0;
 }
 
 bool mp::WindowsTerminal::cout_is_live() const

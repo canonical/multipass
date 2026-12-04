@@ -36,6 +36,13 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#else
+#include <windows.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <thread>
 #endif
 
 namespace mp = multipass;
@@ -64,6 +71,8 @@ struct SSHClient : public Test
         ON_CALL(mock_libssh, ssh_channel_request_shell).WillByDefault(Return(SSH_OK));
         ON_CALL(mock_libssh, ssh_channel_is_open).WillByDefault(Return(1));
         ON_CALL(mock_libssh, ssh_channel_is_eof).WillByDefault(Return(1));
+        ON_CALL(mock_libssh, ssh_channel_window_size).WillByDefault(Return(65536u));
+        ON_CALL(mock_libssh, ssh_channel_send_eof).WillByDefault(Return(SSH_OK));
         expect_exit_state(0);
     }
 
@@ -314,5 +323,147 @@ TEST_F(SSHClientLiveTerminal, nonLiveTerminalSkipsPtyRequestAndRawMode)
     mp::PlatformSSHClient client{make_ssh_session(), &mock_term};
 
     EXPECT_EQ(slave_attrs().c_lflag, original.c_lflag);
+}
+#else
+namespace
+{
+struct SSHClientWindowsPipe : public SSHClient
+{
+    SSHClientWindowsPipe()
+    {
+        EXPECT_TRUE(CreatePipe(&cin_read, &cin_write, nullptr, 0));
+        EXPECT_TRUE(CreatePipe(&cout_read, &cout_write, nullptr, 0));
+
+        ON_CALL(mock_term, cin_is_live).WillByDefault(Return(false));
+        ON_CALL(mock_term, cout_is_live).WillByDefault(Return(false));
+        ON_CALL(mock_term, native_handles)
+            .WillByDefault(
+                Return(mp::NativeHandles{.cin = cin_read, .cout = cout_write, .cerr = cout_write}));
+    }
+
+    ~SSHClientWindowsPipe() override
+    {
+        for (HANDLE* h : {&cin_read, &cin_write, &cout_read, &cout_write})
+        {
+            if (*h != nullptr && *h != INVALID_HANDLE_VALUE)
+            {
+                CloseHandle(*h);
+                *h = INVALID_HANDLE_VALUE;
+            }
+        }
+    }
+
+    HANDLE cin_read{INVALID_HANDLE_VALUE};
+    HANDLE cin_write{INVALID_HANDLE_VALUE};
+    HANDLE cout_read{INVALID_HANDLE_VALUE};
+    HANDLE cout_write{INVALID_HANDLE_VALUE};
+    NiceMock<mpt::MockTerminal> mock_term;
+};
+} // namespace
+
+TEST_F(SSHClientWindowsPipe, forwardsPipedStdinWithPartialWritesAndSendsEofOnPipeClose)
+{
+    std::string expected(10000, '\0');
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        expected[i] = static_cast<char>(i & 0xFF);
+
+    std::thread writer{[this, &expected] {
+        DWORD written = 0;
+        EXPECT_TRUE(WriteFile(cin_write,
+                              expected.data(),
+                              static_cast<DWORD>(expected.size()),
+                              &written,
+                              nullptr));
+        EXPECT_EQ(written, expected.size());
+        CloseHandle(cin_write);
+        cin_write = INVALID_HANDLE_VALUE;
+    }};
+
+    std::string captured;
+    std::atomic<int> remote_eof{0};
+
+    ON_CALL(mock_libssh, ssh_channel_is_eof(fake_channel)).WillByDefault([&](ssh_channel) {
+        return remote_eof.load();
+    });
+    ON_CALL(mock_libssh, ssh_channel_read_nonblocking).WillByDefault(Return(0));
+
+    EXPECT_CALL(mock_libssh, ssh_channel_write(fake_channel, _, _))
+        .WillRepeatedly([&](ssh_channel, const void* data, uint32_t len) {
+            const uint32_t chunk_len = (std::min)(len, 1000u);
+            captured.append(static_cast<const char*>(data), chunk_len);
+            return static_cast<int>(chunk_len);
+        });
+
+    EXPECT_CALL(mock_libssh, ssh_channel_send_eof(fake_channel)).WillOnce([&](ssh_channel) {
+        remote_eof.store(1);
+        return SSH_OK;
+    });
+
+    mp::PlatformSSHClient client{make_ssh_session(), &mock_term};
+    EXPECT_EQ(client.exec({{"cat"}}), vm_ok);
+    writer.join();
+
+    EXPECT_EQ(captured, expected);
+}
+
+TEST_F(SSHClientWindowsPipe, cancelsBlockedStdinReadWhenRemoteClosesFirst)
+{
+    std::atomic<int> polls{0};
+    ON_CALL(mock_libssh, ssh_channel_is_eof(fake_channel)).WillByDefault([&](ssh_channel) {
+        return polls.fetch_add(1) >= 2 ? 1 : 0;
+    });
+    ON_CALL(mock_libssh, ssh_channel_read_nonblocking).WillByDefault(Return(0));
+    EXPECT_CALL(mock_libssh, ssh_channel_send_eof).Times(0);
+
+    mp::PlatformSSHClient client{make_ssh_session(), &mock_term};
+    EXPECT_EQ(client.exec({{"echo", "hi"}}), vm_ok);
+}
+
+TEST_F(SSHClientWindowsPipe, handlesInvalidStdinHandleAndDrainsStdout)
+{
+    ON_CALL(mock_term, native_handles)
+        .WillByDefault(Return(mp::NativeHandles{.cin = INVALID_HANDLE_VALUE,
+                                                .cout = cout_write,
+                                                .cerr = cout_write}));
+
+    const std::string payload = "hello from guest\n";
+    bool sent = false;
+    std::atomic<int> closed{0};
+
+    ON_CALL(mock_libssh, ssh_channel_is_open(fake_channel)).WillByDefault([&](ssh_channel) {
+        return closed.load() ? 0 : 1;
+    });
+    ON_CALL(mock_libssh, ssh_channel_is_eof(fake_channel)).WillByDefault(Return(0));
+    ON_CALL(mock_libssh, ssh_channel_close(fake_channel)).WillByDefault([&](ssh_channel) {
+        closed.store(1);
+        return SSH_OK;
+    });
+
+    EXPECT_CALL(mock_libssh, ssh_channel_read_nonblocking(fake_channel, _, _, _))
+        .WillRepeatedly([&](ssh_channel, void* dest, uint32_t count, int is_stderr) -> int {
+            if (is_stderr == 0 && !sent)
+            {
+                sent = true;
+                const auto n = (std::min)(count, static_cast<uint32_t>(payload.size()));
+                std::memcpy(dest, payload.data(), n);
+                return static_cast<int>(n);
+            }
+            return sent && is_stderr == 0 ? SSH_EOF : 0;
+        });
+
+    mp::PlatformSSHClient client{make_ssh_session(), &mock_term};
+    EXPECT_EQ(client.exec({{"echo", "hello"}}), vm_ok);
+
+    CloseHandle(cout_write);
+    cout_write = INVALID_HANDLE_VALUE;
+
+    std::array<char, 64> out_buf{};
+    DWORD read_bytes = 0;
+    ASSERT_TRUE(ReadFile(cout_read,
+                         out_buf.data(),
+                         static_cast<DWORD>(out_buf.size()),
+                         &read_bytes,
+                         nullptr));
+    EXPECT_EQ((std::string{out_buf.data(), read_bytes}), payload);
 }
 #endif

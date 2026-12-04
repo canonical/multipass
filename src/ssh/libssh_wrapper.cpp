@@ -189,6 +189,21 @@ int mp::Libssh::ssh_channel_get_exit_state(ssh_channel channel,
     return ::ssh_channel_get_exit_state(channel, exit_code, exit_signal, core_dumped);
 }
 
+int mp::Libssh::ssh_channel_send_eof(ssh_channel channel) const
+{
+    return ::ssh_channel_send_eof(channel);
+}
+
+void mp::Libssh::ssh_channel_set_blocking(ssh_channel channel, int blocking) const
+{
+    ::ssh_channel_set_blocking(channel, blocking);
+}
+
+uint32_t mp::Libssh::ssh_channel_window_size(ssh_channel channel) const
+{
+    return ::ssh_channel_window_size(channel);
+}
+
 // --- channel callbacks ------------------------------------------------------
 void mp::Libssh::ssh_callbacks_initialize(ssh_channel_callbacks callbacks) const
 {
