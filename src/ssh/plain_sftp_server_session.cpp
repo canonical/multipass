@@ -211,7 +211,9 @@ std::unique_ptr<mp::SftpMessage> mp::PlainSftpServerSession::next_message()
             continue;
         }
 
-        if (!raw_msg)
+        if (poll_result == SSH_EOF)
+            mpl::debug(category, "client closed the channel (EOF)");
+        else if (!raw_msg)
             mpl::debug(category,
                        "could not read the next client message: {}",
                        MP_LIBSSH.ssh_get_error(plain_ssh_session.borrow_session(pass)));
