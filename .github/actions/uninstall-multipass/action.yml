@@ -61,7 +61,8 @@ runs:
         if (Get-Service -Name Multipass -ErrorAction SilentlyContinue) {
           # Prevent SCM from auto-restarting multipassd if we have to force-kill it
           sc.exe config Multipass start= disabled | Out-Null
-          sc.exe failure Multipass reset= 0 actions= "" | Out-Null
+          sc.exe failure Multipass reset= 0 actions= '""' | Out-Null
+          $global:LASTEXITCODE = 0
 
           Stop-Service -Name Multipass -Force -NoWait -ErrorAction SilentlyContinue
           $deadline = (Get-Date).AddMinutes(5)
