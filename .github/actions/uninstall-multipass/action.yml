@@ -58,7 +58,31 @@ runs:
           exit 0
         }
 
-        if (Get-Service -Name Multipass -ErrorAction SilentlyContinue) {
+        $svc = Get-Service -Name Multipass -ErrorAction SilentlyContinue
+        if ($svc) {
+          if ($svc.Status -eq 'Running') {
+            $multipassExe = Join-Path $env:ProgramFiles 'Multipass\bin\multipass.exe'
+            if (-not (Test-Path $multipassExe)) {
+              $cmd = Get-Command multipass -ErrorAction SilentlyContinue
+              if ($cmd) { $multipassExe = $cmd.Source }
+            }
+            if ($multipassExe -and (Test-Path $multipassExe)) {
+              foreach ($delFlag in @('--force', '--purge')) {
+                Write-Host "Deleting Multipass instances ($delFlag) before stopping service..."
+                $delProc = Start-Process -FilePath $multipassExe -ArgumentList @('delete', '--all', $delFlag) -PassThru -NoNewWindow
+                if (-not $delProc.WaitForExit(120000)) {
+                  Write-Warning "multipass delete --all $delFlag timed out after 120s."
+                  Stop-Process -Id $delProc.Id -Force -ErrorAction SilentlyContinue
+                  break
+                }
+                if ($delProc.ExitCode -eq 0) {
+                  break
+                }
+                Write-Warning "multipass delete --all $delFlag exited with code $($delProc.ExitCode)."
+              }
+            }
+          }
+
           # Prevent SCM from auto-restarting multipassd if we have to force-kill it
           sc.exe config Multipass start= disabled | Out-Null
           sc.exe failure Multipass reset= 0 actions= '""' | Out-Null
