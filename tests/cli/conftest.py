@@ -31,6 +31,7 @@ import os
 from contextlib import contextmanager, ExitStack, suppress
 from functools import partial
 from packaging import version
+from packaging.specifiers import SpecifierSet
 
 import pytest
 
@@ -391,6 +392,23 @@ def pytest_collection_modifyitems(config, items):
         maybe_skip_snapshot_test(item)
         maybe_skip_suspend_test(item)
         maybe_skip_az_test(item)
+        if item.get_closest_marker("requires_multipass"):
+            if "_check_requires_multipass" not in item.fixturenames:
+                daemon_fixtures = (
+                    "multipassd",
+                    "multipassd_class_scoped",
+                    "multipassd_session_scoped",
+                    "_daemon_running",
+                )
+                after = max(
+                    (
+                        item.fixturenames.index(name) + 1
+                        for name in daemon_fixtures
+                        if name in item.fixturenames
+                    ),
+                    default=0,
+                )
+                item.fixturenames.insert(after, "_check_requires_multipass")
 
 
 def pytest_runtest_setup(item):
@@ -696,6 +714,20 @@ def multipassd_impl():
             yield governor
         finally:
             cfg.active_governor = None
+
+
+@pytest.fixture(scope="function")
+def _check_requires_multipass(request):
+    """Evaluate `@requires_multipass(...)` markers after the daemon is up."""
+    marks = list(request.node.iter_markers("requires_multipass"))
+    if not marks:
+        return
+
+    current = get_multipass_version()
+    for mark in marks:
+        spec = mark.args[0]
+        if current not in SpecifierSet(spec):
+            pytest.skip(f"Requires Multipass {spec} (got {current})")
 
 
 @pytest.fixture(scope="function")
