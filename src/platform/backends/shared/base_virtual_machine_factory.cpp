@@ -116,7 +116,8 @@ mp::VirtualMachine::UPtr mp::BaseVirtualMachineFactory::clone_bare_vm(
                                                .state = dest_spec.state,
                                                .clone_count = dest_spec.clone_count,
                                                .deleted = dest_spec.deleted,
-                                               .mounts = dest_spec.mounts};
+                                               .mounts = dest_spec.mounts,
+                                               .gpu = dest_spec.gpu};
 
     return clone_vm_impl(src_name, src_spec, dest_vm_desc, monitor, key_provider);
 }

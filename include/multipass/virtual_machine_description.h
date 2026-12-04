@@ -55,6 +55,7 @@ public:
     int clone_count; // tracks the number of clones made from this VM (regardless of deletes)
     bool deleted;
     std::unordered_map<std::string, VMMount> mounts;
+    bool gpu{false}; // opt-in headless virtio-gpu (Venus); honoured by the Linux QEMU backend only
 };
 
 void tag_invoke(const boost::json::value_from_tag&,

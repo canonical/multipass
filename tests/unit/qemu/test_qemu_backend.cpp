@@ -965,6 +965,36 @@ TEST_F(QemuBackend, verifySomeCommonQemuArguments)
     EXPECT_TRUE(qemu_args.contains("null,id=char0"));
 }
 
+TEST_F(QemuBackend, gpuNotInArgumentsByDefault)
+{
+    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
+        return std::move(mock_qemu_platform);
+    });
+
+    mpt::MockProcess* qemu = nullptr;
+    process_factory->register_callback([this, &qemu](mpt::MockProcess* process) {
+        if (process->program().startsWith(expected_qemu_system_prefix()) &&
+            !process->arguments().contains(
+                "-dump-vmstate")) // we only care about the actual vm process
+        {
+            qemu = process;
+        }
+    });
+
+    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
+
+    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
+    machine->start();
+    machine->set_running();
+
+    ASSERT_TRUE(qemu != nullptr);
+    const auto qemu_args = qemu->arguments();
+    EXPECT_FALSE(qemu_args.contains("-vga"));
+    EXPECT_FALSE(qemu_args.contains("-display"));
+    EXPECT_FALSE(qemu_args.contains("virtio-gpu-gl-pci"));
+    EXPECT_TRUE(qemu_args.contains("-nographic"));
+}
+
 TEST_F(QemuBackend, verifyQemuArgumentsWhenResumingSuspendImage)
 {
     EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {

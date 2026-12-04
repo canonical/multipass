@@ -16,6 +16,7 @@
  */
 
 #include "common.h"
+#include "mock_availability_zone_manager.h"
 #include "mock_file_ops.h"
 
 #include <multipass/json_utils.h>
@@ -333,4 +334,40 @@ TEST(TestJsonUtils, qStringListToJson)
     auto json = boost::json::value_from(list);
     EXPECT_EQ(json, boost::json::array({"hello", "goodbye"}));
 }
+
 } // namespace
+
+TEST(TestJsonUtils, vmSpecsGpuIsOmittedWhenDisabled)
+{
+    mp::VMSpecs specs{};
+
+    const auto json = boost::json::value_from(specs);
+
+    EXPECT_FALSE(json.as_object().contains("gpu"));
+}
+
+TEST(TestJsonUtils, vmSpecsGpuRoundTrips)
+{
+    NiceMock<mpt::MockAvailabilityZoneManager> az_manager;
+    ON_CALL(az_manager, get_default_zone_name).WillByDefault(Return("zone1"));
+    mp::VMSpecs specs{};
+    specs.ssh_username = "ubuntu";
+    specs.gpu = true;
+
+    const auto json = boost::json::value_from(specs);
+    ASSERT_TRUE(json.as_object().contains("gpu"));
+
+    EXPECT_TRUE(boost::json::value_to<mp::VMSpecs>(json, az_manager).gpu);
+}
+
+TEST(TestJsonUtils, vmSpecsGpuDefaultsToDisabledWhenAbsent)
+{
+    NiceMock<mpt::MockAvailabilityZoneManager> az_manager;
+    ON_CALL(az_manager, get_default_zone_name).WillByDefault(Return("zone1"));
+    mp::VMSpecs specs{};
+    specs.ssh_username = "ubuntu";
+
+    const auto json = boost::json::value_from(specs);
+
+    EXPECT_FALSE(boost::json::value_to<mp::VMSpecs>(json, az_manager).gpu);
+}

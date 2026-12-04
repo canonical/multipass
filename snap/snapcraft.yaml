@@ -32,6 +32,12 @@ plugs:
   all-home:
     interface: home
     read: all
+  # Mesa userspace (RADV/ICD) for the opt-in headless GPU of multipassd. The gnome extension adds
+  # an identical definition for the GUI; stating it here keeps the gui-less variant valid too.
+  gpu-2404:
+    interface: content
+    target: $SNAP/gpu-2404
+    default-provider: mesa-2404
 
 apps:
   multipassd:
@@ -52,6 +58,7 @@ apps:
     plugs:
       - all-home
       - firewall-control
+      - gpu-2404 # opt-in headless GPU (--gpu): host Mesa/Vulkan driver
       - kvm
       - multipass-support
       - network-bind
@@ -60,6 +67,7 @@ apps:
       - network-observe # for network listing (to read `/sys/devices/**/net/*`)
       - removable-media
       - system-observe  # to read the host's os-release
+      - opengl # opt-in headless GPU (--gpu): render node access
   multipass:
     environment:
       LD_LIBRARY_PATH: *library-path
@@ -133,6 +141,11 @@ parts:
     - git
     - libapparmor-dev
     - libgl1-mesa-dev
+    # QEMU's opt-in headless GPU (virtio-gpu-gl + Venus + egl-headless)
+    - libvirglrenderer-dev
+    - libepoxy-dev
+    - libgbm-dev
+    - libdrm-dev
     - libsystemd-dev
     - libssl-dev
     - pkg-config
@@ -166,6 +179,11 @@ parts:
     - libgtkmm-3.0-1t64
     - libglibmm-2.4-1t64
     - libpangomm-1.4-1v5
+    # QEMU's opt-in headless GPU: renderer library and its render-server helper
+    - libvirglrenderer1
+    - virgl-server
+    - libepoxy0
+    - libgbm1
 
     stage:
     - -**/glvnd

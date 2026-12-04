@@ -48,6 +48,9 @@ void mp::tag_invoke(const boost::json::value_from_tag&,
         {"deleted", desc.deleted},
         {"mounts", boost::json::value_from(desc.mounts, MapAsJsonArray{"target_path"})},
     };
+    // Only written when enabled, so records of VMs without a GPU are unchanged.
+    if (desc.gpu)
+        json.as_object()["gpu"] = true;
 }
 
 mp::VirtualMachineDescription mp::tag_invoke(
@@ -71,6 +74,7 @@ mp::VirtualMachineDescription mp::tag_invoke(
     desc.deleted = value_to<bool>(json.at("deleted"));
     desc.mounts = value_to<std::unordered_map<std::string, VMMount>>(json.at("mounts"),
                                                                      MapAsJsonArray{"target_path"});
+    desc.gpu = mp::lookup_or<bool>(json, "gpu", false);
 
     if (!desc.default_mac_address.empty() && !utils::valid_mac_address(desc.default_mac_address))
         throw std::runtime_error(fmt::format("Invalid MAC address {}", desc.default_mac_address));

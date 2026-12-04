@@ -1664,7 +1664,8 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
                                               .state = spec_copy.state,
                                               .clone_count = spec_copy.clone_count,
                                               .deleted = spec_copy.deleted,
-                                              .mounts = spec_copy.mounts};
+                                              .mounts = spec_copy.mounts,
+                                              .gpu = spec_copy.gpu};
 
         auto& instance_records_table = spec_copy.deleted ? deleted_instances : operative_instances;
 
@@ -3775,6 +3776,7 @@ void mp::Daemon::create_vm(const CreateRequest* request,
                     .metadata = {},
                     .clone_count = 0,
                     .zone = vm_desc.zone,
+                    .gpu = vm_desc.gpu,
                 };
 
                 operative_instances[name] = config->factory->create_virtual_machine(
@@ -3861,7 +3863,8 @@ void mp::Daemon::create_vm(const CreateRequest* request,
                 .state = VirtualMachine::State::stopped,
                 .clone_count = 0,
                 .deleted = false,
-                .mounts = {}};
+                .mounts = {},
+                .gpu = request->gpu_enabled()};
 
             CloudInitConfig cloud_init{};
             cloud_init.vendor_data = make_cloud_init_vendor_config(

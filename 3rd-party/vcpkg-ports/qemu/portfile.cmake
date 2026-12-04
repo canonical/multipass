@@ -75,7 +75,6 @@ set(QEMU_COMMON_OPTIONS
     "--disable-gtk"
     "--disable-sdl"
     "--disable-sdl-image"
-    "--disable-opengl"
     "--disable-libudev"
     "--disable-af-xdp"
     "--disable-slirp"
@@ -234,8 +233,31 @@ else()
     file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/configure-wrapper" "${SOURCE_PATH}/configure")
     file(CHMOD "${SOURCE_PATH}/configure" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 
-    set(ENV{PKG_CONFIG_PATH} "${CURRENT_INSTALLED_DIR}/lib/pkgconfig")
-    set(ENV{PKG_CONFIG_LIBDIR} "${CURRENT_INSTALLED_DIR}/lib/pkgconfig")
+    set(QEMU_PKG_CONFIG_PATH "${CURRENT_INSTALLED_DIR}/lib/pkgconfig")
+
+    if(VCPKG_TARGET_IS_OSX)
+        list(APPEND QEMU_COMMON_OPTIONS "--disable-opengl")
+    else()
+        # Opt-in headless GPU (virtio-gpu-gl + Venus + egl-headless). virglrenderer (>= 1.0.0,
+        # built with Venus), epoxy and gbm are deliberately NOT vcpkg ports: they come from the
+        # system (apt build-packages in the snap, libvirglrenderer-dev etc. locally) and are
+        # looked up via pkg-config after the vcpkg prefix, so vcpkg libraries still win.
+        # Explicit --enable-* make the build fail loudly if they are missing. egl-headless itself
+        # has no configure switch: QEMU builds it when opengl and gbm are both found.
+        execute_process(
+            COMMAND pkg-config --variable=pc_path pkg-config
+            OUTPUT_VARIABLE QEMU_SYSTEM_PC_PATH
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE QEMU_PC_PATH_RESULT)
+        if(NOT QEMU_PC_PATH_RESULT EQUAL 0 OR QEMU_SYSTEM_PC_PATH STREQUAL "")
+            message(FATAL_ERROR "Could not determine the system pkg-config search path")
+        endif()
+        string(APPEND QEMU_PKG_CONFIG_PATH ":${QEMU_SYSTEM_PC_PATH}")
+        list(APPEND QEMU_COMMON_OPTIONS "--enable-opengl" "--enable-virglrenderer")
+    endif()
+
+    set(ENV{PKG_CONFIG_PATH} "${QEMU_PKG_CONFIG_PATH}")
+    set(ENV{PKG_CONFIG_LIBDIR} "${QEMU_PKG_CONFIG_PATH}")
 
     vcpkg_configure_make(
         SOURCE_PATH "${SOURCE_PATH}"
