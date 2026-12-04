@@ -21,6 +21,7 @@
 import sys
 import subprocess
 import shutil
+import json
 import logging
 import threading
 import re
@@ -547,18 +548,55 @@ def _inhibit_system_sleep():
     )
 
 
+def _gsudo_status(gsudo_exe):
+    result = subprocess.run(
+        [gsudo_exe, "status", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        with suppress(json.JSONDecodeError):
+            return json.loads(result.stdout)
+    return {}
+
+
 @pytest.fixture(autouse=True, scope="session")
 def ensure_sudo_auth():
     """Ensure sudo is authenticated before running tests"""
     try:
         if sys.platform == "win32":
-            # Enable credential caching
-            subprocess.run(
-                [*get_sudo_tool(), "cache", "on", "-d", "-1"],
+            gsudo_exe = get_sudo_tool()[0]
+            status = _gsudo_status(gsudo_exe)
+            if status.get("IsElevated") or status.get("CacheAvailable"):
+                yield
+                return
+
+            pid = str(os.getpid())
+            result = subprocess.run(
+                [gsudo_exe, "cache", "on", "-p", pid, "-d", "-1"],
                 capture_output=True,
+                text=True,
                 timeout=90,
                 check=False,
             )
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                pytest.fail(
+                    f"Failed to start gsudo credentials cache (exit {result.returncode}): {detail}"
+                )
+            try:
+                yield
+            finally:
+                subprocess.run(
+                    [gsudo_exe, "cache", "off", "-p", pid],
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+            return
+
         # Test if sudo is already authenticated
         result = subprocess.run(
             [*get_sudo_tool(), "-n", "true"],
