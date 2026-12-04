@@ -275,3 +275,86 @@ class TestRemoveAllInstancesCleanup:
             call("delete", "--all", "--force", retry=0),
             call("delete", "--all", "--purge", retry=0),
         ]
+
+
+class TestEnsureSudoAuthWindows:
+    """Tests for Windows gsudo cache setup in ensure_sudo_auth."""
+
+    def test_starts_and_stops_gsudo_cache_without_direct_or_unix_flags(self, monkeypatch):
+        import json
+
+        monkeypatch.setattr(conftest.sys, "platform", "win32")
+        monkeypatch.setattr(conftest, "get_sudo_tool", lambda: ["C:\\gsudo.exe", "--direct"])
+        monkeypatch.setattr(conftest.os, "getpid", lambda: 4242)
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1:] == ["status", "--json"]:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps({"IsElevated": False, "CacheAvailable": False}),
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(conftest.subprocess, "run", fake_run)
+
+        gen = conftest.ensure_sudo_auth.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+
+        assert calls == [
+            ["C:\\gsudo.exe", "status", "--json"],
+            ["C:\\gsudo.exe", "cache", "on", "-p", "4242", "-d", "-1"],
+            ["C:\\gsudo.exe", "cache", "off", "-p", "4242"],
+        ]
+
+    def test_skips_cache_when_already_elevated(self, monkeypatch):
+        import json
+
+        monkeypatch.setattr(conftest.sys, "platform", "win32")
+        monkeypatch.setattr(conftest, "get_sudo_tool", lambda: ["C:\\gsudo.exe", "--direct"])
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"IsElevated": True, "CacheAvailable": False}),
+                stderr="",
+            )
+
+        monkeypatch.setattr(conftest.subprocess, "run", fake_run)
+
+        gen = conftest.ensure_sudo_auth.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+
+        assert calls == [["C:\\gsudo.exe", "status", "--json"]]
+
+    def test_fails_when_cache_on_fails(self, monkeypatch):
+        import json
+
+        monkeypatch.setattr(conftest.sys, "platform", "win32")
+        monkeypatch.setattr(conftest, "get_sudo_tool", lambda: ["C:\\gsudo.exe", "--direct"])
+        monkeypatch.setattr(conftest.os, "getpid", lambda: 4242)
+
+        def fake_run(cmd, **kwargs):
+            if cmd[1:] == ["status", "--json"]:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps({"IsElevated": False, "CacheAvailable": False}),
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=1, stdout="", stderr="UAC cancelled")
+
+        monkeypatch.setattr(conftest.subprocess, "run", fake_run)
+
+        gen = conftest.ensure_sudo_auth.__wrapped__()
+        with pytest.raises(pytest.fail.Exception, match="UAC cancelled"):
+            next(gen)
