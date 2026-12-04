@@ -671,6 +671,14 @@ def environment_setup():
         controller_class.teardown_environment()
 
 
+def _delete_all_instances(**kwargs):
+    """Delete all instances using `--force`, falling back to `--purge` on older versions."""
+    with multipass("delete", "--all", "--force", **kwargs) as result:
+        if result:
+            return result
+    return multipass("delete", "--all", "--purge", **kwargs)
+
+
 @contextmanager
 def multipassd_impl():
     if cfg.daemon_controller == "none":
@@ -695,6 +703,13 @@ def multipassd_impl():
         stack.callback(lambda: wait_for_future(
             loop.run(governor.stop_async())))
 
+        if cfg.remove_all_instances and wait_for_future(loop.run(controller.is_active())):
+            with suppress(Exception):
+                logging.debug(
+                    "multipassd_impl :: deleting existing instances before stopping daemon"
+                )
+                _delete_all_instances(retry=0)
+
         # Stop the governor if already running (for cleanup)
         wait_for_future(loop.run(governor.stop_async()))
 
@@ -708,6 +723,13 @@ def multipassd_impl():
 
         # Ensure the right driver is set
         set_driver(governor)
+
+        if cfg.remove_all_instances:
+            with _delete_all_instances() as result:
+                if not result:
+                    logging.warning(
+                        f"multipassd_impl :: `multipass delete --all` failed: {result.content}"
+                    )
 
         cfg.active_governor = governor
         try:

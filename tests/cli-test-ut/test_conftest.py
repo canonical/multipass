@@ -205,3 +205,73 @@ class TestRemoveTemporaryStorageDir:
 
         with pytest.raises(PermissionError, match="locked"):
             conftest.remove_temporary_storage_dir(str(target), retries=3, delay=0)
+
+
+class TestRemoveAllInstancesCleanup:
+    """Tests for `multipass delete --all --force` during multipassd_impl startup."""
+
+    def test_deletes_before_stop_when_active_and_after_start(self, monkeypatch):
+        from unittest.mock import AsyncMock, patch
+        from cli.config import cfg
+        from cli.controller.multipassd_governor import MultipassdGovernor
+        from governor_helpers import MockController
+
+        ctrl = MockController(exit_code=None)
+        monkeypatch.setattr(cfg, "daemon_controller", "standalone", raising=False)
+        monkeypatch.setattr(cfg, "remove_all_instances", True, raising=False)
+        monkeypatch.setattr(cfg, "print_daemon_output", False, raising=False)
+        monkeypatch.setattr(cfg, "data_dir", "/tmp/data", raising=False)
+        monkeypatch.setattr(cfg, "driver", "qemu", raising=False)
+        monkeypatch.setattr(cfg, "active_governor", None, raising=False)
+        monkeypatch.setattr(conftest, "make_daemon_controller", lambda _: lambda: ctrl)
+        monkeypatch.setattr(conftest, "set_driver", MagicMock())
+        monkeypatch.setattr(conftest, "run_in_new_interpreter", MagicMock())
+
+        ok_result = MagicMock(__bool__=lambda self: True)
+        ok_result.__enter__.return_value = ok_result
+        ok_result.__exit__.return_value = False
+        mock_multipass = MagicMock(return_value=ok_result)
+        monkeypatch.setattr(conftest, "multipass", mock_multipass)
+
+        with (
+            patch.object(
+                MultipassdGovernor,
+                "_ensure_client_certs_are_created",
+                new_callable=AsyncMock,
+            ),
+            patch.object(MultipassdGovernor, "_authenticate_client_cert"),
+            patch.object(
+                MultipassdGovernor,
+                "wait_for_multipassd_ready",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(MultipassdGovernor, "on_monitor_exit", new_callable=AsyncMock),
+        ):
+            with conftest.multipassd_impl():
+                pass
+
+        assert mock_multipass.call_args_list == [
+            call("delete", "--all", "--force", retry=0),
+            call("delete", "--all", "--force"),
+        ]
+
+    def test_falls_back_to_purge_when_force_fails(self, monkeypatch):
+        fail_result = MagicMock(__bool__=lambda self: False)
+        fail_result.__enter__.return_value = fail_result
+        fail_result.__exit__.return_value = False
+
+        ok_result = MagicMock(__bool__=lambda self: True)
+        ok_result.__enter__.return_value = ok_result
+        ok_result.__exit__.return_value = False
+
+        mock_multipass = MagicMock(side_effect=[fail_result, ok_result])
+        monkeypatch.setattr(conftest, "multipass", mock_multipass)
+
+        result = conftest._delete_all_instances(retry=0)
+
+        assert result is ok_result
+        assert mock_multipass.call_args_list == [
+            call("delete", "--all", "--force", retry=0),
+            call("delete", "--all", "--purge", retry=0),
+        ]
