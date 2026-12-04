@@ -270,6 +270,7 @@ TEST_F(SSHFSMountHandlerTest, isActiveReflectsProcessLifecycleAndAllowsDeactivat
     ASSERT_NE(created_process, nullptr);
     EXPECT_TRUE(sshfs_mount_handler.is_active());
 
+    ON_CALL(*created_process, running()).WillByDefault(Return(false));
     emit created_process->finished({1, {}});
     EXPECT_FALSE(sshfs_mount_handler.is_active());
     EXPECT_NO_THROW(sshfs_mount_handler.deactivate());
@@ -291,6 +292,7 @@ TEST_F(SSHFSMountHandlerTest, reactivateAfterUnexpectedProcessExitStartsNewProce
     ASSERT_NE(current_process, nullptr);
     EXPECT_TRUE(sshfs_mount_handler.is_active());
 
+    ON_CALL(*current_process, running()).WillByDefault(Return(false));
     emit current_process->finished({1, {}});
     EXPECT_FALSE(sshfs_mount_handler.is_active());
 

@@ -163,7 +163,7 @@ SSHFSMountHandler::SSHFSMountHandler(VirtualMachine* vm,
 
 bool SSHFSMountHandler::is_active()
 {
-    return active && !has_stopped && process && process->running();
+    return active && process && process->running();
 }
 
 void SSHFSMountHandler::activate_impl(ServerVariant server, std::chrono::milliseconds timeout)
@@ -189,11 +189,9 @@ void SSHFSMountHandler::activate_impl(ServerVariant server, std::chrono::millise
     config.host = vm->ssh_hostname();
     config.port = vm->ssh_port();
 
-    has_stopped = false;
     process.reset(platform::make_sshfs_server_process(config).release());
 
     QObject::connect(process.get(), &Process::finished, [this](const ProcessState& exit_state) {
-        has_stopped = true;
         if (exit_state.completed_successfully())
         {
             mpl::info(category,
@@ -257,11 +255,10 @@ void SSHFSMountHandler::deactivate_impl(bool force)
         QObject::disconnect(process.get(), &Process::error_occurred, nullptr, nullptr);
 
         constexpr auto process_wait_timeout = std::chrono::milliseconds{5000};
-        if (!has_stopped && process->running())
+        if (process->running())
         {
             process->terminate();
-            if (!process->wait_for_finished(process_wait_timeout.count()) && !has_stopped &&
-                process->running())
+            if (!process->wait_for_finished(process_wait_timeout.count()) && process->running())
             {
                 auto fetch_stderr = [](Process& process) {
                     return fmt::format("Failed to terminate SSHFS mount process gracefully: {}",
@@ -283,7 +280,7 @@ void SSHFSMountHandler::deactivate_impl(bool force)
                      */
                     process->kill();
                     const auto result = process->wait_for_finished(process_wait_timeout.count()) ||
-                                        has_stopped || !process->running();
+                                        !process->running();
 
                     mpl::warn(category,
                               "{} to forcefully stop mount \"{}\" in instance '{}': {}",
@@ -300,7 +297,6 @@ void SSHFSMountHandler::deactivate_impl(bool force)
         // Finally, call reset() to disconnect all the signals and defer the deletion
         // to the owning thread, in this case it's the QT main.
         process.reset();
-        has_stopped = true;
     }
 
     if (!force && vm->current_state() == VirtualMachine::State::running)
