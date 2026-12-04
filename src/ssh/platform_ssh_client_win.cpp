@@ -35,6 +35,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -77,9 +78,17 @@ mp::PlatformSSHClient::ConsoleGeometry get_console_size(mp::Handle handle) noexc
 
 class WinEvent
 {
+    // Wraps a Win32 kernel Event object (similar to eventfd in Linux)
+    //  Can be waited with WaitForSingleObject and WaitForMultipleObjects
+    // TODO@windows: aggregate all abstractions in one place
 public:
+    // Manual reset sets whether the Event stays signaled permanently after calling SetEvent, having
+    // to be manually reset to non-signaled
     explicit WinEvent(bool manual_reset)
-        : handle{CreateEventA(nullptr, manual_reset ? TRUE : FALSE, FALSE, nullptr)}
+        : handle{CreateEventA(/*security=*/nullptr,
+                              manual_reset ? TRUE : FALSE,
+                              /*initial_state=*/FALSE,
+                              /*name=*/nullptr)}
     {
     }
     ~WinEvent()
@@ -151,6 +160,8 @@ namespace
 std::mutex ctrl_handler_mutex;
 mp::PlatformSSHClient::PlatformData* active_platform_data = nullptr;
 
+// Windows does not interrupt an existing thread's stack like in Unix, it spawns a separate thread
+// to run the handlers: no need for lock-free handlers
 BOOL WINAPI console_ctrl_handler(DWORD ctrl_type)
 {
     switch (ctrl_type)
@@ -163,7 +174,7 @@ BOOL WINAPI console_ctrl_handler(DWORD ctrl_type)
         if (active_platform_data)
         {
             active_platform_data->ctrl_stop_requested.store(true, std::memory_order_release);
-            SetEvent(active_platform_data->wake_event.get());
+            SetEvent(active_platform_data->wake_event.get()); // Wake main thread
             return TRUE;
         }
         break;
@@ -190,13 +201,14 @@ bool mp::PlatformSSHClient::PlatformData::enqueue_stdin(std::string&& data)
 
     stdin_queue.push_back(std::move(data));
     lock.unlock();
-    SetEvent(wake_event.get());
+    SetEvent(wake_event.get()); // Wake main thread from WaitForMultipleObjects
     return true;
 }
 
 void mp::PlatformSSHClient::PlatformData::read_stdin()
 {
     auto done_guard = sg::make_scope_guard([this]() noexcept { SetEvent(stdin_done_event.get()); });
+    // Give teardown a waitable kernel handle to detect stdin_thread finishing
 
     if (!is_valid_handle(handles.cin))
         return;
@@ -214,25 +226,35 @@ void mp::PlatformSSHClient::PlatformData::read_pipe_stdin()
     while (!stop_requested.load(std::memory_order_acquire))
     {
         DWORD bytes_read = 0;
-        const BOOL ok = ReadFile(handles.cin, buffer.data(), chunk, &bytes_read, nullptr);
+        // Get bytes_read
+        const BOOL ok = ReadFile(handles.cin,
+                                 buffer.data(),
+                                 chunk,
+                                 &bytes_read,
+                                 /*overlapped=*/nullptr);
         if (ok && bytes_read > 0)
         {
+            // If false, stop_requested=false (see enqueue_stdin)
             if (!enqueue_stdin(std::string{buffer.data(), bytes_read}))
                 break;
             continue;
         }
 
         const DWORD err = ok ? ERROR_SUCCESS : GetLastError();
-        if (ok || err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF || err == ERROR_NO_DATA)
+        // Win32 EOF conditions
+        if (ok /*file*/ || err == ERROR_BROKEN_PIPE /*anonymous pipes*/ ||
+            err == ERROR_HANDLE_EOF /*file*/ || err == ERROR_NO_DATA /*named pipes*/)
         {
             {
                 std::lock_guard lock{queue_mutex};
                 stdin_eof = true;
             }
             SetEvent(wake_event.get());
+            // Wake main thread from WaitForMultipleObjects to send SSH_EOF
             break;
         }
         if (err != ERROR_OPERATION_ABORTED && !stop_requested.load(std::memory_order_acquire))
+            // Not cancelled by teardow
             mpl::warn(category, "Could not read standard input; error code: {}", err);
         break;
     }
@@ -245,11 +267,14 @@ void mp::PlatformSSHClient::PlatformData::read_console_stdin()
 
     while (!stop_requested.load(std::memory_order_acquire))
     {
-        if (WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE) != WAIT_OBJECT_0)
+        if (WaitForMultipleObjects(2, wait_handles, /*wait_all=*/FALSE, INFINITE) !=
+            WAIT_OBJECT_0 /*+index=0*/)
             break; // stop_event signaled or wait failed
 
         DWORD num_records_read = 0;
         if (!ReadConsoleInputA(handles.cin, input_records.data(), chunk, &num_records_read))
+        // Due to WindowsTerminal and setup_console(), we get VT escape sequences and UTF-8 bytes in
+        // KeyEvent.uChar.AsciiChar
         {
             const DWORD err = GetLastError();
             if (err != ERROR_OPERATION_ABORTED && !stop_requested.load(std::memory_order_acquire))
@@ -259,21 +284,22 @@ void mp::PlatformSSHClient::PlatformData::read_console_stdin()
 
         std::string text_buffer;
         text_buffer.reserve(num_records_read);
-        for (DWORD i = 0; i < num_records_read; ++i)
+        for (const auto& record : std::span{input_records.data(), num_records_read})
         {
-            switch (input_records[i].EventType)
+            switch (record.EventType)
             {
             case KEY_EVENT:
             {
-                const auto& key_event = input_records[i].Event.KeyEvent;
+                const auto& key_event = record.Event.KeyEvent;
                 if (const auto chr = key_event.uChar.AsciiChar; key_event.bKeyDown && chr != '\0')
+                    // Skip key releases and bare Shift/Ctrl/Alt
                     text_buffer.append(key_event.wRepeatCount, chr);
                 break;
             }
             case WINDOW_BUFFER_SIZE_EVENT: // The size in this event isn't reliable in WT (see
                                            // microsoft/terminal#281)
                 resize_requested.store(true, std::memory_order_release);
-                SetEvent(wake_event.get());
+                SetEvent(wake_event.get()); // wake main thread for resize
                 break;
             default:
                 break;
@@ -296,14 +322,20 @@ bool mp::PlatformSSHClient::PlatformData::write_all_output(mp::Handle out_handle
     if (is_console)
     {
         DWORD written = 0;
-        return WriteConsoleA(out_handle, data, len, &written, nullptr) != 0;
+        // UTF-8
+        return WriteConsoleA(out_handle, data, len, &written, /*reserved=*/nullptr) != 0;
     }
 
+    // Pipe/File only
     uint32_t total_written = 0;
     while (total_written < len)
     {
         DWORD written = 0;
-        if (!WriteFile(out_handle, data + total_written, len - total_written, &written, nullptr) ||
+        if (!WriteFile(out_handle,
+                       data + total_written,
+                       len - total_written,
+                       &written,
+                       /*overlapped=*/nullptr) ||
             written == 0)
             return false;
         total_written += written;
@@ -431,7 +463,11 @@ void mp::PlatformSSHClient::PlatformData::update_ssh_pty_size()
     {
         last_geometry.columns = columns;
         last_geometry.rows = rows;
-        MP_LIBSSH.ssh_channel_change_pty_size(channel, columns, rows);
+        if (MP_LIBSSH.ssh_channel_change_pty_size(channel, columns, rows) != SSH_OK)
+            mpl::info(category,
+                      "Failed to resize remote pty to columns={}, rows={}",
+                      columns,
+                      rows);
     }
 }
 
@@ -462,10 +498,14 @@ void mp::PlatformSSHClient::setup_console()
                        p_data->console_output_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 
         p_data->last_geometry = get_console_size(p_data->handles.cout);
-        MP_LIBSSH.ssh_channel_request_pty_size(channel.get(),
-                                               term_type,
-                                               p_data->last_geometry.columns,
-                                               p_data->last_geometry.rows);
+        if (MP_LIBSSH.ssh_channel_request_pty_size(channel.get(),
+                                                   term_type,
+                                                   p_data->last_geometry.columns,
+                                                   p_data->last_geometry.rows) != SSH_OK)
+            mpl::trace(category,
+                       "Failed to request pty size: columns={},rows={}",
+                       p_data->last_geometry.columns,
+                       p_data->last_geometry.rows);
     }
 }
 
@@ -501,18 +541,28 @@ void mp::PlatformSSHClient::handle_ssh_events(ssh_session session)
     WSAEVENT socket_event = WSA_INVALID_EVENT;
     if (has_valid_socket)
     {
+        // Create manual-reset event
         socket_event = WSACreateEvent();
         if (socket_event != WSA_INVALID_EVENT)
+            // Tell Winsock to signal socket_event whenever socket data arrives, send buffer space
+            // opens or the connection closes. Side-effect: socket is non-blocking
             WSAEventSelect(p_data->session_socket_fd, socket_event, FD_READ | FD_WRITE | FD_CLOSE);
     }
+    // Put libssh channel in non-blocking mode to match
     MP_LIBSSH.ssh_channel_set_blocking(channel.get(), 0);
 
     auto blocking_guard = sg::make_scope_guard([this, has_valid_socket, socket_event]() noexcept {
         if (has_valid_socket && socket_event != WSA_INVALID_EVENT)
         {
-            WSAEventSelect(p_data->session_socket_fd, nullptr, 0);
+            // Detach event
+            WSAEventSelect(p_data->session_socket_fd,
+                           /*event_object=*/nullptr,
+                           /*network_events*/ 0);
             u_long non_blocking = 0;
-            ioctlsocket(p_data->session_socket_fd, FIONBIO, &non_blocking);
+            // Switch back to blocking FD
+            ioctlsocket(p_data->session_socket_fd,
+                        /*command=*/FIONBIO,
+                        /*parameter_for_cmd=*/&non_blocking);
             WSACloseEvent(socket_event);
         }
         MP_LIBSSH.ssh_channel_set_blocking(channel.get(), 1);
@@ -524,11 +574,12 @@ void mp::PlatformSSHClient::handle_ssh_events(ssh_session session)
         SetEvent(p_data->stop_event.get());
         p_data->queue_space_cv.notify_all();
 
-        while (WaitForSingleObject(p_data->stdin_done_event.get(), 10) == WAIT_TIMEOUT)
+        while (WaitForSingleObject(p_data->stdin_done_event.get(), /*milliseconds*/ 10) ==
+               WAIT_TIMEOUT)
         {
             CancelSynchronousIo(stdin_thread.native_handle());
             if (is_valid_handle(p_data->handles.cin))
-                CancelIoEx(p_data->handles.cin, nullptr);
+                CancelIoEx(p_data->handles.cin, /*overlapped=*/nullptr);
         }
         if (stdin_thread.joinable())
             stdin_thread.join();
@@ -563,6 +614,7 @@ void mp::PlatformSSHClient::handle_ssh_events(ssh_session session)
             if (WaitForMultipleObjects(2, waits, FALSE, poll_timeout_ms) == WAIT_OBJECT_0 + 1)
             {
                 WSANETWORKEVENTS net_events{};
+                // Atomically fetch Winsock's FD_* flags and reset socket_event manually
                 WSAEnumNetworkEvents(p_data->session_socket_fd, socket_event, &net_events);
             }
         }

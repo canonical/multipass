@@ -43,8 +43,8 @@ HANDLE cerr_handle()
 mp::WindowsTerminal::WindowsTerminal()
     : input_code_page{GetConsoleCP()}, output_code_page{GetConsoleOutputCP()}
 {
-    SetConsoleCP(CP_UTF8);
-    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);       // Get UTF-8 bytes
+    SetConsoleOutputCP(CP_UTF8); // Output UTF-8 bytes
 }
 
 mp::WindowsTerminal::~WindowsTerminal()
