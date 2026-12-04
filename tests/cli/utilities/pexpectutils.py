@@ -66,10 +66,10 @@ class WinptySpawn(SpawnBase):
     def _read_incoming(self):
         """Run in a thread to move output from a pipe to a queue."""
 
-        # Set timeout so read won't block forever.
-        self.pty_proc.fileobj.settimeout(1.0)
-
         try:
+            # Set timeout so read won't block forever.
+            self.pty_proc.fileobj.settimeout(1.0)
+
             while True:
                 try:
                     data = self.pty_proc.read()
@@ -79,6 +79,8 @@ class WinptySpawn(SpawnBase):
                         break
                 except (EOFError, OSError):
                     break
+        except OSError:
+            pass
         finally:
             self._read_queue.put(None)
 
