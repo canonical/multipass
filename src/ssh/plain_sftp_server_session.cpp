@@ -57,7 +57,6 @@ private:
 
 void check_client_status(mp::SSHProcess& client_process)
 {
-    // should we have a way to wait for it to start running?
     if (client_process.exit_recognized(client_exit_timeout))
         throw mp::SSHException(client_process.read_std_error());
 }

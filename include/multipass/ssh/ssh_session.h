@@ -53,7 +53,8 @@ public:
      *
      * @param cmd The command to execute
      * @param whisper Whether to use trace rather than debug logging
-     * @return An SSHProcess representing the remote process
+     * @return An SSHProcess representing the remote process (accepted, not necessarily started)
+     * @see SSHProcess
      */
     [[nodiscard]] virtual std::unique_ptr<SSHProcess> exec(const std::string& cmd,
                                                            bool whisper = false) = 0;

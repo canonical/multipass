@@ -24,6 +24,14 @@
 
 namespace multipass
 {
+/**
+ * A command executing remotely over SSH.
+ *
+ * @note Existence of an SSHProcess only means the remote SSH daemon accepted the command; it
+ * does not mean execution has started, let alone succeeded (e.g. "command not found" surfaces
+ * later, as exit code 127). SSH provides no confirmation of the actual start. Callers needing
+ * it must observe the process (e.g. early exit via exit_recognized, or an in-band handshake).
+ */
 class SSHProcess : private DisabledCopyMove
 {
 public:
