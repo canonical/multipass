@@ -415,6 +415,46 @@ class TestGovernorUnexpectedExit:
         assert governor.daemon_failure is None
         await governor.stop_async()
 
+    @pytest.mark.asyncio
+    async def test_on_monitor_exit_publishes_failure_atomically_with_ready_clear(self):
+        """check_health() must never see a cleared ready latch with daemon_failure=None."""
+        import threading
+
+        governor = await self._start(MockController(exit_code=2, exit_delay=0.05))
+        observed_during_clear = {}
+        thread_outcome = {}
+        clear_started = threading.Event()
+        orig_clear = governor.daemon_ready_event.clear
+
+        def spy_clear():
+            observed_during_clear["failure_before_clear"] = governor.daemon_failure
+            observed_during_clear["lock_held"] = governor._health_state_lock.locked()
+            orig_clear()
+            clear_started.set()
+
+        governor.daemon_ready_event.clear = spy_clear
+
+        def run_check_health():
+            clear_started.wait(timeout=2)
+            try:
+                governor.check_health()
+                thread_outcome["result"] = "returned"
+            except Exception as exc:
+                thread_outcome["exc"] = exc
+
+        t = threading.Thread(target=run_check_health)
+        t.start()
+        try:
+            await self._wait_for_monitor_exit(governor)
+            t.join(timeout=2)
+        finally:
+            clear_started.set()
+            t.join(timeout=1)
+
+        assert isinstance(observed_during_clear.get("failure_before_clear"), TestCaseFailure)
+        assert observed_during_clear.get("lock_held") is True
+        assert isinstance(thread_outcome.get("exc"), TestCaseFailure)
+
 
 class TestGovernorHealthCheck:
     """check_health() must tolerate a transiently slow daemon."""

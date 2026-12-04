@@ -61,6 +61,7 @@ class MultipassdGovernor:
         self.controller = controller
         self.daemon_ready_event = threading.Event()
         self.daemon_stopped_event = threading.Event()
+        self._health_state_lock = threading.Lock()
         self._lifecycle_lock = asyncio.Lock()
         self._start_in_progress = False
         self.monitor_task = None
@@ -179,10 +180,12 @@ class MultipassdGovernor:
                 and not self.graceful_exit_initiated
                 and daemon_exit_code == multipassd_settings_changed_code
             )
-            self._reset_state()
             if failure is not None:
                 logging.error(f"multipassd-governor :: daemon failed: {failure}")
-                self.daemon_failure = failure
+            with self._health_state_lock:
+                if failure is not None:
+                    self.daemon_failure = failure
+                self._reset_state()
             if needs_restarting:
                 logging.debug("multipassd-governor :: daemon auto-restarting")
                 self.asyncio_loop.run_fn(
@@ -290,10 +293,11 @@ class MultipassdGovernor:
                     returncode=12,
                 )
 
-            self.monitor_task = monitor_task
-            self.daemon_failure = None
-            self.daemon_stopped_event.clear()
-            self.daemon_ready_event.set()
+            with self._health_state_lock:
+                self.monitor_task = monitor_task
+                self.daemon_failure = None
+                self.daemon_stopped_event.clear()
+                self.daemon_ready_event.set()
 
     async def stop_async(self):
         """Stop the multipassd daemon"""
@@ -306,7 +310,8 @@ class MultipassdGovernor:
             # lock. The locked stop below is idempotent and finishes the job.
             logging.debug("multipassd-governor :: stop pre-empting a pending start")
             self.graceful_exit_initiated = True
-            self.daemon_ready_event.clear()
+            with self._health_state_lock:
+                self.daemon_ready_event.clear()
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.controller.stop(), timeout=30)
         async with self._lifecycle_lock:
@@ -314,7 +319,8 @@ class MultipassdGovernor:
 
     async def _stop_locked(self):
         self.graceful_exit_initiated = True
-        self.daemon_ready_event.clear()
+        with self._health_state_lock:
+            self.daemon_ready_event.clear()
         try:
             await asyncio.wait_for(self.controller.stop(), timeout=30)
         except asyncio.TimeoutError:
@@ -370,11 +376,13 @@ class MultipassdGovernor:
         `retry_delay` seconds in between, and aborts the session if it never
         responds.
         """
-        failure = self.daemon_failure
+        with self._health_state_lock:
+            failure = self.daemon_failure
+            ready = self.daemon_ready_event.is_set()
         if failure is not None:
             raise type(failure)(*failure.args) from failure
 
-        if not self.daemon_ready_event.is_set():
+        if not ready:
             return
 
         @retry(retries=max(0, attempts - 1), delay=retry_delay)
