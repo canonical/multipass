@@ -290,3 +290,115 @@ TEST_F(TestQemuVMProcessSpec, apparmorProfileLetsBridgeHelperRunOutsideSnap)
 
     EXPECT_THAT(spec.apparmor_profile().toStdString(), HasSubstr(" /bin/bridge_helper"));
 }
+
+TEST_F(TestQemuVMProcessSpec, gpuDisabledByDefault)
+{
+    EXPECT_FALSE(desc.gpu);
+
+    mp::QemuVMProcessSpec spec(desc, platform_args, mount_args, std::nullopt);
+    const auto args = spec.arguments();
+
+    EXPECT_TRUE(args.contains("-nographic"));
+    EXPECT_FALSE(args.contains("-vga"));
+    EXPECT_FALSE(args.contains("-display"));
+    EXPECT_THAT(spec.apparmor_profile().toStdString(), Not(HasSubstr("/dev/dri")));
+}
+
+#if defined MULTIPASS_PLATFORM_LINUX
+TEST_F(TestQemuVMProcessSpec, gpuArgumentsReplaceNographic)
+{
+    mpt::SetEnvScope e("MP_RENDER_NODE", "/dev/dri/renderD129");
+    auto gpu_desc = desc;
+    gpu_desc.gpu = true;
+
+    mp::QemuVMProcessSpec spec(gpu_desc, platform_args, mount_args, std::nullopt);
+    const auto args = spec.arguments();
+
+    EXPECT_FALSE(args.contains("-nographic"));
+    EXPECT_TRUE(args.join(' ').contains(
+        "-vga none -parallel none -device virtio-gpu-gl-pci,hostmem=4G,blob=true,venus=true "
+        "-display egl-headless,rendernode=/dev/dri/renderD129"));
+    // QMP on stdio and the serial null chardev are preserved
+    EXPECT_TRUE(args.join(' ').contains("-qmp stdio -chardev null,id=char0 -serial chardev:char0 "
+                                        "-vga none"));
+    EXPECT_TRUE(args.join(' ').contains("-cdrom /path/to/cloud_init.iso"));
+}
+
+TEST_F(TestQemuVMProcessSpec, gpuRejectsNonRenderNodeOverride)
+{
+    mpt::SetEnvScope e("MP_RENDER_NODE", "/dev/dri/card0");
+    auto gpu_desc = desc;
+    gpu_desc.gpu = true;
+
+    mp::QemuVMProcessSpec spec(gpu_desc, platform_args, mount_args, std::nullopt);
+
+    EXPECT_THROW(spec.arguments(), std::runtime_error);
+    EXPECT_THROW(spec.apparmor_profile(), std::runtime_error);
+}
+
+TEST_F(TestQemuVMProcessSpec, gpuApparmorProfileGrantsOnlySelectedRenderNode)
+{
+    mpt::SetEnvScope e("MP_RENDER_NODE", "/dev/dri/renderD129");
+    auto gpu_desc = desc;
+    gpu_desc.gpu = true;
+
+    mp::QemuVMProcessSpec spec(gpu_desc, platform_args, mount_args, std::nullopt);
+    const auto profile = spec.apparmor_profile().toStdString();
+
+    EXPECT_THAT(profile, HasSubstr("/dev/dri/renderD129 rw,"));
+    EXPECT_THAT(profile, HasSubstr("virgl_render_server ix,"));
+    EXPECT_THAT(profile, HasSubstr("/{etc,usr/share}/glvnd/egl_vendor.d/{,*} r,"));
+    EXPECT_THAT(profile, HasSubstr("revision,config,uevent} r,"));
+    EXPECT_THAT(profile, Not(HasSubstr("renderD128")));
+}
+
+TEST_F(TestQemuVMProcessSpec, resumeKeepsGpuArgumentsWhenGpuEnabled)
+{
+    auto gpu_desc = desc;
+    gpu_desc.gpu = true;
+    const mp::QemuVMProcessSpec::ResumeData resume_data{
+        "suspend_tag",
+        "machine_type",
+        {"-device", "virtio-gpu-gl-pci,hostmem=4G,blob=true,venus=true"}};
+
+    mp::QemuVMProcessSpec spec(gpu_desc, platform_args, mount_args, resume_data);
+
+    EXPECT_TRUE(spec.arguments().contains("virtio-gpu-gl-pci,hostmem=4G,blob=true,venus=true"));
+}
+
+TEST_F(TestQemuVMProcessSpec, resumeRefusesToAddGpu)
+{
+    auto gpu_desc = desc;
+    gpu_desc.gpu = true;
+    const mp::QemuVMProcessSpec::ResumeData resume_data{"suspend_tag",
+                                                       "machine_type",
+                                                       {"-one"}};
+
+    mp::QemuVMProcessSpec spec(gpu_desc, platform_args, mount_args, resume_data);
+
+    EXPECT_THROW(spec.arguments(), std::runtime_error);
+}
+
+TEST_F(TestQemuVMProcessSpec, resumeRefusesToDropGpu)
+{
+    const mp::QemuVMProcessSpec::ResumeData resume_data{
+        "suspend_tag",
+        "machine_type",
+        {"-device", "virtio-gpu-gl-pci,hostmem=4G,blob=true,venus=true"}};
+
+    mp::QemuVMProcessSpec spec(desc, platform_args, mount_args, resume_data);
+
+    EXPECT_THROW(spec.arguments(), std::runtime_error);
+}
+#else
+TEST_F(TestQemuVMProcessSpec, gpuIsInertOutsideLinux)
+{
+    auto gpu_desc = desc;
+    gpu_desc.gpu = true;
+
+    mp::QemuVMProcessSpec spec(gpu_desc, platform_args, mount_args, std::nullopt);
+
+    EXPECT_TRUE(spec.arguments().contains("-nographic"));
+    EXPECT_FALSE(spec.arguments().contains("-display"));
+}
+#endif

@@ -14,4 +14,17 @@ fi
 
 export MULTIPASS_VM_DRIVER
 
-exec "$SNAP/bin/multipassd" --verbosity debug --logger platform "${@}"
+set -- "$SNAP/bin/multipassd" --verbosity debug --logger platform "${@}"
+
+# Opt-in headless GPU (--gpu): the content mount is only populated while gpu-2404 is connected,
+# so the daemon keeps working without it. When present, mesa-2404's libraries (libgbm, libEGL,
+# libvulkan, libdrm and the drivers) must take precedence over the copies staged for QEMU, and its
+# wrapper sets the EGL/GBM/Vulkan/drirc/amdgpu.ids search paths inherited by QEMU and the render server.
+gpu_wrapper="$SNAP/gpu-2404/bin/gpu-2404-provider-wrapper"
+if [ -x "$gpu_wrapper" ]; then
+    LD_LIBRARY_PATH="$SNAP/gpu-2404/mesa-2404/usr/lib/$ARCH_TRIPLET${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
+    set -- "$gpu_wrapper" "$@"
+fi
+
+exec "$@"

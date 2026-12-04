@@ -1289,6 +1289,26 @@ TEST_F(Client, DISABLE_ON_MACOS(launchCmdCustomImageHttpOk))
     EXPECT_THAT(send_command({"launch", "http://foo"}), Eq(mp::ReturnCode::Ok));
 }
 
+TEST_F(Client, launchCmdWithGpuSetsGpuEnabled)
+{
+    const auto request_matcher = Property(&mp::LaunchRequest::gpu_enabled, IsTrue());
+    EXPECT_CALL(mock_daemon, launch)
+        .WillOnce(
+            WithArg<1>(
+                check_request_and_return<mp::LaunchReply, mp::LaunchRequest>(request_matcher, ok)));
+    EXPECT_THAT(send_command({"launch", "--gpu"}), Eq(mp::ReturnCode::Ok));
+}
+
+TEST_F(Client, launchCmdWithoutGpuLeavesGpuDisabled)
+{
+    const auto request_matcher = Property(&mp::LaunchRequest::gpu_enabled, IsFalse());
+    EXPECT_CALL(mock_daemon, launch)
+        .WillOnce(
+            WithArg<1>(
+                check_request_and_return<mp::LaunchReply, mp::LaunchRequest>(request_matcher, ok)));
+    EXPECT_THAT(send_command({"launch"}), Eq(mp::ReturnCode::Ok));
+}
+
 TEST_F(Client, launchCmdWithZoneOk)
 {
     mp::ZonesReply zones_reply{};

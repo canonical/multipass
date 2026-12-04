@@ -46,6 +46,10 @@ void mp::tag_invoke(const boost::json::value_from_tag&,
         {"clone_count", specs.clone_count},
         {"zone", specs.zone},
     };
+
+    // Only written when enabled, so records of VMs without a GPU are unchanged.
+    if (specs.gpu)
+        json.as_object()["gpu"] = true;
 }
 
 mp::VMSpecs mp::tag_invoke(const boost::json::value_to_tag<mp::VMSpecs>&,
@@ -89,5 +93,6 @@ mp::VMSpecs mp::tag_invoke(const boost::json::value_to_tag<mp::VMSpecs>&,
         .metadata = metadata,
         .clone_count = lookup_or<int>(json, "clone_count", 0),
         .zone = lookup_or<std::string>(json, "zone", az_manager.get_default_zone_name()),
+        .gpu = mp::lookup_or<bool>(json, "gpu", false),
     };
 }

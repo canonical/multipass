@@ -79,6 +79,7 @@ message LaunchRequest {
     int32 timeout = 14;
     string password = 15;
     string zone = 16;
+    bool gpu_enabled = 17;
 }
 
 message ReadinessError {

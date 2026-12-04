@@ -25,11 +25,72 @@
 #include <shared/linux/backend_utils.h>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QRegularExpression>
+
+#include <algorithm>
+#include <stdexcept>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
 namespace mpu = multipass::utils;
+
+namespace
+{
+#if defined MULTIPASS_PLATFORM_LINUX
+constexpr auto render_node_env_var = "MP_RENDER_NODE";
+const QRegularExpression render_node_regex{QStringLiteral("^/dev/dri/renderD[0-9]+$")};
+
+// The host render node handed to QEMU's egl-headless display: an explicit MP_RENDER_NODE override
+// or else the lowest-numbered /dev/dri/renderD*. Restricted to render nodes, as the value is also
+// interpolated into the AppArmor profile.
+QString select_render_node(const std::string& vm_name)
+{
+    QString node;
+    if (const auto override_node = qEnvironmentVariable(render_node_env_var);
+        !override_node.isEmpty())
+    {
+        node = override_node;
+    }
+    else
+    {
+        const auto nodes = QDir{"/dev/dri"}.entryList({"renderD*"},
+                                                       QDir::System | QDir::Files,
+                                                       QDir::Name);
+        if (!nodes.isEmpty())
+            node = QDir{"/dev/dri"}.filePath(nodes.first());
+    }
+
+    if (node.isEmpty())
+        throw std::runtime_error{"GPU requested but no host render node (/dev/dri/renderD*) found"};
+    if (!render_node_regex.match(node).hasMatch())
+        throw std::runtime_error{fmt::format("GPU requested but '{}' is not a render node "
+                                             "(expected /dev/dri/renderD<N>)",
+                                             node)};
+
+    mpl::info(vm_name, "using host render node '{}' for GPU", node);
+    return node;
+}
+
+bool has_gpu_device(const QStringList& args)
+{
+    return std::any_of(args.cbegin(), args.cend(), [](const QString& arg) {
+        return arg.startsWith("virtio-gpu-gl-pci");
+    });
+}
+#endif
+
+bool gpu_enabled(const mp::VirtualMachineDescription& desc)
+{
+#if defined MULTIPASS_PLATFORM_LINUX
+    return desc.gpu;
+#else
+    if (desc.gpu)
+        mpl::warn(desc.vm_name, "GPU requested but only supported on Linux; ignoring");
+    return false;
+#endif
+}
+} // namespace
 
 mp::QemuVMProcessSpec::QemuVMProcessSpec(const mp::VirtualMachineDescription& desc,
                                          const QStringList& platform_args,
@@ -45,6 +106,14 @@ QStringList mp::QemuVMProcessSpec::arguments() const
     if (resume_data)
     {
         args = resume_data->arguments;
+
+#if defined MULTIPASS_PLATFORM_LINUX
+        // Never silently change the GPU topology of a suspended VM.
+        if (has_gpu_device(args) != desc.gpu)
+            throw std::runtime_error{
+                fmt::format("Cannot resume {}: GPU setting differs from the suspended instance",
+                            desc.vm_name)};
+#endif
 
         // Recorded firmware paths may point to a stale install location (e.g. an old
         // snap revision), so refresh them. VMs suspended by older versions lack -L.
@@ -118,9 +187,28 @@ in `man qemu-system`, under `-m` option; including suffix to avoid relying on de
              // TODO Read and log machine output when verbose
              << "null,id=char0"
              << "-serial"
-             << "chardev:char0"
-             // TODO Add a debugging mode with access to console
-             << "-nographic";
+             << "chardev:char0";
+        if (gpu_enabled(desc))
+        {
+#if defined MULTIPASS_PLATFORM_LINUX
+            // Opt-in headless GPU (Venus) in place of -nographic: no VGA, no default parallel
+            // port, and an EGL headless display on the host render node. -qmp already disables
+            // QEMU's default monitor, and serial stays on the null chardev above.
+            args << "-vga"
+                 << "none"
+                 << "-parallel"
+                 << "none"
+                 << "-device"
+                 << "virtio-gpu-gl-pci,hostmem=4G,blob=true,venus=true"
+                 << "-display"
+                 << QString{"egl-headless,rendernode=%1"}.arg(select_render_node(desc.vm_name));
+#endif
+        }
+        else
+        {
+            // TODO Add a debugging mode with access to console
+            args << "-nographic";
+        }
         // Cloud-init disk
         args << "-cdrom" << desc.cloud_init_iso;
         // To make `/sys/class/dmi/id/product_uuid` present
@@ -222,6 +310,7 @@ profile %1 flags=(attach_disconnected) {
 
   # allow full access just to user-specified mount directories on the host
   %8
+  %9
 }
     )END");
 
@@ -230,6 +319,7 @@ profile %1 flags=(attach_disconnected) {
     QString signal_peer; // who can send kill signal to qemu
     QString firmware;    // location of bootloader firmware needed by qemu
     QString mount_dirs;  // directories on host that are mounted
+    QString gpu_rules;   // extra rules for instances with a GPU; empty otherwise
 
     for (const auto& [_, mount_data] : mount_args)
     {
@@ -250,6 +340,31 @@ profile %1 flags=(attach_disconnected) {
         signal_peer = "unconfined";
     }
 
+    // root_dir is set in the try above; rebuild gpu_rules now that we know the location.
+#if defined MULTIPASS_PLATFORM_LINUX
+    if (desc.gpu)
+    {
+        gpu_rules = QString{R"END(# headless GPU (Venus via virglrenderer)
+  /dev/dri/ r,
+  %1 rw,
+  /sys/dev/char/ r,
+  /sys/devices/pci[0-9]*/**/{vendor,device,subsystem_vendor,subsystem_device,revision,config,uevent} r,
+  /usr/share/libdrm/amdgpu.ids r,
+  /{etc,usr/share}/glvnd/egl_vendor.d/{,*} r,
+  /usr/share/egl/egl_external_platform.d/{,*} r,
+  /sys/devices/pci[0-9]*/**/drm/** r,
+  /run/udev/data/c226:* r,
+  /{etc,usr/share}/vulkan/{,**} r,
+  /{etc,usr/share}/drirc.d/{,**} r,
+  /etc/drirc r,
+  /dev/shm/{,**} rw,
+  %2/{,usr/}{libexec,lib/@{multiarch}}/virgl_render_server ix,
+  %2/gpu-2404/** rm,
+  %2/usr/share/vulkan/{,**} r,)END"}
+                        .arg(select_render_node(desc.vm_name), root_dir);
+    }
+#endif
+
     return profile_template.arg(apparmor_profile_name(),
                                 signal_peer,
                                 firmware,
@@ -257,7 +372,8 @@ profile %1 flags=(attach_disconnected) {
                                 program(),
                                 QString::fromStdString(desc.image.image_path),
                                 desc.cloud_init_iso,
-                                mount_dirs);
+                                mount_dirs,
+                                gpu_rules);
 }
 
 QString mp::QemuVMProcessSpec::identifier() const

@@ -223,6 +223,10 @@ mp::ParseCode cmd::Launch::parse_args(mp::ArgParser* parser)
         "spec");
     QCommandLineOption bridgedOption("bridged", "Adds one `--network bridged` network.");
     QCommandLineOption zoneOption("zone", "The zone in which to launch the instance.", "zone");
+    QCommandLineOption gpuOption(
+        {"gpu", "gpus"},
+        "Give the instance a headless virtual GPU (virtio-gpu Venus/Vulkan) backed by the host GPU. "
+        "Linux QEMU only.");
     QCommandLineOption mountOption(
         "mount",
         QStringLiteral("Mount a local directory inside the instance. If <target> is omitted, the "
@@ -240,6 +244,7 @@ mp::ParseCode cmd::Launch::parse_args(mp::ArgParser* parser)
         networkOption,
         bridgedOption,
         zoneOption,
+        gpuOption,
         mountOption,
     });
 
@@ -439,6 +444,9 @@ mp::ParseCode cmd::Launch::parse_args(mp::ArgParser* parser)
         cerr << "error: " << e.what() << "\n";
         return ParseCode::CommandLineError;
     }
+
+    if (parser->isSet(gpuOption))
+        request.set_gpu_enabled(true);
 
     request.set_time_zone(QTimeZone::systemTimeZoneId().toStdString());
     request.set_verbosity_level(parser->verbosityLevel());

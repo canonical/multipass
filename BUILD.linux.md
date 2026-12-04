@@ -20,6 +20,28 @@ DEBEMAIL="you@example.com" DEBFULLNAME="Your Name" mk-build-deps -s sudo -i
 To make this persistent, add `DEBEMAIL` and `DEBFULLNAME` to your shell profile
 or `~/.devscripts`.
 
+The bundled QEMU is built with headless GPU support (virtio-gpu-gl, Venus and
+egl-headless), which links against the system's virglrenderer (>= 1.0.0), epoxy
+and gbm. `mk-build-deps` installs them; to install them on their own, run:
+
+```
+sudo apt install libvirglrenderer-dev libepoxy-dev libgbm-dev
+```
+
+To check that they are found (the QEMU vcpkg port fails early if any is missing):
+
+```
+for p in virglrenderer gbm epoxy; do pkg-config --modversion $p; done
+```
+
+To use the GPU (`multipass launch --gpu`) with a locally built `multipassd`, the
+host also needs Venus's render-server helper at runtime. No build dependency pulls it
+in. The snap bundles its own.
+
+```
+sudo apt install virgl-server
+```
+
 ### Install the Rust compiler
 
 1. Install the `rustup` snap:
