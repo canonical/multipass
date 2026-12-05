@@ -7,6 +7,7 @@ void main() {
 
   Widget buildDropdown({
     String? label,
+    String? hint,
     String? value = 'a',
     ValueChanged<String?>? onChanged,
     Map<String, String> items = defaultItems,
@@ -19,6 +20,7 @@ void main() {
         body: Center(
           child: Dropdown<String>(
             label: label,
+            hint: hint,
             value: value,
             onChanged: onChanged ?? (_) {},
             items: items,
@@ -97,5 +99,18 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(Text), findsNothing);
+  });
+
+  testWidgets('shows an italic hint when no value is selected', (tester) async {
+    await tester.pumpWidget(buildDropdown(value: null, hint: 'Pick one'));
+
+    final text = tester.widget<Text>(find.text('Pick one'));
+    expect(text.style?.fontStyle, FontStyle.italic);
+  });
+
+  testWidgets('hides the hint once a value is selected', (tester) async {
+    await tester.pumpWidget(buildDropdown(value: 'a', hint: 'Pick one'));
+
+    expect(find.text('Pick one'), findsNothing);
   });
 }
