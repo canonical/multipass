@@ -17,21 +17,26 @@
 
 #pragma once
 
+#include <multipass/sshfs_mount/sftp_client_steward.h>
+
 namespace multipass
 {
+
 /**
- * A server-side SFTP session.
+ * An SftpClientSteward that discovers what sshfs is available and how it should be run
  */
-class SftpSession
+class SshfsClientSteward final : public SftpClientSteward
 {
 public:
-    virtual ~SftpSession() = default;
+    std::string compose_client_command(SSHSession& session,
+                                       const std::string& source,
+                                       const std::string& target) const override;
 
-    // No copies
-    SftpSession(const SftpSession&) = delete;
-    SftpSession& operator=(const SftpSession&) = delete;
-
-protected:
-    SftpSession() = default;
+    /**
+     * @copydoc SftpClientSteward::clean_up_after_client
+     *
+     * This implementation unmounts stale mounts that may have been left over by the sshfs client.
+     */
+    void clean_up_after_client(SSHSession& session, const std::string& source) const override;
 };
 } // namespace multipass
