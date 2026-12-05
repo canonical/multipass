@@ -129,11 +129,12 @@ void QemuMountHandler::activate_impl(ServerVariant, std::chrono::milliseconds)
         mpu::set_owner_for(*session, leading, missing, default_uid, default_gid);
     }
 
-    MP_UTILS.run_in_ssh_session(
-        *session,
-        fmt::format("sudo mount -t 9p {} {} -o trans=virtio,version=9p2000.L,msize=536870912",
-                    tag,
-                    target));
+    // a mount that could not be stopped (busy) is still there, don't stack another on top of it
+    MP_UTILS.run_in_ssh_session(*session,
+                                fmt::format("mountpoint -q {1} || sudo mount -t 9p {0} {1} -o "
+                                            "trans=virtio,version=9p2000.L,msize=536870912",
+                                            tag,
+                                            target));
 }
 
 void QemuMountHandler::deactivate_impl(bool force)
