@@ -40,7 +40,7 @@ public:
     using ssh_channel_callbacks = ssh_channel_callbacks_struct*;
     using ssh_session = ssh_session_struct*;
 
-    PlainSSHProcess(ssh_session_struct& raw_session,
+    PlainSSHProcess(ssh_session raw_session, // non-null
                     const std::string& cmd,
                     std::unique_lock<std::mutex> session_lock);
 
