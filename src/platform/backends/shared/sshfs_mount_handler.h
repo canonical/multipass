@@ -33,6 +33,7 @@ public:
                       VMMount mount_spec);
     ~SSHFSMountHandler() override;
 
+    bool is_active() override;
     void activate_impl(ServerVariant server, std::chrono::milliseconds timeout) override;
     void deactivate_impl(bool force) override;
 
