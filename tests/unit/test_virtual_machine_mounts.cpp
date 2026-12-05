@@ -99,13 +99,32 @@ struct VirtualMachineMounts : public Test
     mp::VirtualMachineMounts mounts{"vm", make_handler.AsStdFunction(), report.AsStdFunction()};
 };
 
-TEST_F(VirtualMachineMounts, loadReportsOnlyWhenMountsAreDropped)
+TEST_F(VirtualMachineMounts, loadKeepsFailedMountsRecordsErrorAndRetriesOnActivate)
 {
-    expect_handler("/good", native);
+    auto* good = expect_handler("/good", native);
     EXPECT_CALL(make_handler, Call("/bad", _)).WillOnce(Throw(std::runtime_error{"no source"}));
-    EXPECT_CALL(report, Call(MountMap{{"/good", native}}));
 
     mounts.load({{"/good", native}, {"/bad", native}});
+    EXPECT_EQ(mounts.specs(), (MountMap{{"/good", native}, {"/bad", native}}));
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "no source")));
+
+    auto* recovered = expect_handler("/bad", native);
+    EXPECT_CALL(*good, activate_impl);
+    EXPECT_CALL(*recovered, activate_impl);
+    EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+}
+
+TEST_F(VirtualMachineMounts, removeWorksOnFailedToLoadMount)
+{
+    EXPECT_CALL(make_handler, Call("/bad", _)).WillOnce(Throw(std::runtime_error{"no source"}));
+    mounts.load({{"/bad", native}});
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "no source")));
+
+    EXPECT_CALL(report, Call(MountMap{}));
+    mounts.remove("/bad");
+    EXPECT_TRUE(mounts.empty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
 }
 
 TEST_F(VirtualMachineMounts, loadDoesNotReportWhenAllMountsLoad)
@@ -274,26 +293,71 @@ TEST_F(VirtualMachineMounts, removeAllReturnsFailuresAndReportsOnce)
     EXPECT_TRUE(mounts.empty());
 }
 
-TEST_F(VirtualMachineMounts, activateAllPrunesFailuresAndReports)
+TEST_F(VirtualMachineMounts, activateAllKeepsFailedMountsAndRetriesOnNextActivate)
 {
     auto logger_scope = mpt::MockLogger::inject(mpl::Level::warning);
     logger_scope.mock_logger->screen_logs(mpl::Level::warning);
     logger_scope.mock_logger->expect_log(mpl::Level::warning,
-                                         R"(Removing mount "/bad" from 'vm': boom)");
+                                         R"(Failed to activate mount "/bad" in 'vm': boom)");
 
     auto* bad = add_inactive("/bad", native);
     auto* good = add_inactive("/good", native);
     EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"boom"}));
     EXPECT_CALL(*good, activate_impl);
-    EXPECT_CALL(report, Call(MountMap{{"/good", native}}));
 
     const auto result = mounts.activate_all(server);
 
-    EXPECT_THAT(result.pruned, ElementsAre(Pair("/bad", "boom")));
+    EXPECT_THAT(result.failed, ElementsAre(Pair("/bad", "boom")));
     EXPECT_FALSE(result.sshfs_missing);
+    EXPECT_EQ(mounts.specs(), (MountMap{{"/bad", native}, {"/good", native}}));
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "boom")));
+
+    EXPECT_CALL(*bad, activate_impl);
+    EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
 }
 
-TEST_F(VirtualMachineMounts, activateAllStopsAtSshfsMissingWithoutPruning)
+TEST_F(VirtualMachineMounts, mountErrorClearedOnStopAndRemove)
+{
+    auto* bad = add_inactive("/bad", native);
+    EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"boom"}));
+    mounts.activate_all(server);
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "boom")));
+
+    mounts.stop_all();
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+
+    EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"boom again"}));
+    mounts.activate_all(server);
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "boom again")));
+
+    EXPECT_CALL(report, Call(MountMap{}));
+    mounts.remove("/bad");
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+}
+
+TEST_F(VirtualMachineMounts, activateAllFailsWhenSourceRemovedAfterAddAndRecoversWhenRestored)
+{
+    const auto dir = source_dir.path().toStdString() + "/ephemeral";
+    ASSERT_TRUE(QDir{}.mkpath(QString::fromStdString(dir)));
+    const mp::VMMount ephemeral{dir, {}, {}, mp::VMMount::MountType::Native};
+
+    auto* handler = add_inactive("/ephemeral", ephemeral);
+    EXPECT_CALL(*handler, activate_impl).Times(0);
+    ASSERT_TRUE(QDir{QString::fromStdString(dir)}.removeRecursively());
+
+    const auto failed = mounts.activate_all(server);
+    EXPECT_THAT(failed.failed, ElementsAre(Pair("/ephemeral", HasSubstr("does not exist"))));
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/ephemeral", HasSubstr("does not exist"))));
+    EXPECT_EQ(mounts.specs(), (MountMap{{"/ephemeral", ephemeral}}));
+
+    ASSERT_TRUE(QDir{}.mkpath(QString::fromStdString(dir)));
+    EXPECT_CALL(*handler, activate_impl);
+    EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+}
+
+TEST_F(VirtualMachineMounts, activateAllStopsAtSshfsMissing)
 {
     auto logger_scope = mpt::MockLogger::inject(mpl::Level::warning);
     logger_scope.mock_logger->screen_logs(mpl::Level::warning);
@@ -307,7 +371,7 @@ TEST_F(VirtualMachineMounts, activateAllStopsAtSshfsMissingWithoutPruning)
     const auto result = mounts.activate_all(server);
 
     EXPECT_TRUE(result.sshfs_missing);
-    EXPECT_THAT(result.pruned, IsEmpty());
+    EXPECT_THAT(result.failed, IsEmpty());
     EXPECT_EQ(mounts.specs(), (MountMap{{"/t", classic}}));
 }
 
@@ -325,55 +389,6 @@ TEST_F(VirtualMachineMounts, replaceDestroysOldHandlersBeforeCreatingReplacement
 
     mounts.replace(restored);
     EXPECT_EQ(mounts.specs(), restored);
-}
-
-TEST_F(VirtualMachineMounts, replaceWaitsForInFlightActivateAllAndRecreatesPrunedMount)
-{
-    auto* first = add_inactive("/first", native);
-    auto* second = add_inactive("/second", native);
-    std::atomic<bool> failed_one{false};
-    std::promise<std::string> failed_target;
-    mp::Signal blocking, release;
-
-    auto on_activate = [&](const std::string& target) {
-        if (!failed_one.exchange(true))
-        {
-            failed_target.set_value(target);
-            throw std::runtime_error{"boom"};
-        }
-        blocking.signal();
-        release.wait();
-    };
-    EXPECT_CALL(*first, activate_impl).WillOnce([&](auto&&...) { on_activate("/first"); });
-    EXPECT_CALL(*second, activate_impl).WillOnce([&](auto&&...) { on_activate("/second"); });
-
-    auto activation = std::async(std::launch::async, [&] { return mounts.activate_all(server); });
-    blocking.wait();
-    const auto failed = failed_target.get_future().get();
-    const auto kept = failed == "/first" ? "/second" : "/first";
-
-    // specs() stays non-blocking while activate_all is in flight and reflects the last report
-    EXPECT_EQ(mounts.specs(), (MountMap{{"/first", native}, {"/second", native}}));
-
-    const MountMap restored{{"/first", native}, {"/second", native}};
-    auto* recreated = expect_handler(failed, native);
-    {
-        InSequence seq;
-        EXPECT_CALL(report, Call(MountMap{{kept, native}}));
-        EXPECT_CALL(report, Call(restored));
-    }
-
-    auto replacing = std::async(std::launch::async, [&] { mounts.replace(restored); });
-    EXPECT_EQ(replacing.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
-
-    release.signal();
-    const auto result = activation.get();
-    replacing.get();
-    EXPECT_THAT(result.pruned, ElementsAre(Pair(failed, "boom")));
-    EXPECT_EQ(mounts.specs(), restored);
-
-    EXPECT_CALL(*recreated, activate_impl);
-    EXPECT_THAT(mounts.activate_all(server).pruned, IsEmpty());
 }
 
 TEST_F(VirtualMachineMounts, replaceKeepsUnchangedAndReplacesChangedMounts)

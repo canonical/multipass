@@ -116,7 +116,7 @@ struct QemuMountHandlerTest : public ::Test
     QemuMountHandlerTest()
     {
         EXPECT_CALL(mock_file_ops, status)
-            .WillOnce(
+            .WillRepeatedly(
                 Return(mp::fs::file_status{mp::fs::file_type::directory, mp::fs::perms::all}));
         EXPECT_CALL(vm, modifiable_mount_args).WillOnce(ReturnRef(mount_args));
         // let other commands through when tests expect specific ones (e.g. mount records)
@@ -237,8 +237,6 @@ TEST_F(QemuMountHandlerTest, replacingMountPreservesReplacementArguments)
         [](const auto&) {}};
     mounts.load({{default_target, mount}});
 
-    EXPECT_CALL(mock_file_ops, status)
-        .WillOnce(Return(mp::fs::file_status{mp::fs::file_type::directory, mp::fs::perms::all}));
     EXPECT_CALL(vm, modifiable_mount_args).WillOnce(ReturnRef(mount_args));
     EXPECT_CALL(mock_file_ops, weakly_canonical).WillOnce(Return(mp::fs::path{"new-source"}));
     const mp::VMMount replacement{"new-source",

@@ -188,6 +188,8 @@ YAML::Node generate_instance_details(const mp::DetailedInfoItem& item)
         }
 
         mount_node["source_path"] = mount.source_path();
+        if (!mount.error().empty())
+            mount_node["error"] = mount.error();
         mounts[mount.target_path()] = mount_node;
     }
     instance_node["mounts"] = mounts;

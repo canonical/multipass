@@ -77,6 +77,7 @@ protected:
     std::mutex active_mutex;
 
 private:
+    void validate_source_path() const;
     // Records are best-effort: an unreachable instance only warrants a warning
     void update_record(void (GuestMountRecord::*update)(VirtualMachine&) const,
                        std::string_view action) const;

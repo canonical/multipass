@@ -153,10 +153,13 @@ boost::json::object generate_instance_details(const mp::DetailedInfoItem& item)
                 mount_gids.emplace_back(fmt::format("{}:{}", host_gid, instance_gid));
         }
 
-        mounts.emplace(mount.target_path(),
-                       boost::json::object{{"uid_mappings", std::move(mount_uids)},
-                                           {"gid_mappings", std::move(mount_gids)},
-                                           {"source_path", mount.source_path()}});
+        boost::json::object mount_obj{{"uid_mappings", std::move(mount_uids)},
+                                      {"gid_mappings", std::move(mount_gids)},
+                                      {"source_path", mount.source_path()}};
+        if (!mount.error().empty())
+            mount_obj.emplace("error", mount.error());
+
+        mounts.emplace(mount.target_path(), std::move(mount_obj));
     }
     instance_info.emplace("mounts", std::move(mounts));
 
