@@ -54,6 +54,11 @@ public:
         return {};
     };
     virtual QStringList vm_platform_args(const VirtualMachineDescription& vm_desc) = 0;
+    virtual QStringList update_vm_platform_args(const QStringList& args) const
+    {
+        return args;
+    }
+
     virtual QString get_directory_name() const
     {
         return {};
