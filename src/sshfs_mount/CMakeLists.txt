@@ -14,13 +14,13 @@
 
 set(CMAKE_AUTOMOC ON)
 function(add_sshfs_mount_target TARGET_NAME LIBSSH_TARGET)
-  add_definitions(-DWITH_SERVER)
-
   add_library(${TARGET_NAME} STATIC
     sshfs_mount.cpp
     sftp_server.cpp
     # Need to run MOC on these
     sshfs_mount.h)
+
+  target_compile_definitions(${TARGET_NAME} PRIVATE WITH_SERVER)
 
   target_link_libraries(${TARGET_NAME}
     ${LIBSSH_TARGET}
