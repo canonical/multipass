@@ -41,3 +41,4 @@ network-cache/
 
 # Multipass version upgrade tests seed manifest file
 upgrade-manifest.json
+target

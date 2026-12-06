@@ -1,0 +1,38 @@
+name: pbt_studio_flutter
+description: Multipass PBT Studio Flutter desktop frontend backed by flutter_rust_bridge.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  file_selector: ^1.0.3
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  flutter_rust_bridge: 2.11.1
+  window_manager: ^0.5.0
+
+dev_dependencies:
+  flutter_lints: ^5.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fonts/UBUNTU-FONT-LICENCE.txt
+  fonts:
+    - family: Ubuntu
+      fonts:
+        - asset: assets/fonts/Ubuntu-R.ttf
+        - asset: assets/fonts/Ubuntu-B.ttf
+          weight: 700
+        - asset: assets/fonts/Ubuntu-L.ttf
+          weight: 300
+    - family: UbuntuMono
+      fonts:
+        - asset: assets/fonts/UbuntuMono-R.ttf
+        - asset: assets/fonts/UbuntuMono-B.ttf
+          weight: 700

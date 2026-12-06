@@ -1,0 +1,11 @@
+UBUNTU FONT LICENCE Version 1.0
+
+Copyright (C) 2010-2024 Canonical Ltd.
+These font files (Ubuntu-R.ttf, Ubuntu-B.ttf, Ubuntu-L.ttf, UbuntuMono-R.ttf,
+UbuntuMono-B.ttf) are copy-pasted from src/client/gui/assets/ and distributed
+under the Ubuntu Font Licence Version 1.0:
+https://ubuntu.com/legal/font-licence
+
+Permission is granted to use, study, copy, merge, embed, modify, redistribute,
+and sell modified and unmodified copies of the Font Software, subject to the
+terms and conditions of the Ubuntu Font Licence Version 1.0.
