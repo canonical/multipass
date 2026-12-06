@@ -274,12 +274,12 @@ mp::QemuVirtualMachine::~QemuVirtualMachine()
 void mp::QemuVirtualMachine::start()
 {
     initialize_vm_process();
+    update_shutdown_status = true;
 
     if (fetch_state() == State::suspended)
     {
         mpl::info(vm_name, "Resuming from a suspended state");
 
-        update_shutdown_status = true;
         is_starting_from_suspend = true;
         network_deadline = std::chrono::steady_clock::now() + 5s;
     }
@@ -349,12 +349,21 @@ void mp::QemuVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
             mpl::info(vm_name, "Killing process");
             force_shutdown = true;
             lock.unlock();
-            vm_process->kill();
-            if (vm_process != nullptr && !vm_process->wait_for_finished(kill_process_timeout))
+            if (vm_process->running())
             {
-                throw std::runtime_error{fmt::format(
-                    "The QEMU process did not finish within {} milliseconds after being killed",
-                    kill_process_timeout)};
+                vm_process->write(
+                    QByteArray::fromStdString(serialize(qmp_execute_json("quit"))));
+                if (vm_process != nullptr && !vm_process->wait_for_finished(kill_process_timeout))
+                {
+                    vm_process->kill();
+                    if (vm_process != nullptr &&
+                        !vm_process->wait_for_finished(kill_process_timeout))
+                    {
+                        throw std::runtime_error{fmt::format(
+                            "The QEMU process did not finish within {} milliseconds after being killed",
+                            kill_process_timeout)};
+                    }
+                }
             }
         }
         else

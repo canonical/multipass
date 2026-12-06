@@ -1,0 +1,839 @@
+{
+  "schema_version": 1,
+  "model_version": "0.1.0",
+  "config": {
+    "max_instances": 3,
+    "max_running_instances": 2,
+    "pinned_image": "noble",
+    "min_cpus": 1,
+    "max_cpus": 4,
+    "min_memory_mib": 768,
+    "max_memory_mib": 2048,
+    "min_disk_mib": 5120,
+    "max_disk_mib": 10240,
+    "resource_step_mib": 128,
+    "max_snapshots_per_vm": 3,
+    "enable_multi_target": true,
+    "supports_suspend": true,
+    "supports_snapshots": true,
+    "include_idempotent": true,
+    "include_negative": true
+  },
+  "generation": {
+    "seed": 104,
+    "generator_version": "3",
+    "strategy": "coverage",
+    "requested_steps": 20,
+    "weights": {
+      "valid": 75,
+      "idempotent": 10,
+      "negative": 15
+    }
+  },
+  "environment": {
+    "adapter_kind": "multipass-cli",
+    "multipass_client_version": "1.18.0-dev.1236+g05bce594",
+    "multipassd_version": "1.18.0-dev.1236+g05bce594",
+    "backend_driver": "qemu",
+    "pinned_image": "noble",
+    "simulator_fault": null,
+    "command_timeout_ms": 180000,
+    "ssh_stabilization_ms": 5000,
+    "max_output_bytes": 16777216
+  },
+  "actions": [
+    {
+      "Suspend": {
+        "targets": "All"
+      }
+    },
+    {
+      "Clone": {
+        "source": "pbt-vqfwgq7v",
+        "name": null
+      }
+    },
+    {
+      "Start": {
+        "targets": {
+          "Names": [
+            "pbt-yxem0j2g"
+          ]
+        }
+      }
+    },
+    {
+      "Launch": {
+        "vm": "pbt-pkyqrxe0",
+        "spec": {
+          "cpus": 4,
+          "memory_mib": 1024,
+          "disk_mib": 10112
+        }
+      }
+    },
+    {
+      "DeleteInstances": {
+        "targets": "All",
+        "force": true
+      }
+    },
+    {
+      "Launch": {
+        "vm": "pbt-7c5pj3ho",
+        "spec": {
+          "cpus": 2,
+          "memory_mib": 768,
+          "disk_mib": 6784
+        }
+      }
+    },
+    {
+      "Snapshot": {
+        "vm": "pbt-7c5pj3ho",
+        "name": null,
+        "comment": "note-bb0i",
+        "restart": true
+      }
+    },
+    {
+      "Restart": {
+        "targets": {
+          "Names": [
+            "pbt-7c5pj3ho"
+          ]
+        },
+        "running_only": false
+      }
+    },
+    {
+      "Restart": {
+        "targets": "All",
+        "running_only": true
+      }
+    },
+    {
+      "DeleteInstances": {
+        "targets": {
+          "Names": [
+            "pbt-7c5pj3ho"
+          ]
+        },
+        "force": true
+      }
+    },
+    {
+      "Launch": {
+        "vm": "pbt-abkdbald",
+        "spec": {
+          "cpus": 3,
+          "memory_mib": 1152,
+          "disk_mib": 9856
+        }
+      }
+    },
+    {
+      "Snapshot": {
+        "vm": "pbt-y39ipy4l",
+        "name": null,
+        "comment": null,
+        "restart": false
+      }
+    },
+    {
+      "Snapshot": {
+        "vm": "pbt-abkdbald",
+        "name": null,
+        "comment": "note-sn3l",
+        "restart": true
+      }
+    },
+    {
+      "Suspend": {
+        "targets": {
+          "Names": [
+            "pbt-abkdbald"
+          ]
+        }
+      }
+    },
+    {
+      "Snapshot": {
+        "vm": "pbt-abkdbald",
+        "name": null,
+        "comment": null,
+        "restart": true
+      }
+    },
+    {
+      "Start": {
+        "targets": "All"
+      }
+    },
+    {
+      "Stop": {
+        "targets": "All",
+        "force": false
+      }
+    },
+    {
+      "Restore": {
+        "vm": "pbt-abkdbald",
+        "snapshot": "snapshot1",
+        "destructive": true
+      }
+    },
+    {
+      "Restart": {
+        "targets": {
+          "Names": [
+            "pbt-abkdbald"
+          ]
+        },
+        "running_only": false
+      }
+    },
+    {
+      "Stop": {
+        "targets": {
+          "Names": [
+            "pbt-abkdbald"
+          ]
+        },
+        "force": true
+      }
+    }
+  ],
+  "status": "InfrastructureError",
+  "setup_error": null,
+  "failing_step": 7,
+  "failure_signature": {
+    "kind": {
+      "AdapterInfrastructure": {
+        "phase": "StepObservation",
+        "error_kind": "TimedOut"
+      }
+    }
+  },
+  "steps": [
+    {
+      "index": 0,
+      "action": {
+        "Suspend": {
+          "targets": "All"
+        }
+      },
+      "cli_args": [
+        "suspend",
+        "--all"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {},
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "suspend",
+          "--all"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ESuspending all instances  \b/\b \u001b[2K\u001b[0A\u001b[0E",
+        "stderr": "",
+        "duration_ms": 9,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {},
+        "info_entries": {},
+        "deleted_info_missing": {},
+        "resource_settings": {},
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {}
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 45,
+      "step_duration_ms": 54
+    },
+    {
+      "index": 1,
+      "action": {
+        "Clone": {
+          "source": "pbt-vqfwgq7v",
+          "name": null
+        }
+      },
+      "cli_args": [
+        "clone",
+        "pbt-vqfwgq7v"
+      ],
+      "expected_outcome": {
+        "Rejected": "MissingInstance"
+      },
+      "expected_state": {
+        "vms": {},
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "clone",
+          "pbt-vqfwgq7v"
+        ],
+        "exit_code": 2,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ECloning pbt-vqfwgq7v  \b/\b \u001b[2K\u001b[0A\u001b[0E",
+        "stderr": "clone failed: instance \"pbt-vqfwgq7v\" does not exist\n",
+        "duration_ms": 9,
+        "outcome": {
+          "Rejected": "MissingInstance"
+        }
+      },
+      "observation": {
+        "list_entries": {},
+        "info_entries": {},
+        "deleted_info_missing": {},
+        "resource_settings": {},
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {}
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 38,
+      "step_duration_ms": 48
+    },
+    {
+      "index": 2,
+      "action": {
+        "Start": {
+          "targets": {
+            "Names": [
+              "pbt-yxem0j2g"
+            ]
+          }
+        }
+      },
+      "cli_args": [
+        "start",
+        "pbt-yxem0j2g"
+      ],
+      "expected_outcome": {
+        "Rejected": "MissingInstance"
+      },
+      "expected_state": {
+        "vms": {},
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "start",
+          "pbt-yxem0j2g"
+        ],
+        "exit_code": 2,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0EStarting pbt-yxem0j2g  \b/\b \u001b[2K\u001b[0A\u001b[0E",
+        "stderr": "start failed: instance(s) missing\nInstance 'pbt-yxem0j2g' does not exist.\n",
+        "duration_ms": 22,
+        "outcome": {
+          "Rejected": "MissingInstance"
+        }
+      },
+      "observation": {
+        "list_entries": {},
+        "info_entries": {},
+        "deleted_info_missing": {},
+        "resource_settings": {},
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {}
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 38,
+      "step_duration_ms": 61
+    },
+    {
+      "index": 3,
+      "action": {
+        "Launch": {
+          "vm": "pbt-pkyqrxe0",
+          "spec": {
+            "cpus": 4,
+            "memory_mib": 1024,
+            "disk_mib": 10112
+          }
+        }
+      },
+      "cli_args": [
+        "launch",
+        "--name",
+        "pbt-pkyqrxe0",
+        "--cpus",
+        "4",
+        "--memory",
+        "1024M",
+        "--disk",
+        "10112M",
+        "noble"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-pkyqrxe0": {
+            "lifecycle": "Running",
+            "spec": {
+              "cpus": 4,
+              "memory_mib": 1024,
+              "disk_mib": 10112
+            },
+            "boot_era": 1,
+            "snapshots": {},
+            "head_snapshot": null,
+            "total_snapshots_taken": 0,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "launch",
+          "--name",
+          "pbt-pkyqrxe0",
+          "--cpus",
+          "4",
+          "--memory",
+          "1024M",
+          "--disk",
+          "10112M",
+          "noble"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ECreating pbt-pkyqrxe0 in zone1  \b/\b-\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EConfiguring pbt-pkyqrxe0  \b/\b-\b\\\b|\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EStarting pbt-pkyqrxe0  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EWaiting for initialization to complete  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b \u001b[2K\u001b[0A\u001b[0ELaunched: pbt-pkyqrxe0 in zone1\n",
+        "stderr": "",
+        "duration_ms": 31917,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {
+          "pbt-pkyqrxe0": {
+            "state": "Running",
+            "ipv4": [
+              "10.97.0.73"
+            ]
+          }
+        },
+        "info_entries": {
+          "pbt-pkyqrxe0": {
+            "state": "Running",
+            "snapshot_count": 0,
+            "cpu_count": "4",
+            "ipv4": [
+              "10.97.0.73"
+            ],
+            "memory_total_bytes": 1000697856
+          }
+        },
+        "deleted_info_missing": {},
+        "resource_settings": {
+          "pbt-pkyqrxe0": {
+            "cpus": "4",
+            "memory": "1.0GiB",
+            "disk": "9.9GiB"
+          }
+        },
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {
+          "pbt-pkyqrxe0": "1ac344a5-5651-466b-9766-d668f9bc7a97"
+        }
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 303,
+      "step_duration_ms": 32221
+    },
+    {
+      "index": 4,
+      "action": {
+        "DeleteInstances": {
+          "targets": "All",
+          "force": true
+        }
+      },
+      "cli_args": [
+        "delete",
+        "--force",
+        "--all"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {},
+        "deleted_vms": [
+          "pbt-pkyqrxe0"
+        ]
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "delete",
+          "--force",
+          "--all"
+        ],
+        "exit_code": 0,
+        "stdout": "pbt-pkyqrxe0 is deleted.\n",
+        "stderr": "",
+        "duration_ms": 155,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {},
+        "info_entries": {},
+        "deleted_info_missing": {
+          "pbt-pkyqrxe0": true
+        },
+        "resource_settings": {},
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {}
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 56,
+      "step_duration_ms": 211
+    },
+    {
+      "index": 5,
+      "action": {
+        "Launch": {
+          "vm": "pbt-7c5pj3ho",
+          "spec": {
+            "cpus": 2,
+            "memory_mib": 768,
+            "disk_mib": 6784
+          }
+        }
+      },
+      "cli_args": [
+        "launch",
+        "--name",
+        "pbt-7c5pj3ho",
+        "--cpus",
+        "2",
+        "--memory",
+        "768M",
+        "--disk",
+        "6784M",
+        "noble"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-7c5pj3ho": {
+            "lifecycle": "Running",
+            "spec": {
+              "cpus": 2,
+              "memory_mib": 768,
+              "disk_mib": 6784
+            },
+            "boot_era": 1,
+            "snapshots": {},
+            "head_snapshot": null,
+            "total_snapshots_taken": 0,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": [
+          "pbt-pkyqrxe0"
+        ]
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "launch",
+          "--name",
+          "pbt-7c5pj3ho",
+          "--cpus",
+          "2",
+          "--memory",
+          "768M",
+          "--disk",
+          "6784M",
+          "noble"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ECreating pbt-7c5pj3ho in zone1  \b/\b-\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EConfiguring pbt-7c5pj3ho  \b/\b-\b\\\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EStarting pbt-7c5pj3ho  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EWaiting for initialization to complete  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b \u001b[2K\u001b[0A\u001b[0ELaunched: pbt-7c5pj3ho in zone1\n",
+        "stderr": "",
+        "duration_ms": 28479,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {
+          "pbt-7c5pj3ho": {
+            "state": "Running",
+            "ipv4": [
+              "10.97.0.125"
+            ]
+          }
+        },
+        "info_entries": {
+          "pbt-7c5pj3ho": {
+            "state": "Running",
+            "snapshot_count": 0,
+            "cpu_count": "2",
+            "ipv4": [
+              "10.97.0.125"
+            ],
+            "memory_total_bytes": 737243136
+          }
+        },
+        "deleted_info_missing": {
+          "pbt-pkyqrxe0": true
+        },
+        "resource_settings": {
+          "pbt-7c5pj3ho": {
+            "cpus": "2",
+            "memory": "768.0MiB",
+            "disk": "6.6GiB"
+          }
+        },
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {
+          "pbt-7c5pj3ho": "1b046e4a-3fac-411d-8487-b6383938b63f"
+        }
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 305,
+      "step_duration_ms": 28785
+    },
+    {
+      "index": 6,
+      "action": {
+        "Snapshot": {
+          "vm": "pbt-7c5pj3ho",
+          "name": null,
+          "comment": "note-bb0i",
+          "restart": true
+        }
+      },
+      "cli_args": [
+        "snapshot",
+        "--restart",
+        "--comment",
+        "note-bb0i",
+        "pbt-7c5pj3ho"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-7c5pj3ho": {
+            "lifecycle": "Running",
+            "spec": {
+              "cpus": 2,
+              "memory_mib": 768,
+              "disk_mib": 6784
+            },
+            "boot_era": 2,
+            "snapshots": {
+              "snapshot1": {
+                "name": "snapshot1",
+                "parent": null,
+                "comment": "note-bb0i",
+                "spec": {
+                  "cpus": 2,
+                  "memory_mib": 768,
+                  "disk_mib": 6784
+                }
+              }
+            },
+            "head_snapshot": "snapshot1",
+            "total_snapshots_taken": 1,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": [
+          "pbt-pkyqrxe0"
+        ]
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "snapshot",
+          "--restart",
+          "--comment",
+          "note-bb0i",
+          "pbt-7c5pj3ho"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0EStopping pbt-7c5pj3ho  \b/\b-\b\\\b|\b/\b-\b\\\b|\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0ETaking snapshot  \b/\b-\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0ERestarting pbt-7c5pj3ho  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b \u001b[2K\u001b[0A\u001b[0ESnapshot 'snapshot1' of 'pbt-7c5pj3ho' created.\n",
+        "stderr": "",
+        "duration_ms": 9251,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {
+          "pbt-7c5pj3ho": {
+            "state": "Running",
+            "ipv4": [
+              "10.97.0.125"
+            ]
+          }
+        },
+        "info_entries": {
+          "pbt-7c5pj3ho": {
+            "state": "Running",
+            "snapshot_count": 1,
+            "cpu_count": "2",
+            "ipv4": [
+              "10.97.0.125"
+            ],
+            "memory_total_bytes": 737243136
+          }
+        },
+        "deleted_info_missing": {
+          "pbt-pkyqrxe0": true
+        },
+        "resource_settings": {
+          "pbt-7c5pj3ho": {
+            "cpus": "2",
+            "memory": "768.0MiB",
+            "disk": "6.6GiB"
+          }
+        },
+        "snapshots_short": {
+          "pbt-7c5pj3ho": {
+            "snapshot1": [
+              "",
+              "note-bb0i"
+            ]
+          }
+        },
+        "snapshots_detailed": {
+          "pbt-7c5pj3ho": {
+            "snapshot1": {
+              "parent": "",
+              "comment": "note-bb0i",
+              "children": [],
+              "cpu_count": "2",
+              "memory_size": "768.0MiB",
+              "disk_space": "6.6GiB"
+            }
+          }
+        },
+        "raw_boot_ids": {
+          "pbt-7c5pj3ho": "5a9bb177-ead2-4a76-9fd9-46e29818adea"
+        }
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 658,
+      "step_duration_ms": 9909
+    },
+    {
+      "index": 7,
+      "action": {
+        "Restart": {
+          "targets": {
+            "Names": [
+              "pbt-7c5pj3ho"
+            ]
+          },
+          "running_only": false
+        }
+      },
+      "cli_args": [
+        "restart",
+        "pbt-7c5pj3ho"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-7c5pj3ho": {
+            "lifecycle": "Running",
+            "spec": {
+              "cpus": 2,
+              "memory_mib": 768,
+              "disk_mib": 6784
+            },
+            "boot_era": 3,
+            "snapshots": {
+              "snapshot1": {
+                "name": "snapshot1",
+                "parent": null,
+                "comment": "note-bb0i",
+                "spec": {
+                  "cpus": 2,
+                  "memory_mib": 768,
+                  "disk_mib": 6784
+                }
+              }
+            },
+            "head_snapshot": "snapshot1",
+            "total_snapshots_taken": 1,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": [
+          "pbt-pkyqrxe0"
+        ]
+      },
+      "receipt": {
+        "argv": [
+          "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass",
+          "restart",
+          "pbt-7c5pj3ho"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ERestarting pbt-7c5pj3ho  \b/\b-\b \u001b[2K\u001b[0A\u001b[0E",
+        "stderr": "",
+        "duration_ms": 185,
+        "outcome": "Success"
+      },
+      "observation": null,
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": {
+        "phase": "StepObservation",
+        "error": {
+          "TimedOut": {
+            "command": "/home/ahmed.essam@canonical.com/Programming/multipass-main/build/bin/multipass exec pbt-7c5pj3ho -- cat /proc/sys/kernel/random/boot_id",
+            "timeout_ms": 5000
+          }
+        }
+      },
+      "passed": false,
+      "step_duration_ms": 5483
+    }
+  ],
+  "cleanup": {
+    "attempted": true,
+    "succeeded": true,
+    "duration_ms": 280,
+    "error": null
+  },
+  "total_duration_ms": 77157
+}

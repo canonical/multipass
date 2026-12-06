@@ -421,6 +421,14 @@ void mp::BaseVirtualMachine::wait_until_ssh_up(std::chrono::milliseconds timeout
     mpu::try_action_for(timeout_action, timeout, action);
 
     mpl::debug(vm_name, "Caching initial SSH session");
+
+    try
+    {
+        ssh_exec("cloud-init status --wait >/dev/null 2>&1; sync");
+    }
+    catch (...)
+    {
+    }
 }
 
 void mp::BaseVirtualMachine::wait_for_cloud_init(std::chrono::milliseconds timeout)
@@ -429,7 +437,7 @@ void mp::BaseVirtualMachine::wait_for_cloud_init(std::chrono::milliseconds timeo
         detect_aborted_start();
         try
         {
-            ssh_exec("[ -e /var/lib/cloud/instance/boot-finished ]");
+            ssh_exec("[ -e /var/lib/cloud/instance/boot-finished ] && sync");
             return mpu::TimeoutAction::done;
         }
         catch (const SSHVMNotRunning& e)

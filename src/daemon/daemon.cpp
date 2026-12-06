@@ -111,7 +111,7 @@ using St = mp::VirtualMachine::State;
 constexpr auto category = "daemon";
 constexpr auto instance_db_name = "multipassd-vm-instances.json";
 constexpr auto reboot_cmd = "sudo reboot";
-constexpr auto stop_ssh_cmd = "sudo systemctl stop ssh";
+constexpr auto stop_ssh_cmd = "sudo systemctl stop ssh.socket ssh 2>/dev/null || sudo systemctl stop ssh";
 constexpr auto sshfs_error_template =
     "Error enabling mount support in '{}'"
     "\n\nPlease install the 'multipass-sshfs' snap manually inside the instance.";

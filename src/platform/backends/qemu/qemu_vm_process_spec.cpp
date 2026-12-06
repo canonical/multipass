@@ -25,6 +25,7 @@
 #include <shared/linux/backend_utils.h>
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QRegularExpression>
 
 namespace mp = multipass;
@@ -247,7 +248,16 @@ profile %1 flags=(attach_disconnected) {
     }
     catch (const mp::SnapEnvironmentException&)
     {
-        signal_peer = "unconfined";
+        QFile aa_current{"/proc/self/attr/apparmor/current"};
+        if (aa_current.open(QIODevice::ReadOnly))
+        {
+            const auto label = QString::fromUtf8(aa_current.readAll()).trimmed().section(' ', 0, 0);
+            signal_peer = label.isEmpty() ? QStringLiteral("unconfined") : label;
+        }
+        else
+        {
+            signal_peer = "unconfined";
+        }
     }
 
     return profile_template.arg(apparmor_profile_name(),
