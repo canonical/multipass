@@ -2293,16 +2293,6 @@ try
         auto& vm = *vm_it->second;
         switch (vm.current_state())
         {
-        case VirtualMachine::State::unknown:
-        {
-            auto error_string = fmt::format(
-                "Instance '{0}' is already running, but in an unknown state.\n"
-                "Try to stop it first.",
-                name);
-            mpl::log_message(mpl::Level::warning, category, error_string);
-            start_errors.append(error_string);
-            continue;
-        }
         case VirtualMachine::State::suspending:
         case VirtualMachine::State::unavailable:
             // TODO: format State directly
@@ -2317,6 +2307,7 @@ try
             continue;
         case VirtualMachine::State::running:
             continue;
+        case VirtualMachine::State::unknown: // SSH may have timed out while the guest was booting.
         case VirtualMachine::State::starting:
         case VirtualMachine::State::restarting:
             break;

@@ -136,7 +136,7 @@ TEST_F(TestDaemonStart, exitlessSshProcessExceptionDoesNotShowMessage)
     EXPECT_TRUE(status.ok());
 }
 
-TEST_F(TestDaemonStart, unknownStateDoesNotStart)
+TEST_F(TestDaemonStart, unknownStateRetriesSshWithoutStartingTheVmAgain)
 {
     auto mock_factory = use_a_mock_vm_factory();
     const auto [temp_dir, filename] =
@@ -151,6 +151,9 @@ TEST_F(TestDaemonStart, unknownStateDoesNotStart)
     EXPECT_CALL(*instance_ptr, current_state())
         .WillRepeatedly(Return(mp::VirtualMachine::State::unknown));
     EXPECT_CALL(*instance_ptr, start()).Times(0);
+    EXPECT_CALL(*instance_ptr, wait_until_ssh_up)
+        .WillOnce(Throw(std::runtime_error{"timed out waiting for response"}))
+        .WillOnce(Return());
 
     config_builder.data_directory = temp_dir->path();
     config_builder.vault = std::make_unique<NiceMock<mpt::MockVMImageVault>>();
@@ -160,12 +163,16 @@ TEST_F(TestDaemonStart, unknownStateDoesNotStart)
     mp::StartRequest request;
     request.mutable_instance_names()->add_instance_name(mock_instance_name);
 
-    StrictMock<mpt::MockServerReaderWriter<mp::StartReply, mp::StartRequest>> mock_server;
-    EXPECT_CALL(mock_server, Write(_, _)).Times(1);
+    auto retry_start = [&] {
+        StrictMock<mpt::MockServerReaderWriter<mp::StartReply, mp::StartRequest>> mock_server;
+        EXPECT_CALL(mock_server, Write(_, _)).Times(1);
+        return call_daemon_slot(daemon, &mp::Daemon::start, request, std::move(mock_server));
+    };
 
-    auto status = call_daemon_slot(daemon, &mp::Daemon::start, request, std::move(mock_server));
-
-    EXPECT_FALSE(status.ok());
+    const auto timeout = retry_start();
+    EXPECT_FALSE(timeout.ok());
+    EXPECT_THAT(timeout.error_message(), HasSubstr("timed out waiting for response"));
+    EXPECT_TRUE(retry_start().ok());
 }
 
 TEST_F(TestDaemonStart, suspendingStateDoesNotStartHasError)
