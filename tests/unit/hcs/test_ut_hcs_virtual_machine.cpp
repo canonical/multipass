@@ -876,7 +876,7 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_shutdown_termination_failure_throws
 
 // ---------------------------------------------------------
 
-TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_success)
+TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_success_and_repeat_is_noop)
 {
     auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
     default_open_success();
@@ -895,7 +895,28 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_success)
 
     uut->suspend();
 
+    ASSERT_EQ(uut->fetch_state(), multipass::VirtualMachine::State::suspended);
+
+    EXPECT_NO_THROW(uut->suspend());
+
     EXPECT_EQ(uut->fetch_state(), multipass::VirtualMachine::State::suspended);
+}
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_stopped_is_noop)
+{
+    default_open_success();
+    api_state = hcs_system_state_t::stopped;
+
+    EXPECT_CALL(mock_hcs, pause_compute_system(_)).Times(0);
+    EXPECT_CALL(mock_hcs, save_compute_system(_, _)).Times(0);
+    EXPECT_CALL(mock_hcs, terminate_compute_system(_)).Times(0);
+
+    auto uut = construct_vm();
+    ASSERT_EQ(uut->fetch_state(), mp::VirtualMachine::State::stopped);
+
+    EXPECT_NO_THROW(uut->suspend());
+
+    EXPECT_EQ(uut->fetch_state(), mp::VirtualMachine::State::stopped);
 }
 
 TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_save_failure_resumes_and_throws)

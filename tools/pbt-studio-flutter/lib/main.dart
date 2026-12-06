@@ -14,8 +14,8 @@ import 'theme.dart';
 import 'widgets/sidebar.dart';
 
 Future<void> main(List<String> args) async {
-  // Headless packaged-bundle self-test mode: verifies production sibling `.so` lookup
-  // without `LD_LIBRARY_PATH`, `u64::MAX` BigInt round-trip, restore-stale-head diagnosis,
+  // Packaged-bundle self-test mode: verifies executable-relative Rust library
+  // lookup, `u64::MAX` BigInt round-trip, restore-stale-head diagnosis,
   // recoverable replay, shrink, save, and clean async shutdown().
   if (args.length == 2 && args[0] == '--self-test-m1') {
     await _runPackagedSelfTest(args[1]);

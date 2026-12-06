@@ -1,0 +1,364 @@
+{
+  "schema_version": 1,
+  "model_version": "0.1.0",
+  "config": {
+    "max_instances": 4,
+    "max_running_instances": 2,
+    "pinned_image": "noble",
+    "min_cpus": 1,
+    "max_cpus": 4,
+    "min_memory_mib": 768,
+    "max_memory_mib": 2048,
+    "min_disk_mib": 5120,
+    "max_disk_mib": 10240,
+    "resource_step_mib": 128,
+    "max_snapshots_per_vm": 3,
+    "enable_multi_target": true,
+    "supports_suspend": true,
+    "supports_snapshots": true,
+    "include_idempotent": true,
+    "include_negative": true
+  },
+  "generation": null,
+  "environment": {
+    "adapter_kind": "multipass-cli",
+    "multipass_client_version": "1.18.0-dev.1238+g6d634a80.win",
+    "multipassd_version": "1.18.0-dev.1238+g6d634a80.win",
+    "backend_driver": "hcs",
+    "pinned_image": "noble",
+    "simulator_fault": null,
+    "command_timeout_ms": 600000,
+    "ssh_stabilization_ms": 5000,
+    "max_output_bytes": 16777216
+  },
+  "actions": [
+    {
+      "Launch": {
+        "vm": "pbt-25fqyrng",
+        "spec": {
+          "cpus": 1,
+          "memory_mib": 1792,
+          "disk_mib": 6400
+        }
+      }
+    },
+    {
+      "Suspend": {
+        "targets": {
+          "Names": [
+            "pbt-25fqyrng"
+          ]
+        }
+      }
+    },
+    {
+      "Suspend": {
+        "targets": {
+          "Names": [
+            "pbt-25fqyrng"
+          ]
+        }
+      }
+    }
+  ],
+  "status": "Failed",
+  "setup_error": null,
+  "failing_step": 2,
+  "failure_signature": {
+    "kind": {
+      "ModelDivergence": {
+        "command_family": "Suspend",
+        "expected_outcome": "Success",
+        "actual_outcome": {
+          "UnclassifiedExit": {
+            "exit_code": 2
+          }
+        },
+        "mismatch_kinds": []
+      }
+    }
+  },
+  "steps": [
+    {
+      "index": 0,
+      "action": {
+        "Launch": {
+          "vm": "pbt-25fqyrng",
+          "spec": {
+            "cpus": 1,
+            "memory_mib": 1792,
+            "disk_mib": 6400
+          }
+        }
+      },
+      "cli_args": [
+        "launch",
+        "--name",
+        "pbt-25fqyrng",
+        "--cpus",
+        "1",
+        "--memory",
+        "1792M",
+        "--disk",
+        "6400M",
+        "noble"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-25fqyrng": {
+            "lifecycle": "Running",
+            "spec": {
+              "cpus": 1,
+              "memory_mib": 1792,
+              "disk_mib": 6400
+            },
+            "boot_era": 1,
+            "snapshots": {},
+            "head_snapshot": null,
+            "total_snapshots_taken": 0,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "multipass.exe",
+          "launch",
+          "--name",
+          "pbt-25fqyrng",
+          "--cpus",
+          "1",
+          "--memory",
+          "1792M",
+          "--disk",
+          "6400M",
+          "noble"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ECreating pbt-25fqyrng in zone1  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EConfiguring pbt-25fqyrng  \b/\b-\b\\\b|\b/\b-\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EStarting pbt-25fqyrng  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0EWaiting for initialization to complete  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b|\b \u001b[2K\u001b[0A\u001b[0ELaunched: pbt-25fqyrng in zone1\r\n",
+        "stderr": "",
+        "duration_ms": 42159,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {
+          "pbt-25fqyrng": {
+            "state": "Running",
+            "ipv4": [
+              "10.97.0.229"
+            ]
+          }
+        },
+        "info_entries": {
+          "pbt-25fqyrng": {
+            "state": "Running",
+            "snapshot_count": 0,
+            "cpu_count": "1",
+            "ipv4": [
+              "10.97.0.229"
+            ],
+            "memory_total_bytes": 1730854912
+          }
+        },
+        "deleted_info_missing": {},
+        "resource_settings": {
+          "pbt-25fqyrng": {
+            "cpus": "1",
+            "memory": "1.8GiB",
+            "disk": "6.2GiB"
+          }
+        },
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {
+          "pbt-25fqyrng": "07a63835-5f74-4109-b423-dc7eef610182"
+        }
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 894,
+      "step_duration_ms": 43054
+    },
+    {
+      "index": 1,
+      "action": {
+        "Suspend": {
+          "targets": {
+            "Names": [
+              "pbt-25fqyrng"
+            ]
+          }
+        }
+      },
+      "cli_args": [
+        "suspend",
+        "pbt-25fqyrng"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-25fqyrng": {
+            "lifecycle": "Suspended",
+            "spec": {
+              "cpus": 1,
+              "memory_mib": 1792,
+              "disk_mib": 6400
+            },
+            "boot_era": 1,
+            "snapshots": {},
+            "head_snapshot": null,
+            "total_snapshots_taken": 0,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "multipass.exe",
+          "suspend",
+          "pbt-25fqyrng"
+        ],
+        "exit_code": 0,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ESuspending pbt-25fqyrng  \b/\b-\b\\\b|\b/\b-\b\\\b|\b/\b-\b\\\b \u001b[2K\u001b[0A\u001b[0E",
+        "stderr": "",
+        "duration_ms": 1219,
+        "outcome": "Success"
+      },
+      "observation": {
+        "list_entries": {
+          "pbt-25fqyrng": {
+            "state": "Suspended",
+            "ipv4": []
+          }
+        },
+        "info_entries": {
+          "pbt-25fqyrng": {
+            "state": "Suspended",
+            "snapshot_count": 0,
+            "cpu_count": "",
+            "ipv4": [],
+            "memory_total_bytes": null
+          }
+        },
+        "deleted_info_missing": {},
+        "resource_settings": {
+          "pbt-25fqyrng": {
+            "cpus": "1",
+            "memory": "1.8GiB",
+            "disk": "6.2GiB"
+          }
+        },
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {}
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": true,
+      "observation_duration_ms": 458,
+      "step_duration_ms": 1677
+    },
+    {
+      "index": 2,
+      "action": {
+        "Suspend": {
+          "targets": {
+            "Names": [
+              "pbt-25fqyrng"
+            ]
+          }
+        }
+      },
+      "cli_args": [
+        "suspend",
+        "pbt-25fqyrng"
+      ],
+      "expected_outcome": "Success",
+      "expected_state": {
+        "vms": {
+          "pbt-25fqyrng": {
+            "lifecycle": "Suspended",
+            "spec": {
+              "cpus": 1,
+              "memory_mib": 1792,
+              "disk_mib": 6400
+            },
+            "boot_era": 1,
+            "snapshots": {},
+            "head_snapshot": null,
+            "total_snapshots_taken": 0,
+            "clone_count": 0,
+            "dirty_since_snapshot": true
+          }
+        },
+        "deleted_vms": []
+      },
+      "receipt": {
+        "argv": [
+          "multipass.exe",
+          "suspend",
+          "pbt-25fqyrng"
+        ],
+        "exit_code": 2,
+        "stdout": "\u001b[2K\u001b[0A\u001b[0ESuspending pbt-25fqyrng  \b/\b \u001b[2K\u001b[0A\u001b[0E\u001b[2K\u001b[0A\u001b[0ESuspending pbt-25fqyrng  \b/\b \u001b[2K\u001b[0A\u001b[0E",
+        "stderr": "[2026-12-06T14:34:49.653] [error] [HyperV-HCS-Wrapper] perform_hcs_operation(...) > Operation failed! Result code 0x80370110: The virtual machine or container with the specified identifier is not running.\r\nsuspend failed: Could not pause VM for suspend: 0x80370110: The virtual machine or container with the specified identifier is not running.\r\n",
+        "duration_ms": 62,
+        "outcome": {
+          "UnclassifiedFailure": {
+            "exit_code": 2,
+            "stderr": "[2026-12-06T14:34:49.653] [error] [HyperV-HCS-Wrapper] perform_hcs_operation(...) > Operation failed! Result code 0x80370110: The virtual machine or container with the specified identifier is not running.\r\nsuspend failed: Could not pause VM for suspend: 0x80370110: The virtual machine or container with the specified identifier is not running."
+          }
+        }
+      },
+      "observation": {
+        "list_entries": {
+          "pbt-25fqyrng": {
+            "state": "Suspended",
+            "ipv4": []
+          }
+        },
+        "info_entries": {
+          "pbt-25fqyrng": {
+            "state": "Suspended",
+            "snapshot_count": 0,
+            "cpu_count": "",
+            "ipv4": [],
+            "memory_total_bytes": null
+          }
+        },
+        "deleted_info_missing": {},
+        "resource_settings": {
+          "pbt-25fqyrng": {
+            "cpus": "1",
+            "memory": "1.8GiB",
+            "disk": "6.2GiB"
+          }
+        },
+        "snapshots_short": {},
+        "snapshots_detailed": {},
+        "raw_boot_ids": {}
+      },
+      "stabilization_polls": [],
+      "mismatches": [],
+      "adapter_error": null,
+      "passed": false,
+      "observation_duration_ms": 443,
+      "step_duration_ms": 506
+    }
+  ],
+  "cleanup": {
+    "attempted": true,
+    "succeeded": true,
+    "duration_ms": 353,
+    "error": null
+  },
+  "total_duration_ms": 46220
+}

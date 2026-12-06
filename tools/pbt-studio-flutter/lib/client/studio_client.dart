@@ -90,12 +90,14 @@ abstract class StudioClient {
   Future<void> shutdown();
 }
 
-/// Resolves the bundled `libmultipass_pbt_studio_ffi.so` strictly relative to the
-/// running executable (`<exe_dir>/lib/libmultipass_pbt_studio_ffi.so`) with no
-/// `LD_LIBRARY_PATH` or repository-relative fallback.
+/// Resolves the bundled Rust library relative to the running executable.
 String resolveBundledFfiLibraryPath() {
   final exeDir = File(Platform.resolvedExecutable).parent.path;
-  return '$exeDir${Platform.pathSeparator}lib${Platform.pathSeparator}libmultipass_pbt_studio_ffi.so';
+  final separator = Platform.pathSeparator;
+  if (Platform.isWindows) {
+    return '$exeDir${separator}multipass_pbt_studio_ffi.dll';
+  }
+  return '$exeDir${separator}lib${separator}libmultipass_pbt_studio_ffi.so';
 }
 
 class FfiStudioClient implements StudioClient {

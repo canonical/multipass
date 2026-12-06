@@ -38,15 +38,20 @@ fn wait_for_job_result(
 fn resolve_built_pbt_cli_bin() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let pbt_manifest = manifest_dir.join("../pbt/Cargo.toml");
+    let target_dir = manifest_dir.join("../pbt/target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let status = Command::new(&cargo)
         .args(["build", "--manifest-path"])
         .arg(&pbt_manifest)
+        .arg("--target-dir")
+        .arg(&target_dir)
         .args(["--bin", "multipass-pbt"])
         .status()
         .expect("build multipass-pbt CLI binary");
     assert!(status.success(), "cargo build --bin multipass-pbt failed");
-    manifest_dir.join("../pbt/target/debug/multipass-pbt")
+    target_dir
+        .join("debug")
+        .join(format!("multipass-pbt{}", std::env::consts::EXE_SUFFIX))
 }
 
 #[test]

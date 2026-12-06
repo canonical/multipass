@@ -26,7 +26,9 @@ use crate::model::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
-use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::process::Child;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};

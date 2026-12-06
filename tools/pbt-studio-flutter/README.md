@@ -1,19 +1,35 @@
-# Multipass PBT Studio (Flutter Linux)
+# Multipass PBT Studio (Flutter)
 
-Native Linux desktop workbench for Multipass Property-Based Testing (`tools/pbt/`), styled to match `multipass.gui` and backed by the `egui`-free Rust engine (`tools/pbt-studio/src/engine/`) via generated `flutter_rust_bridge` (v2.11.1) FFI bindings (`tools/pbt-studio-ffi/`).
+Native Windows and Linux desktop workbench for Multipass Property-Based Testing (`tools/pbt/`), styled to match `multipass.gui` and backed by the `egui`-free Rust engine (`tools/pbt-studio/src/engine/`) via generated `flutter_rust_bridge` (v2.11.1) FFI bindings (`tools/pbt-studio-ffi/`).
 
 ## Prerequisites
 
 - **Rust toolchain** `1.91+` (`cargo`, `rustc`, `rustfmt`, `clippy`)
 - **Vendored Flutter SDK** from this repository (`../../3rd-party/flutter/bin/flutter`) — do not use a system `flutter` from `PATH`
 - **Linux desktop build tools**: `cmake`, `ninja-build`, `pkg-config`, `clang` / `g++`, `libgtk-3-dev`
+- **Windows desktop build tools**: Visual Studio with the **Desktop development with C++** workload, including the Windows SDK and CMake tools, and a Rust MSVC toolchain for the target architecture. Enable Windows Developer Mode for Flutter's plugin symlinks.
 - **Only if editing FFI APIs** (`tools/pbt-studio-ffi/src/api.rs`):
   ```bash
   cargo install flutter_rust_bridge_codegen --version 2.11.1 --locked
   cargo install cargo-expand
   ```
 
-## Build & Run (Flutter Linux App)
+## Build & Run on Windows
+
+From the repository root in PowerShell:
+
+```powershell
+Set-Location tools/pbt-studio-flutter
+..\..\3rd-party\flutter\bin\flutter.bat build windows --release
+.\build\windows\x64\runner\Release\pbt_studio_flutter.exe
+```
+
+The build compiles `pbt-studio-ffi` and copies `multipass_pbt_studio_ffi.dll` next
+to the executable. To run the app elsewhere, copy the entire output directory,
+including the Dart assets and DLLs. For a debug build, use `--debug` and the
+`Debug` output directory.
+
+## Build & Run on Linux
 
 All commands below are run from the **repository root** unless noted.
 
@@ -112,7 +128,22 @@ cargo test --manifest-path tools/pbt-studio-ffi/Cargo.toml
 
 ### Packaged-bundle acceptance test
 
-Verifies the built bundle loads its sibling `.so` from outside the repository without `LD_LIBRARY_PATH` and produces a minimized trace accepted by `multipass-pbt replay --expect-same-failure`:
+Verifies that the built app loads its bundled Rust library when started outside
+the repository and produces a minimized trace accepted by
+`multipass-pbt replay --expect-same-failure`.
+
+On Windows, from the repository root after building the release app and CLI:
+
+```powershell
+$app = (Resolve-Path tools/pbt-studio-flutter/build/windows/x64/runner/Release/pbt_studio_flutter.exe).Path
+$trace = Join-Path $env:TEMP "pbt_flutter_minimized_$PID.json"
+$result = Start-Process -FilePath $app -WorkingDirectory $env:TEMP `
+    -ArgumentList "--self-test-m1", "`"$trace`"" -Wait -PassThru
+if ($result.ExitCode -ne 0) { throw "PBT Studio self-test failed: $($result.ExitCode)" }
+.\tools\pbt\target\release\multipass-pbt.exe replay $trace --expect-same-failure
+```
+
+On Linux:
 
 ```bash
 (cd /tmp && env -i HOME="$HOME" PATH="/usr/bin:/bin" LD_LIBRARY_PATH="" \

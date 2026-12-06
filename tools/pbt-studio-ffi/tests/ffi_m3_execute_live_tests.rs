@@ -16,12 +16,18 @@
  */
 
 use multipass_pbt_studio_ffi::api::{ActionSpecDto, FaultSelectionDto, StudioSession};
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
 fn temp_dir(name: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -32,6 +38,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+#[cfg(unix)]
 fn write_executable(path: &Path, body: &str) {
     fs::write(path, body).expect("write fake cli");
     let mut perms = fs::metadata(path).expect("stat").permissions();
@@ -72,6 +79,7 @@ fn launch_action(vm: &str) -> ActionSpecDto {
     }
 }
 
+#[cfg(unix)]
 fn stop_action(vm: &str) -> ActionSpecDto {
     ActionSpecDto {
         family: "stop".to_string(),
@@ -91,6 +99,7 @@ fn stop_action(vm: &str) -> ActionSpecDto {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn deterministic_latch_fake_cli_streams_stdout_stderr_preserves_raw_receipt_and_hides_obs_and_reset()
  {
@@ -342,6 +351,7 @@ sys.exit(0)
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
 #[test]
 fn frozen_live_confirmation_rejects_cancel_stale_plan_and_reuse_with_zero_cli_invocations() {
     let dir = temp_dir("confirm_safety");
