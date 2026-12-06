@@ -11,12 +11,17 @@ const _vmName = 'test-vm';
 
 final _l10n = AppLocalizationsEn();
 
-Widget _buildApp({List<String> ipv4 = const [], bool isLaunching = false}) {
+Widget _buildApp({
+  List<String> ipv4 = const [],
+  bool isLaunching = false,
+  String zone = '',
+}) {
   return ProviderScope(
     overrides: [
       vmInfoProvider(_vmName).overrideWithBuild(
         (ref, _) => DetailedInfoItem(
           instanceInfo: InstanceDetails(ipv4: ipv4),
+          zone: Zone(name: zone),
         ),
       ),
       isLaunchingProvider.overrideWith((ref, _) => isLaunching),
@@ -104,6 +109,37 @@ void main() {
 
       expect(_statValue(_l10n.vmStatPrivateIp, '-'), findsOneWidget);
       expect(_statValue(_l10n.vmStatPublicIp, '-'), findsOneWidget);
+    });
+
+    testWidgets('shows the zone of the instance', (tester) async {
+      await tester.pumpWidget(_buildApp(zone: 'zone1'));
+      await tester.pumpAndSettle();
+
+      expect(_statValue(_l10n.vmStatZone, 'zone1'), findsOneWidget);
+    });
+
+    testWidgets('shows "-" as the zone when zones are unsupported',
+        (tester) async {
+      await tester.pumpWidget(_buildApp());
+      await tester.pumpAndSettle();
+
+      expect(_statValue(_l10n.vmStatZone, '-'), findsOneWidget);
+    });
+
+    testWidgets('places the zone between the state and the image',
+        (tester) async {
+      await tester.pumpWidget(_buildApp(zone: 'zone1'));
+      await tester.pumpAndSettle();
+
+      final labels = tester
+          .widgetList<VmStat>(find.byType(VmStat))
+          .map((stat) => stat.label)
+          .toList();
+
+      expect(
+        labels.sublist(0, 3),
+        [_l10n.vmStatState, _l10n.vmStatZone, _l10n.vmStatImage],
+      );
     });
 
     testWidgets('shows "-" as the creation time while launching',

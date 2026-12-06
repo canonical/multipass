@@ -300,6 +300,15 @@ class GeneralDetails extends ConsumerWidget {
       child: VmStatusIcon(info.instanceStatus.status, isLaunching: isLaunching),
     );
 
+    final zone = VmStat(
+      width: 100,
+      height: baseVmStatHeight,
+      label: l10n.vmStatZone,
+      child: CopyableText(
+        info.zone.name.isEmpty ? '-' : info.zone.name,
+      ),
+    );
+
     final image = VmStat(
       width: 150,
       height: baseVmStatHeight,
@@ -348,7 +357,7 @@ class GeneralDetails extends ConsumerWidget {
         Wrap(
           spacing: 50,
           runSpacing: 25,
-          children: [status, image, privateIp, publicIp, created, uptime],
+          children: [status, zone, image, privateIp, publicIp, created, uptime],
         ),
       ],
     );
