@@ -25,6 +25,7 @@ To find out more about the naming convention for Multipass VMs (also called inst
 
 - [Instance name format](instance-name-format)
 - [Instance states](instance-states)
+- [Instance and snapshot details](instance-and-snapshot-details)
 
 ## Logs
 
@@ -46,6 +47,7 @@ command-line-interface/index
 gui-client
 instance-name-format
 instance-states
+instance-and-snapshot-details
 logging-levels
 settings/index
 ```
