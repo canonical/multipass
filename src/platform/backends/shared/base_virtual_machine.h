@@ -27,6 +27,7 @@
 #include <multipass/virtual_machine.h>
 #include <multipass/virtual_machine_description.h>
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -126,7 +127,7 @@ protected:
      */
     virtual void refresh_start();
 
-    void renew_ssh_session();
+    void renew_ssh_session(std::unique_lock<std::mutex>& lock);
     void detect_aborted_start();
     void save_error_msg(std::string error) noexcept;
     IPAddress require_management_ipv4();
@@ -141,6 +142,7 @@ protected:
     virtual std::string get_instance_id_from_the_cloud_init() const;
 
     virtual void check_state_for_shutdown(ShutdownPolicy shutdown_policy);
+    void prepare_for_shutdown(ShutdownPolicy shutdown_policy);
 
 private:
     using SnapshotMap = std::unordered_map<std::string, std::shared_ptr<Snapshot>>;
@@ -206,6 +208,7 @@ protected:
 private:
     std::string saved_error_msg = "";
     std::unique_ptr<SSHSession> ssh_session = nullptr;
+    std::uint64_t shutdown_generation{0}; // guarded by state_mutex
     SnapshotMap snapshots;
     std::shared_ptr<Snapshot> head_snapshot = nullptr;
     int snapshot_count = 0; // tracks the number of snapshots ever taken (regardless of deletes)

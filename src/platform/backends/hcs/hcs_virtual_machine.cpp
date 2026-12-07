@@ -41,6 +41,7 @@
 #include <scope_guard.hpp>
 
 #include <algorithm>
+#include <mutex>
 #include <ranges>
 #include <stdexcept>
 
@@ -486,7 +487,8 @@ void HCSVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
     termination_signal.reset();
     try
     {
-        check_state_for_shutdown(shutdown_policy);
+        const std::lock_guard lock{state_mutex};
+        prepare_for_shutdown(shutdown_policy);
     }
     catch (const VMStateIdempotentException& e)
     {
@@ -494,9 +496,11 @@ void HCSVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
         return;
     }
 
-    // Ensure that the ssh session is dropped at the end of this function, even if shutdown
-    // fails, since it means that the VM is in some sort of error state.
-    auto drop_ssh_session_sg = sg::make_scope_guard([this]() noexcept { drop_ssh_session(); });
+    // The SSH fallback can open another session while shutdown is in progress.
+    const auto drop_ssh_session_sg = sg::make_scope_guard([this]() noexcept {
+        const std::lock_guard lock{state_mutex};
+        drop_ssh_session();
+    });
 
     switch (shutdown_policy)
     {
