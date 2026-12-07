@@ -3967,8 +3967,8 @@ void mp::Daemon::delete_vm(InstanceTable::iterator vm_it, DeleteReply& response)
         if (instance->fetch_state() == VirtualMachine::State::delayed_shutdown)
             delayed_shutdown_instances.erase(name);
 
-        top_catch_all(name, [&instance] { instance->stop_mounts(); });
         instance->shutdown(VirtualMachine::ShutdownPolicy::Poweroff);
+        top_catch_all(name, [&instance] { instance->stop_mounts(); });
     }
     else
         mpl::debug(category, "Instance `{}` is already deleted", name);
