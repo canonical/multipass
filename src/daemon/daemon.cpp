@@ -2635,7 +2635,7 @@ try
 
     if (status.ok())
     {
-        status = cmd_vms(instance_selection.operative_selection, [this](auto& vm) {
+        status = cmd_vms(instance_selection.operative_selection, [](auto& vm) {
             if (vm.fetch_state() == VirtualMachine::State::unavailable)
             {
                 mpl::log(mpl::Level::info,
