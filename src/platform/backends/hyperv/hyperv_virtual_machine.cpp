@@ -383,15 +383,13 @@ void mp::HyperVVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
 
     try
     {
-        check_state_for_shutdown(shutdown_policy);
+        prepare_for_shutdown(shutdown_policy);
     }
     catch (const VMStateIdempotentException& e)
     {
         mpl::log_message(mpl::Level::info, vm_name, e.what());
         return;
     }
-
-    drop_ssh_session();
 
     if (shutdown_policy == ShutdownPolicy::Poweroff)
     {

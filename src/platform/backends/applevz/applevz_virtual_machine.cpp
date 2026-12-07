@@ -124,7 +124,7 @@ void AppleVZVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
 
     try
     {
-        check_state_for_shutdown(shutdown_policy);
+        prepare_for_shutdown(shutdown_policy);
     }
     catch (const VMStateIdempotentException& e)
     {
@@ -178,7 +178,6 @@ void AppleVZVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
                 state);
         }
 
-        drop_ssh_session();
         vm_handle.reset();
         break;
     }
@@ -198,7 +197,6 @@ void AppleVZVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
         {
         case VirtualMachine::State::stopped:
         case VirtualMachine::State::off:
-            drop_ssh_session();
             vm_handle.reset();
             return mp::utils::TimeoutAction::done;
         default:

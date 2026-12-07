@@ -15,6 +15,7 @@
  *
  */
 
+#include <multipass/exceptions/ssh_exception.h>
 #include <multipass/logging/log.h>
 #include <multipass/ssh/libssh_wrapper.h>
 #include <multipass/ssh/plain_ssh_session.h>
@@ -29,6 +30,8 @@
 #include <thread>
 #endif
 
+#include <algorithm>
+#include <chrono>
 #include <functional>
 
 namespace mp = multipass;
@@ -133,10 +136,33 @@ void mp::SSHClient::handle_ssh_events()
                                            SSH_CONNECTOR_STDERR);
     MP_LIBSSH.ssh_event_add_connector(event.get(), connector_err.get());
 
+    using namespace std::chrono_literals;
+    constexpr auto keepalive_interval = 30s;
+    auto next_keepalive = std::chrono::steady_clock::now() + keepalive_interval;
     while (MP_LIBSSH.ssh_channel_is_open(channel.get()) &&
            !MP_LIBSSH.ssh_channel_is_eof(channel.get()))
     {
-        MP_LIBSSH.ssh_event_dopoll(event.get(), 60000);
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+            next_keepalive - std::chrono::steady_clock::now());
+        const auto result = MP_LIBSSH.ssh_event_dopoll(
+            event.get(),
+            static_cast<int>(std::max(0ms, remaining).count()));
+        if (result == SSH_ERROR)
+            throw SSHException{"failed to poll SSH events"};
+
+        // Ready descriptors (including stdin) can keep the poll from timing out.
+        if ((result == SSH_AGAIN || std::chrono::steady_clock::now() >= next_keepalive) &&
+            MP_LIBSSH.ssh_channel_is_open(channel.get()) &&
+            !MP_LIBSSH.ssh_channel_is_eof(channel.get()))
+        {
+            // libssh returns SSH_OK even when the underlying keepalive request fails.
+            MP_LIBSSH.ssh_send_keepalive(*ssh_session);
+            if (!ssh_session->is_connected())
+                throw SSHException{"SSH connection lost"};
+
+            next_keepalive = std::chrono::steady_clock::now() + keepalive_interval;
+        }
+
         console->handle_runtime_events();
     }
 

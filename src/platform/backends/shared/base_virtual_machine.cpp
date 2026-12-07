@@ -161,6 +161,14 @@ std::string mp::BaseVirtualMachine::get_instance_id_from_the_cloud_init() const
     return MP_CLOUD_INIT_FILE_OPS.get_instance_id_from_cloud_init(cloud_init_path);
 }
 
+void mp::BaseVirtualMachine::prepare_for_shutdown(ShutdownPolicy shutdown_policy)
+{
+    // The caller holds state_mutex.
+    check_state_for_shutdown(shutdown_policy);
+    ++shutdown_generation;
+    drop_ssh_session();
+}
+
 void mp::BaseVirtualMachine::check_state_for_shutdown(ShutdownPolicy shutdown_policy)
 {
     // A mutex should already be locked by the caller here
@@ -257,9 +265,7 @@ std::unique_ptr<mp::SSHProcess> mp::BaseVirtualMachine::ssh_exec_process(const s
                       log_details ? fmt::format(": {}", *log_details) : "");
 
             reconnect = false; // once only
-            lock.unlock();
-            renew_ssh_session();
-            lock.lock();
+            renew_ssh_session(lock);
         }
 
         try
@@ -286,11 +292,18 @@ std::unique_ptr<mp::SSHProcess> mp::BaseVirtualMachine::make_ssh_process(const s
     return ssh_session->exec(cmd, whisper);
 }
 
-void mp::BaseVirtualMachine::renew_ssh_session()
+void mp::BaseVirtualMachine::renew_ssh_session(std::unique_lock<std::mutex>& lock)
 {
+    const auto generation = shutdown_generation;
+    lock.unlock();
     auto new_session = new_ssh_session();
+    lock.lock();
 
-    std::lock_guard lock{state_mutex};
+    // Shutdown may have invalidated the cache while the connection was opening.
+    if (generation != shutdown_generation)
+        throw SSHVMNotRunning{"SSH unavailable on instance {}: shutdown interrupted reconnection",
+                              vm_name};
+
     mpl::debug(vm_name, "{} SSH session", ssh_session ? "Renewing cached" : "Caching new");
     ssh_session = std::move(new_session);
 }

@@ -328,7 +328,7 @@ void mp::QemuVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
 
     try
     {
-        check_state_for_shutdown(shutdown_policy);
+        prepare_for_shutdown(shutdown_policy);
     }
     catch (const VMStateIdempotentException& e)
     {
@@ -376,8 +376,6 @@ void mp::QemuVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
     else
     {
         lock.unlock();
-
-        drop_ssh_session();
 
         if (vm_process && vm_process->running())
         {

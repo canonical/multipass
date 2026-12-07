@@ -41,6 +41,7 @@
 #include <multipass/vm_specs.h>
 
 #include <algorithm>
+#include <mutex>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
@@ -109,7 +110,13 @@ struct MockBaseVirtualMachine : public mpt::MockVirtualMachineT<mp::BaseVirtualM
                 (const std::string& cmd, bool whisper),
                 (override));
 
-    using mp::BaseVirtualMachine::renew_ssh_session; // promote to public
+    using mp::BaseVirtualMachine::prepare_for_shutdown;
+
+    void renew_ssh_session()
+    {
+        std::unique_lock lock{state_mutex};
+        BaseVirtualMachine::renew_ssh_session(lock);
+    }
 
     void simulate_state(St state)
     {
@@ -1481,6 +1488,23 @@ TEST_F(BaseVM, sshExecProcessReconnectsIfDisconnected)
     vm.simulate_ssh_exec_process();
 
     EXPECT_NO_THROW(vm.ssh_exec_process(cmd));
+}
+
+TEST_F(BaseVM, sshExecProcessDiscardsConnectionOpenedAcrossShutdown)
+{
+    vm.simulate_state(St::running);
+    vm.simulate_ssh_exec_process();
+    EXPECT_CALL(vm, new_ssh_session()).WillOnce([this] {
+        auto session = vm.BaseVirtualMachine::new_ssh_session();
+        std::lock_guard lock{vm.state_mutex};
+        vm.prepare_for_shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff);
+        return session;
+    });
+    EXPECT_CALL(vm, make_ssh_process).Times(0);
+
+    MP_EXPECT_THROW_THAT(vm.ssh_exec_process(":"),
+                         mp::SSHException,
+                         mpt::match_what(HasSubstr("shutdown interrupted reconnection")));
 }
 
 TEST_F(BaseVM, sshExecProcessTriesToReconnectAfterLateDetectionOfDisconnection)

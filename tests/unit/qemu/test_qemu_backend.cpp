@@ -1159,6 +1159,31 @@ TEST_F(QemuBackend, dropsSSHSessionWhenStopping)
     machine.shutdown(mp::VirtualMachine::ShutdownPolicy::Powerdown);
 }
 
+TEST_F(QemuBackend, dropsSSHSessionWhenForceStopping)
+{
+    NiceMock<MockQemuVM> machine{default_description,
+                                 mock_qemu_platform.get(),
+                                 stub_monitor,
+                                 key_provider,
+                                 zone};
+    machine.state = mp::VirtualMachine::State::running;
+    EXPECT_CALL(machine, drop_ssh_session());
+
+    MP_DELEGATE_MOCK_CALLS_ON_BASE(machine, shutdown, mp::QemuVirtualMachine);
+    machine.shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff);
+}
+
+TEST_F(QemuBackend, keepsSSHSessionWhenGracefulStopIsRejected)
+{
+    NiceMock<MockQemuVM> machine{"mock-qemu-vm", key_provider, zone};
+    machine.state = mp::VirtualMachine::State::starting;
+    EXPECT_CALL(machine, drop_ssh_session()).Times(0);
+
+    MP_DELEGATE_MOCK_CALLS_ON_BASE(machine, shutdown, mp::QemuVirtualMachine);
+    EXPECT_THROW(machine.shutdown(mp::VirtualMachine::ShutdownPolicy::Powerdown),
+                 mp::VMStateInvalidException);
+}
+
 TEST_F(QemuBackend, createsQemuSnapshotsFromSpecs)
 {
     MockQemuVM machine{"mock-qemu-vm", key_provider, zone};

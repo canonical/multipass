@@ -707,20 +707,23 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_shutdown_powerdown_fail)
 {
     default_open_success();
 
-    EXPECT_CALL(mock_hcs, shutdown_compute_system(Eq(mock_handle)))
-        .WillOnce(Return(hcs_op_result_t{1, L""}));
-
     std::shared_ptr<partially_mocked_uut_t> uut{nullptr};
     ASSERT_NO_THROW(uut = construct_vm<partially_mocked_uut_t>());
 
     EXPECT_EQ(uut->state, multipass::VirtualMachine::State::running);
 
-    EXPECT_CALL(*uut, ssh_exec(Eq("sudo shutdown -h now"), _))
-        .WillOnce([this](const std::string&, bool) {
-            complete_system_exit();
-            return std::string{};
-        });
-    EXPECT_CALL(*uut, drop_ssh_session()).Times(1);
+    {
+        InSequence sequence;
+        EXPECT_CALL(*uut, drop_ssh_session());
+        EXPECT_CALL(mock_hcs, shutdown_compute_system(Eq(mock_handle)))
+            .WillOnce(Return(hcs_op_result_t{1, L""}));
+        EXPECT_CALL(*uut, ssh_exec(Eq("sudo shutdown -h now"), _))
+            .WillOnce([this](const std::string&, bool) {
+                complete_system_exit();
+                return std::string{};
+            });
+        EXPECT_CALL(*uut, drop_ssh_session());
+    }
 
     uut->shutdown(multipass::VirtualMachine::ShutdownPolicy::Powerdown);
 
@@ -740,7 +743,7 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_shutdown_halt)
 
     EXPECT_EQ(uut->state, multipass::VirtualMachine::State::running);
 
-    EXPECT_CALL(*uut, drop_ssh_session()).Times(1);
+    EXPECT_CALL(*uut, drop_ssh_session()).Times(2);
 
     uut->shutdown(multipass::VirtualMachine::ShutdownPolicy::Halt);
 

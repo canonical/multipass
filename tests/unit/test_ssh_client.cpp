@@ -24,6 +24,7 @@
 #include "stub_console.h"
 #include "stub_ssh_key_provider.h"
 
+#include <multipass/exceptions/ssh_exception.h>
 #include <multipass/ssh/plain_ssh_session.h>
 #include <multipass/ssh/ssh_client.h>
 
@@ -110,6 +111,70 @@ TEST_F(SSHClient, DISABLE_ON_WINDOWS(execPollingWorksAsExpected))
 
     EXPECT_EQ(client.exec({{"foo"}}), SSH_OK);
     EXPECT_EQ(poll_count, 1);
+}
+
+TEST_F(SSHClient, DISABLE_ON_WINDOWS(execSendsKeepaliveWhenIdle))
+{
+    auto client = make_ssh_client();
+    mock_ssh_test_fixture.is_eof.returnValue(false);
+    REPLACE(ssh_event_dopoll, [](auto...) { return SSH_AGAIN; });
+
+    int keepalive_count{0};
+    auto send_keepalive = [this, &keepalive_count](auto...) {
+        ++keepalive_count;
+        mock_ssh_test_fixture.is_eof.returnValue(true);
+        return SSH_OK;
+    };
+    REPLACE(ssh_send_keepalive, send_keepalive);
+    REPLACE(ssh_channel_get_exit_state, [](ssh_channel_struct*, unsigned int* val, char**, int*) {
+        *val = 0;
+        return SSH_OK;
+    });
+
+    EXPECT_EQ(client.exec({{"foo"}}), SSH_OK);
+    EXPECT_EQ(keepalive_count, 1);
+}
+
+TEST_F(SSHClient, DISABLE_ON_WINDOWS(execThrowsWhenEventPollingFails))
+{
+    auto client = make_ssh_client();
+    mock_ssh_test_fixture.is_eof.returnValue(false);
+    REPLACE(ssh_event_dopoll, [](auto...) { return SSH_ERROR; });
+
+    EXPECT_THROW(client.exec({{"foo"}}), mp::SSHException);
+}
+
+TEST_F(SSHClient, DISABLE_ON_WINDOWS(execThrowsWhenKeepaliveRevealsDisconnect))
+{
+    auto client = make_ssh_client();
+    mock_ssh_test_fixture.is_eof.returnValue(false);
+    REPLACE(ssh_event_dopoll, [](auto...) { return SSH_AGAIN; });
+    REPLACE(ssh_send_keepalive, [this](auto...) {
+        mock_ssh_test_fixture.is_connected.returnValue(false);
+        return SSH_OK;
+    });
+
+    EXPECT_THROW(client.exec({{"foo"}}), mp::SSHException);
+}
+
+TEST_F(SSHClient, DISABLE_ON_WINDOWS(execSkipsKeepaliveAfterChannelEof))
+{
+    auto client = make_ssh_client();
+    mock_ssh_test_fixture.is_eof.returnValue(false);
+    REPLACE(ssh_event_dopoll, [this](auto...) {
+        mock_ssh_test_fixture.is_eof.returnValue(true);
+        return SSH_AGAIN;
+    });
+    REPLACE(ssh_send_keepalive, [](auto...) {
+        ADD_FAILURE() << "Unexpected keepalive after EOF";
+        return SSH_OK;
+    });
+    REPLACE(ssh_channel_get_exit_state, [](ssh_channel_struct*, unsigned int* val, char**, int*) {
+        *val = 0;
+        return SSH_OK;
+    });
+
+    EXPECT_EQ(client.exec({{"foo"}}), SSH_OK);
 }
 
 TEST_F(SSHClient, throwsWhenUnableToOpenSession)
