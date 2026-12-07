@@ -2415,7 +2415,16 @@ try
 
             stop_mounts(vm.get_name());
 
-            vm.suspend();
+            try
+            {
+                vm.suspend();
+            }
+            catch (...)
+            {
+                // the instance keeps running, so give it back the mounts stopped above
+                restore_mounts_after_failed_suspend(vm);
+                throw;
+            }
             return grpc::Status::OK;
         });
     }
@@ -3750,6 +3759,21 @@ void mp::Daemon::stop_mounts(const std::string& name)
             mount->deactivate(/*force=*/true);
         }
     }
+}
+
+void mp::Daemon::restore_mounts_after_failed_suspend(VirtualMachine& vm)
+{
+    const auto state = vm.current_state();
+    if (state != VirtualMachine::State::running && state != VirtualMachine::State::delayed_shutdown)
+        return;
+
+    const auto name = vm.get_name();
+    const auto errors = async_wait_for_ssh_and_start_mounts_for<StartReply, StartRequest>(
+        name,
+        mp::default_timeout,
+        nullptr);
+    if (!errors.empty())
+        mpl::warn(name, "Failed to restore mounts after a failed suspend: {}", errors);
 }
 
 bool mp::Daemon::update_mounts(mp::VMSpecs& vm_specs,

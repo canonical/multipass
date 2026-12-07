@@ -79,7 +79,8 @@ std::string tag_from_target(const std::string& target)
 
 std::string command_mount(const std::string& target)
 {
-    return fmt::format("sudo mount -t 9p {} {} -o trans=virtio,version=9p2000.L,msize=536870912",
+    return fmt::format("mountpoint -q {1} || sudo mount -t 9p {0} {1} -o "
+                       "trans=virtio,version=9p2000.L,msize=536870912",
                        tag_from_target(target),
                        target);
 }
