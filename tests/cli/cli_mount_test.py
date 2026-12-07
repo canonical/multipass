@@ -631,21 +631,6 @@ class TestMount:
                 assert f'Source path "{missing}" does not exist' in result
             assert mounts(instance) == {}
 
-    def test_native_mount_requires_stopped_vm(self, instance, mount_type):
-        if mount_type != "native" or cfg.driver != "qemu":
-            pytest.skip("Only QEMU native mounts require a stopped instance")
-
-        with TempDirectory() as mount_src:
-            with multipass(
-                "mount", "--type", "native", str(mount_src), instance
-            ) as result:
-                assert not result
-                assert (
-                    f"Please stop the instance {instance} before attempting native mounts."
-                    in result
-                )
-            assert mounts(instance) == {}
-
     def test_mount_survives_stop_start(self, instance, mount_type):
         with TempDirectory() as mount_src, src_to_dst(mount_src) as mount_dst:
             if mount_type == "native":
@@ -696,3 +681,28 @@ class TestMount:
         # Host source directory is now gone; starting the instance should still succeed.
         assert multipass("start", instance)
         assert mounts(instance) == {}
+
+
+@pytest.fixture
+def require_qemu():
+    if cfg.driver != "qemu":
+        pytest.skip("Only QEMU native mounts require a stopped instance")
+
+
+@pytest.mark.mount
+@pytest.mark.parametrize("mount_type", ["native"])
+@pytest.mark.usefixtures("require_qemu", "multipassd")
+class TestQemuNativeMount:
+    """QEMU-specific native mount tests."""
+
+    def test_native_mount_requires_stopped_vm(self, instance, mount_type):
+        with TempDirectory() as mount_src:
+            with multipass(
+                "mount", "--type", mount_type, str(mount_src), instance
+            ) as result:
+                assert not result
+                assert (
+                    f"Please stop the instance {instance} before attempting native mounts."
+                    in result
+                )
+            assert mounts(instance) == {}
