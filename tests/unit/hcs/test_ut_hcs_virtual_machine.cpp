@@ -1285,6 +1285,7 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, fetch_state_calls_persist_state_only_o
     api_state = hcs_system_state_t::running;
 
     mpt::MockVMStatusMonitor mock_monitor{};
+    EXPECT_CALL(mock_monitor, retrieve_mounts_for(dummy_vm_name));
 
     InSequence sequence;
     EXPECT_CALL(
