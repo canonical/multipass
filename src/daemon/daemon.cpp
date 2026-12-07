@@ -3309,7 +3309,8 @@ try
         auto old_specs = vm_specs;
         vm_ptr->restore_snapshot(request->snapshot(), vm_specs);
 
-        if (vm_specs != old_specs)
+        // If mounts changed, update_mounts_for already persisted the updated specs
+        if (vm_specs.mounts == old_specs.mounts && vm_specs != old_specs)
             persist_instances();
 
         server->Write(reply);
