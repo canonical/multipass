@@ -539,7 +539,7 @@ TEST_F(TestDaemonMount, queuedPruningDoesNotUndoLaterUnmount)
             vm = instance.get();
             MP_DELEGATE_MOCK_CALLS_ON_BASE(*vm, get_name, mp::BaseVirtualMachine);
             EXPECT_CALL(*vm, make_native_mount_handler("/good", _))
-                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/good", mount)));
             auto bad = std::make_unique<NiceMock<mpt::MockMountHandler>>();
             EXPECT_CALL(*bad, activate_impl).WillOnce(Throw(std::runtime_error{"bad mount"}));
             EXPECT_CALL(*vm, make_native_mount_handler("/bad", _)).WillOnce(Return(std::move(bad)));
@@ -562,7 +562,7 @@ TEST_F(TestDaemonMount, queuedPruningDoesNotUndoLaterUnmount)
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), {});
 
     EXPECT_CALL(*vm, make_native_mount_handler("/good", _))
-        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/good", mount)));
     std::thread{[&] { vm->add_mount("/good", mount, mp::ServerVariant{}); }}.join();
     QCoreApplication::sendPostedEvents(&daemon, QEvent::MetaCall);
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), {{"/good", mount}});
@@ -574,6 +574,7 @@ TEST_F(TestDaemonMount, mountAndUmountArePersisted)
                 filename] = plant_instance_json(fake_json_contents(mac_addr, extra_interfaces));
     config_builder.data_directory = temp_dir->path();
 
+    const mp::VMMount mount{mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
     EXPECT_CALL(*mock_factory, create_virtual_machine)
         .WillOnce([&](const auto& desc, const auto& key_provider, mp::VMStatusMonitor& monitor) {
             auto instance = std::make_unique<NiceMock<MountTestVirtualMachine>>(desc.vm_name,
@@ -583,7 +584,7 @@ TEST_F(TestDaemonMount, mountAndUmountArePersisted)
                                                                                 zone);
             MP_DELEGATE_MOCK_CALLS_ON_BASE(*instance, get_name, mp::BaseVirtualMachine);
             EXPECT_CALL(*instance, make_native_mount_handler(fake_target_path, _))
-                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>(fake_target_path, mount)));
             instance->load_mounts();
             return instance;
         });
@@ -602,7 +603,6 @@ TEST_F(TestDaemonMount, mountAndUmountArePersisted)
                     StrictMock<mpt::MockServerReaderWriter<mp::MountReply, mp::MountRequest>>{})
                     .ok());
 
-    const mp::VMMount mount{mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)),
                          {{fake_target_path, mount}});
 
@@ -645,7 +645,7 @@ TEST_F(TestDaemonMount, deletedInstancesKeepTheirMountsThroughRecovery)
             vm = instance.get();
             MP_DELEGATE_MOCK_CALLS_ON_BASE(*vm, get_name, mp::BaseVirtualMachine);
             EXPECT_CALL(*vm, make_native_mount_handler(fake_target_path, Eq(mount)))
-                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+                .WillOnce(Return(std::make_unique<mpt::StubMountHandler>(fake_target_path, mount)));
             instance->load_mounts();
             return instance;
         });

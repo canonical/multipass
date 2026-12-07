@@ -895,9 +895,9 @@ TEST_F(BaseVM, restoringSnapshotReconcilesAndReportsMounts)
 
     EXPECT_CALL(monitor, retrieve_mounts_for(Eq("vm"))).WillOnce(Return(current));
     EXPECT_CALL(vm, make_native_mount_handler(Eq("/kept"), _))
-        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/kept", kept)));
     EXPECT_CALL(vm, make_native_mount_handler(Eq("/gone"), _))
-        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/gone", gone)));
     vm.load_mounts();
 
     EXPECT_CALL(vm, make_specific_snapshot(_, _, _, _, _))
@@ -909,7 +909,7 @@ TEST_F(BaseVM, restoringSnapshotReconcilesAndReportsMounts)
     EXPECT_CALL(mock_snapshot, get_metadata).WillRepeatedly(ReturnRef(metadata));
 
     EXPECT_CALL(vm, make_native_mount_handler(Eq("/new"), _))
-        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/new", kept)));
     EXPECT_CALL(monitor, update_mounts_for(Eq("vm"), Eq(restored)));
 
     mp::VMSpecs specs{};
@@ -939,7 +939,7 @@ TEST_F(BaseVM, failingToRecordMountsDoesNotInterruptRestoringSnapshot)
     EXPECT_CALL(mock_snapshot, get_metadata).WillRepeatedly(ReturnRef(metadata));
 
     EXPECT_CALL(vm, make_native_mount_handler(Eq("/new"), _))
-        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/new", mount)));
     EXPECT_CALL(monitor, update_mounts_for)
         .WillOnce(Throw(std::runtime_error{"disk full"}))
         .WillRepeatedly(Return());
@@ -964,7 +964,7 @@ TEST_F(BaseVM, takingSnapshotRecordsTheInstanceMounts)
 
     EXPECT_CALL(monitor, retrieve_mounts_for).WillOnce(Return(own_mounts));
     EXPECT_CALL(vm, make_native_mount_handler)
-        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>()));
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/own", mount)));
     vm.load_mounts();
 
     mp::VMSpecs specs{};
