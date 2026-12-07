@@ -16,3 +16,18 @@ You can also launch images from a file or URL, as long as they provide the tools
 * SSH
 
 For more information on the system requirements for a particular image, refer to official documentation (for example: [Ubuntu Core system requirements](https://ubuntu.com/core/docs/system-requirements)).
+
+(explanation-image-aliases)=
+## Image aliases
+
+Launching an image using its name or its alias gives the same result. For example, `multipass launch 23.10` and `multipass launch mantic` will launch the same image.
+
+The aliases `lts` and `devel` are dynamic, that is, they change the image they alias from time to time, depending on the Ubuntu release.
+
+The available aliases are:
+- `default` - the default image on that remote
+- `lts` - the latest Long Term Support image
+- `devel` - the latest [development series](https://launchpad.net/ubuntu/devel) image (only on `daily:`)
+- `<codename>` - the code name of a [Ubuntu series](https://launchpad.net/ubuntu/+series)
+- `<c>` - the first letter of the code name
+- `<XX.YY>` - the version number of a series
