@@ -21,6 +21,7 @@
 #include "mock_cloud_init_file_ops.h"
 #include "mock_file_ops.h"
 #include "mock_logger.h"
+#include "mock_mount_handler.h"
 #include "mock_snapshot.h"
 #include "mock_ssh_test_fixture.h"
 #include "mock_status_monitor.h"
@@ -973,6 +974,33 @@ TEST_F(BaseVM, takingSnapshotRecordsTheInstanceMounts)
         .WillOnce(Return(std::make_shared<NiceMock<mpt::MockSnapshot>>()));
 
     vm.take_snapshot(specs, "snap", "");
+}
+
+TEST_F(BaseVM, addMountActivatesOnlyWhenRunning)
+{
+    NiceMock<mpt::MockVMStatusMonitor> monitor;
+    NiceMock<MockBaseVirtualMachine> vm{"vm",
+                                        mp::VirtualMachineDescription{},
+                                        monitor,
+                                        key_provider,
+                                        zone};
+
+    mpt::TempDir source;
+    const mp::VMMount mount{source.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
+
+    auto stopped_handler = std::make_unique<NiceMock<mpt::MockMountHandler>>();
+    EXPECT_CALL(*stopped_handler, activate_impl).Times(0);
+    EXPECT_CALL(vm, fetch_state).WillOnce(Return(mp::VirtualMachine::State::stopped));
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/stopped"), Eq(mount)))
+        .WillOnce(Return(std::move(stopped_handler)));
+    vm.add_mount("/stopped", mount, mp::ServerVariant{});
+
+    auto running_handler = std::make_unique<NiceMock<mpt::MockMountHandler>>();
+    EXPECT_CALL(*running_handler, activate_impl).Times(1);
+    EXPECT_CALL(vm, fetch_state).WillOnce(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/running"), Eq(mount)))
+        .WillOnce(Return(std::move(running_handler)));
+    vm.add_mount("/running", mount, mp::ServerVariant{});
 }
 
 TEST_F(BaseVM, restoresSnapshotsWithExtraInterfaceDiff)
