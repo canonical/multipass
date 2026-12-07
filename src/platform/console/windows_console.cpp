@@ -37,6 +37,7 @@ namespace
 constexpr auto category = "windows console";
 constexpr auto term_type = "xterm-256color";
 constexpr auto chunk = 4096u;
+constexpr long socket_wait_timeout_us = 100'000;
 
 mp::Console::ConsoleGeometry get_console_size(HANDLE handle)
 {
@@ -127,32 +128,48 @@ void mp::WindowsConsole::write_console()
     DWORD write;
     std::array<char, chunk> buffer;
     int num_bytes{0};
-    fd_set read_set;
     HANDLE current_handle{output_handle};
 
-    FD_ZERO(&read_set);
-    FD_SET(session_socket_fd, &read_set);
-
-    if (select(0, &read_set, nullptr, nullptr, nullptr) < 1)
-        return;
-
+    // libssh may already hold more data than one chunk, read from the socket in earlier calls or
+    // while writing to the channel. Drain that first, since waiting on the socket would not see it.
     {
         std::lock_guard<std::mutex> lock(ssh_mutex);
         num_bytes = MP_LIBSSH.ssh_channel_read_nonblocking(channel, buffer.data(), chunk, 0);
 
         // Try reading from stderr if nothing is returned from stdout
-        if (num_bytes == 0)
+        if (num_bytes == 0 || num_bytes == SSH_EOF)
         {
+            const auto stdout_result = num_bytes;
             num_bytes = MP_LIBSSH.ssh_channel_read_nonblocking(channel, buffer.data(), chunk, 1);
             current_handle = error_handle;
+
+            // Reading stderr polls the socket and may have completed a buffered stdout packet;
+            // re-check stdout before waiting on the socket
+            if (stdout_result == 0 && num_bytes == 0)
+            {
+                num_bytes = MP_LIBSSH.ssh_channel_read_nonblocking(channel,
+                                                                   buffer.data(),
+                                                                   chunk,
+                                                                   0);
+                current_handle = output_handle;
+            }
+        }
+
+        if (num_bytes == SSH_EOF)
+        {
+            // Force the channel to close once EOF is reached, but only if there is no unread data
+            // left on either stream (a poll on one stream may have buffered data for the other)
+            if (MP_LIBSSH.ssh_channel_is_eof(channel))
+                MP_LIBSSH.ssh_channel_close(channel);
+
+            return;
         }
     }
 
     if (num_bytes < 1)
     {
-        // Force the channel to close if EOF is detected from the channel_read
-        if (num_bytes == SSH_EOF)
-            MP_LIBSSH.ssh_channel_close(channel);
+        if (num_bytes == 0)
+            wait_for_session_socket();
 
         return;
     }
@@ -166,6 +183,18 @@ void mp::WindowsConsole::write_console()
     {
         WriteFile(current_handle, buffer.data(), num_bytes, &write, nullptr);
     }
+}
+
+void mp::WindowsConsole::wait_for_session_socket() const
+{
+    fd_set read_set;
+    FD_ZERO(&read_set);
+    FD_SET(session_socket_fd, &read_set);
+
+    // Bounded, so that data which another thread pulls off the socket into libssh's buffers (e.g.
+    // while writing to the channel) is still picked up when nothing else arrives on the socket
+    timeval timeout{0, socket_wait_timeout_us};
+    select(0, &read_set, nullptr, nullptr, &timeout);
 }
 
 void mp::WindowsConsole::exit_console()

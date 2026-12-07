@@ -46,6 +46,7 @@ private:
     void setup_console();
     void restore_console();
     void update_ssh_pty_size();
+    void wait_for_session_socket() const;
 
     bool interactive{false};
     HANDLE input_handle;
