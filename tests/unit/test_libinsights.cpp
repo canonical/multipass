@@ -74,7 +74,7 @@ TEST_F(LibInsights, consentCanBeCreatedAndUpdated)
         EXPECT_EQ(insights_get_consent_state(&config, "multipass"),
                   consent ? INSIGHTS_CONSENT_TRUE : INSIGHTS_CONSENT_FALSE);
 
-        insights_free(error);
+        insights_free_string(error);
     }
 }
 
@@ -86,6 +86,6 @@ TEST_F(LibInsights, consentIsSpecificToSource)
     EXPECT_EQ(insights_get_consent_state(&config, "other"), INSIGHTS_CONSENT_UNKNOWN);
     EXPECT_EQ(insights_get_consent_state(&config, "multipass"), INSIGHTS_CONSENT_TRUE);
 
-    insights_free(error);
+    insights_free_string(error);
 }
 } // namespace multipass::test
