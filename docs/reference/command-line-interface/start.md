@@ -13,6 +13,8 @@ Launching primary |
 
 Only instances in `Stopped` or `Suspended` status can be started. Running instances can be restarted with [`multipass restart`](/reference/command-line-interface/restart), stopped with [`multipass stop`](/reference/command-line-interface/stop), and suspended with [`multipass suspend`](/reference/command-line-interface/suspend).
 
+If a launch times out and the instance shows `Unknown`, run `multipass start <name>` to retry the SSH connection. Once the guest accepts the connection, Multipass marks it as `Running`.
+
 ---
 
 The full `multipass help start` output explains the available options:
