@@ -286,6 +286,7 @@ if(MULTIPASS_ENABLE_INSIGHTS)
   install(IMPORTED_RUNTIME_ARTIFACTS ubuntu-insights::insights
     RUNTIME DESTINATION bin
     LIBRARY DESTINATION lib
+    COMPONENT multipassd
   )
 endif()
 
