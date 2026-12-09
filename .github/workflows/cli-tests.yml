@@ -139,6 +139,7 @@ jobs:
           submodules: false
           sparse-checkout: |
             tests/cli
+            .github/actions
 
       # Install specific python
       - uses: actions/setup-python@v7
@@ -179,7 +180,10 @@ jobs:
 
       - name: Install package (Snap)
         if: runner.os == 'Linux'
-        run: ${{ matrix.cmd-prologue }}${{ matrix.sudo-cmd }} snap install multipass --channel=${{ matrix['snap-channel'] }}
+        uses: ./.github/actions/snap-install
+        with:
+          name: multipass
+          channel: ${{ matrix['snap-channel'] }}
 
       - name: Install package (macOS)
         if: runner.os == 'macOS'
