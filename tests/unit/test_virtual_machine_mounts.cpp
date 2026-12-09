@@ -115,6 +115,28 @@ TEST_F(VirtualMachineMounts, loadKeepsFailedMountsRecordsErrorAndRetriesOnActiva
     EXPECT_THAT(mounts.errors(), IsEmpty());
 }
 
+TEST_F(VirtualMachineMounts, prepareAllRetriesFailedHandlersAndUpdatesErrors)
+{
+    auto* good = expect_handler("/good", native);
+    EXPECT_CALL(make_handler, Call("/bad", _))
+        .WillOnce(Throw(std::runtime_error{"no source"}))
+        .WillOnce(Throw(std::runtime_error{"still missing"}));
+
+    mounts.load({{"/good", native}, {"/bad", native}});
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "no source")));
+
+    mounts.prepare_all();
+    EXPECT_THAT(mounts.errors(), ElementsAre(Pair("/bad", "still missing")));
+
+    auto* recovered = expect_handler("/bad", native);
+    mounts.prepare_all();
+    EXPECT_THAT(mounts.errors(), IsEmpty());
+
+    EXPECT_CALL(*good, activate_impl);
+    EXPECT_CALL(*recovered, activate_impl);
+    EXPECT_THAT(mounts.activate_all(server).failed, IsEmpty());
+}
+
 TEST_F(VirtualMachineMounts, removeWorksOnFailedToLoadMount)
 {
     EXPECT_CALL(make_handler, Call("/bad", _)).WillOnce(Throw(std::runtime_error{"no source"}));

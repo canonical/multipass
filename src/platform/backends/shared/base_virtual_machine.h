@@ -185,7 +185,9 @@ protected:
     // Concrete backends call load_mounts() at the end of their constructors and unload_mounts()
     // at the start of their destructors, so mount handlers never outlive the full instance. They
     // last as long as it does, so a deleted instance keeps its mounts, stopped, until it is purged.
+    // Backends whose handlers must attach before boot call prepare_mounts() prior to starting.
     void load_mounts();
+    void prepare_mounts();
     void unload_mounts();
 
 private:
