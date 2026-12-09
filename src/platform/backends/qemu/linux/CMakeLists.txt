@@ -26,6 +26,7 @@ target_include_directories(qemu_platform_impl PRIVATE ../)
 
 target_link_libraries(qemu_platform_impl
   logger
+  network
   shared_linux
   utils
   Qt6::Core)

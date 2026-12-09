@@ -18,6 +18,7 @@
 #include "dnsmasq_server.h"
 #include "dnsmasq_process_spec.h"
 
+#include <multipass/dhcp_release.h>
 #include <multipass/format.h>
 #include <multipass/logging/log.h>
 #include <multipass/process/process.h>
@@ -149,38 +150,27 @@ void mp::DNSMasqServer::release_mac(const std::string& hw_addr, const QString& b
         return;
     }
 
-    QProcess dhcp_release;
-    QObject::connect(&dhcp_release,
-                     &QProcess::errorOccurred,
-                     [&ip, &hw_addr](QProcess::ProcessError error) {
-                         mpl::warn(log_category,
-                                   "failed to release ip addr {} with mac {}: {}",
-                                   ip.value().as_string(),
-                                   hw_addr,
-                                   utils::qenum_to_string(error));
-                     });
-
-    auto log_exit_status = [&ip, &hw_addr](int exit_code, QProcess::ExitStatus exit_status) {
-        if (exit_code == 0 && exit_status == QProcess::NormalExit)
-            return;
-
+    const auto it = std::ranges::find_if(subnets, [&bridge_name](const auto& bridge_subnet) {
+        return bridge_subnet.first == bridge_name;
+    });
+    if (it == subnets.end())
+    {
         mpl::warn(log_category,
-                  "failed to release ip addr {} with mac {}, exit_code: {}",
-                  ip.value().as_string(),
+                  "failed to release ip addr {} with mac {}: unknown bridge {}",
+                  ip->as_string(),
                   hw_addr,
-                  exit_code);
-    };
-    QObject::connect(
-        &dhcp_release,
-        static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
-        log_exit_status);
+                  bridge_name);
+        return;
+    }
 
-    dhcp_release.start("dhcp_release",
-                       QStringList()
-                           << bridge_name << QString::fromStdString(ip.value().as_string())
-                           << QString::fromStdString(hw_addr));
-
-    dhcp_release.waitForFinished();
+    const auto server_ip = it->second.min_address();
+    if (!MP_DHCP_RELEASE.send_release(hw_addr, *ip, server_ip, bridge_name.toStdString()))
+    {
+        mpl::warn(log_category,
+                  "failed to release ip addr {} with mac {}",
+                  ip->as_string(),
+                  hw_addr);
+    }
 }
 
 void mp::DNSMasqServer::check_dnsmasq_running()
