@@ -263,11 +263,17 @@ std::string mp::utils::escape_for_shell(const std::string& in)
     return ret;
 }
 
-std::vector<std::string> mp::utils::split(const std::string& string, const std::string& delimiter)
+std::vector<std::string> mp::utils::split(const std::string& string,
+                                          const std::string& delimiter,
+                                          SplitBehavior behavior)
 {
     std::regex regex(delimiter);
-    return {std::sregex_token_iterator{string.begin(), string.end(), regex, -1},
-            std::sregex_token_iterator{}};
+    std::vector<std::string> tokens{
+        std::sregex_token_iterator{string.begin(), string.end(), regex, -1},
+        std::sregex_token_iterator{}};
+    if (behavior == SplitBehavior::skip_empty)
+        std::erase(tokens, "");
+    return tokens;
 }
 
 std::string mp::utils::generate_mac_address()
