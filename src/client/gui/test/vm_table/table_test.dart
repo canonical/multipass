@@ -147,7 +147,7 @@ void main() {
     });
 
     testWidgets(
-        'keeps sorting the same column when a preceding column is hidden',
+        'keeps sorting the same column when a preceding column is removed',
         (tester) async {
       final name = nameHeader();
       final static = staticHeader();
@@ -161,7 +161,7 @@ void main() {
       expect(arrowIn('Static'), findsNothing);
     });
 
-    testWidgets('stops sorting when the sorted column is hidden',
+    testWidgets('stops sorting when the sorted column is removed',
         (tester) async {
       final name = nameHeader();
       await tester.pumpWidget(buildWidget([lengthHeader(), name]));
