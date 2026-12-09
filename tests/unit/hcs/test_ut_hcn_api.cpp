@@ -381,10 +381,10 @@ TEST_F(HyperVHCNAPI_UnitTests, create_network_success_with_dns)
         params.guid = "{b70c479d-f808-4053-aafa-705bc15b6d68}";
         params.ipams = {
             hcn::HcnIpam{hcn::HcnIpamType::Static(), {hcn::HcnSubnet{"172.50.224.0/20"}}}};
-        params.dns = hcn::HcnDns{"mshome.net",
-                                 {"mshome.net", "example.test"},
-                                 {"172.50.224.1"},
-                                 {}};
+        params.dns = hcn::HcnDns{.domain = "mshome.net",
+                                 .search = {"mshome.net", "example.test"},
+                                 .server_list = {"172.50.224.1"},
+                                 .options = {}};
 
         const auto& [status, status_msg] = HCN().create_network(params);
         ASSERT_TRUE(status.success());
