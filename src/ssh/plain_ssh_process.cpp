@@ -75,6 +75,8 @@ mp::PlainSSHProcess::ChannelUPtr mp::PlainSSHProcess::make_channel(ssh_session r
                                                                    const std::string& cmd,
                                                                    ssh_channel_callbacks cb)
 {
+    assert(raw_session && "precondition - need an actual session");
+
     if (!MP_LIBSSH.ssh_is_connected(raw_session))
         throw SSHException(fmt::format(
             "unable to create a channel for remote process: '{}', the SSH session is not connected",
@@ -99,15 +101,15 @@ mp::PlainSSHProcess::ChannelUPtr mp::PlainSSHProcess::make_channel(ssh_session r
     return channel;
 }
 
-mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& raw_session,
+mp::PlainSSHProcess::PlainSSHProcess(ssh_session raw_session,
                                      const std::string& cmd,
                                      std::unique_lock<std::mutex> session_lock)
     : session_lock{std::move(session_lock)}, // this is held until dtor, exit_code, borrow_channel,
                                              // or release_channel
-      raw_session{&raw_session},
+      raw_session{raw_session},
       cmd{cmd},
       cb{make_channel_callbacks()},
-      channel{make_channel(this->raw_session, cmd, cb.get())}
+      channel{make_channel(raw_session, cmd, cb.get())}
 {
     assert(this->session_lock.owns_lock());
 }
