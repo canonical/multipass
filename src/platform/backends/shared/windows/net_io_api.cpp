@@ -21,7 +21,8 @@ namespace multipass::hyperv
 {
 namespace
 {
-void free_mib_table(MIB_IPNET_TABLE2* table)
+template <typename T>
+void free_mib_table(T* table)
 {
     ::FreeMibTable(table);
 }
@@ -57,11 +58,18 @@ IpNetTableResult NetIOAPI::GetIpNetTable2(ADDRESS_FAMILY Family) const
 {
     PMIB_IPNET_TABLE2 table{};
     const auto error = ::GetIpNetTable2(Family, &table);
-    return {error, IpNetTable{table, &free_mib_table}};
+    return {error, IpNetTable{table, &free_mib_table<MIB_IPNET_TABLE2>}};
 }
 
 DWORD NetIOAPI::DeleteIpNetEntry2(const MIB_IPNET_ROW2* Row) const
 {
     return ::DeleteIpNetEntry2(Row);
+}
+
+UnicastIpAddressTableResult NetIOAPI::GetUnicastIpAddressTable(ADDRESS_FAMILY Family) const
+{
+    PMIB_UNICASTIPADDRESS_TABLE table{};
+    const auto error = ::GetUnicastIpAddressTable(Family, &table);
+    return {error, UnicastIpAddressTable{table, &free_mib_table<MIB_UNICASTIPADDRESS_TABLE>}};
 }
 } // namespace multipass::hyperv
