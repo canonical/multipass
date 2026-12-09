@@ -42,6 +42,10 @@ public:
                 (ADDRESS_FAMILY Family),
                 (const override));
     MOCK_METHOD(DWORD, DeleteIpNetEntry2, (const MIB_IPNET_ROW2* Row), (const override));
+    MOCK_METHOD(hyperv::UnicastIpAddressTableResult,
+                GetUnicastIpAddressTable,
+                (ADDRESS_FAMILY Family),
+                (const override));
 
     MP_MOCK_SINGLETON_BOILERPLATE(MockNetIOAPI, NetIOAPI);
 };
