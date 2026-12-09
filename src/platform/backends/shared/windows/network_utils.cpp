@@ -17,9 +17,9 @@
 
 #include "network_utils.h"
 
-#include "dhcp_release.h"
 #include "net_io_api.h"
 
+#include <multipass/dhcp_release.h>
 #include <multipass/logging/log.h>
 #include <multipass/utils.h>
 
@@ -67,7 +67,7 @@ bool matches_mac(const MIB_IPNET_ROW2& row,
 std::optional<std::array<std::uint8_t, ethernet_address_length>> validated_mac(
     const std::string& mac_address)
 {
-    const auto mac = parse_mac_address(mac_address);
+    const auto mac = utils::parse_mac_address(mac_address);
     if (!mac)
         logging::error(log_category, "Invalid MAC address `{}`", mac_address);
 
@@ -234,29 +234,6 @@ bool release_ics_lease(const std::string& mac_address,
     }
 
     return released && neighbors_removed;
-}
-
-std::optional<std::array<std::uint8_t, ethernet_address_length>> parse_mac_address(
-    std::string mac_address)
-{
-    std::ranges::replace(mac_address, '-', ':');
-
-    if (!utils::valid_mac_address(mac_address))
-        return std::nullopt;
-
-    std::array<std::uint8_t, ethernet_address_length> address{};
-    for (std::size_t index = 0; index < address.size(); ++index)
-    {
-        unsigned int octet = 0;
-        const auto* begin = mac_address.data() + index * 3;
-        const auto [end, error] = std::from_chars(begin, begin + 2, octet, 16);
-        if (error != std::errc{} || end != begin + 2)
-            utils::UNREACHABLE("from_chars");
-
-        address[index] = static_cast<std::uint8_t>(octet);
-    }
-
-    return address;
 }
 
 } // namespace multipass

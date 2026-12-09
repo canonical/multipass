@@ -23,15 +23,11 @@
 
 #include <iphlpapi.h>
 
-#include <array>
-#include <cstdint>
 #include <optional>
 #include <string>
 
 namespace multipass
 {
-[[nodiscard]] std::optional<std::array<std::uint8_t, 6>> parse_mac_address(std::string mac_address);
-
 // Only entries on `interface_luid` are considered: the same MAC can have permanent entries on
 // other interfaces, e.g. leases offered by DHCP servers of other networks on the same vSwitch.
 [[nodiscard]] std::optional<std::string> permanent_ipv4_neighbor(const std::string& mac_address,

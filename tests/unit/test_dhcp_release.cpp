@@ -15,9 +15,9 @@
  *
  */
 
-#include "tests/unit/common.h"
+#include "common.h"
 
-#include "shared/windows/dhcp_release.h"
+#include <multipass/dhcp_release.h>
 
 #include <span>
 
