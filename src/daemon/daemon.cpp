@@ -688,10 +688,8 @@ LinearInstanceSelection select_instances_by_zones(InstanceTable& instances, cons
     LinearInstanceSelection selection;
     for (auto it = instances.begin(); it != instances.end(); ++it)
     {
-        // TODO(C++23): Use `std::ranges::contains` instead of `std::ranges::find`.
         const auto& name = it->second->get_zone().get_name();
-        if (std::ranges::find(zones, name, [](const auto& i) { return i.get().get_name(); }) !=
-            zones.end())
+        if (std::ranges::contains(zones, name, [](const auto& i) { return i.get().get_name(); }))
         {
             selection.push_back(it);
         }
@@ -2361,12 +2359,14 @@ try
             "information\n"
             "on how to enable them."));
 
-    mp::id_mappings uid_mappings, gid_mappings;
-    for (const auto& map : request->mount_maps().uid_mappings())
-        uid_mappings.push_back({map.host_id(), map.instance_id()});
-
-    for (const auto& map : request->mount_maps().gid_mappings())
-        gid_mappings.push_back({map.host_id(), map.instance_id()});
+    const auto to_id_mappings = [](const auto& maps) {
+        return maps | std::views::transform([](const auto& map) {
+                   return std::pair{map.host_id(), map.instance_id()};
+               }) |
+               std::ranges::to<mp::id_mappings>();
+    };
+    const auto uid_mappings = to_id_mappings(request->mount_maps().uid_mappings());
+    const auto gid_mappings = to_id_mappings(request->mount_maps().gid_mappings());
 
     fmt::memory_buffer errors;
     for (const auto& path_entry : request->target_paths())
@@ -4368,13 +4368,9 @@ mp::Daemon::async_wait_multiple_vms_ready(grpc::ServerReaderWriterInterface<Repl
 
     return QtFuture::whenAll(futures.begin(), futures.end())
         .then([](const QList<QFuture<ReadinessResult>>& finished_futures) {
-            std::vector<ReadinessResult> results;
-            results.reserve(finished_futures.size());
-
-            for (const auto& future : finished_futures)
-                results.push_back(future.result());
-
-            return results;
+            return finished_futures |
+                   std::views::transform([](const auto& future) { return future.result(); }) |
+                   std::ranges::to<std::vector<ReadinessResult>>();
         });
 }
 
