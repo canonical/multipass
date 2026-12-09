@@ -3871,10 +3871,16 @@ void mp::Daemon::create_vm(const CreateRequest* request,
         }
     };
 
-    auto finish_create = [this, server, context, name, timeout, start](
+    auto finish_create = [this, zone_name, server, context, name, timeout, start](
                              QFuture<mp::VirtualMachineDescription> future) {
         try
         {
+            // If the zone was made unavailable while the Qt thread was preparing the instance,
+            // we cannot continue launching
+            if (!zone_name.empty() && config->factory->supports_availability_zones() &&
+                !config->az_manager->get_zone(zone_name).is_available())
+                throw AvailabilityZoneUnavailable{zone_name};
+
             auto vm_desc = future.result();
 
             vm_instance_specs[name] = {

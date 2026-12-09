@@ -1346,6 +1346,21 @@ QString mp::platform::Platform::path_to_qstr(const std::filesystem::path& path) 
     return QString::fromStdWString(path.generic_wstring());
 }
 
+std::optional<QString> mp::platform::Platform::convert_uri_to_path_deprecated(
+    const QString& uri) const
+{
+    if (uri.startsWith("file://"))
+    {
+        const auto extracted = uri.sliced(7);
+
+        const auto with_drive_regex = QRegularExpression{"^\\/[a-zA-Z]:"};
+        const auto drop_third_slash = with_drive_regex.match(extracted).hasMatch();
+        return drop_third_slash ? extracted.sliced(1) : extracted;
+    }
+
+    return std::nullopt;
+}
+
 void mp::platform::Platform::shutdown_socket(mp::Socket socket) const
 {
     if (::shutdown(socket, SD_BOTH) == SOCKET_ERROR)
