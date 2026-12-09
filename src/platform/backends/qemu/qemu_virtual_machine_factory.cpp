@@ -73,6 +73,12 @@ void mp::QemuVirtualMachineFactory::remove_resources_for_impl(const std::string&
     qemu_platform->remove_resources_for(name);
 }
 
+void mp::QemuVirtualMachineFactory::reconcile_network_leases(
+    const std::unordered_set<std::string>& active_macs)
+{
+    qemu_platform->reconcile_network_leases(active_macs);
+}
+
 mp::VMImage mp::QemuVirtualMachineFactory::prepare_source_image(const mp::VMImage& source_image)
 {
     VMImage image{source_image};

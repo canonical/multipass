@@ -317,6 +317,35 @@ TEST_F(DNSMasqServer, releaseMacLogsFailures)
                                      hw_addr)));
 }
 
+TEST_F(DNSMasqServer, reconcileLeasesReleasesOnlyStaleInSubnetLeases)
+{
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    const std::string active_hw{"52:54:00:aa:bb:01"};
+    const std::string stale_hw{"52:54:00:aa:bb:02"};
+    const std::string other_subnet_hw{"52:54:00:aa:bb:03"};
+
+    mpt::make_file_with_content(QDir{data_dir.path()}.filePath("dnsmasq.leases"),
+                                fmt::format("duid 00:01:00:01\n"
+                                            "0 {} 192.168.64.10 active-vm *\n"
+                                            "0 {} 192.168.64.20 stale-vm *\n"
+                                            "0 {} 10.130.128.252 unserved-vm *\n"
+                                            "0 52:54:00:aa:bb:04 not-an-ip malformed *\n",
+                                            active_hw,
+                                            stale_hw,
+                                            other_subnet_hw));
+
+    auto dns = make_default_dnsmasq_server();
+
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(stale_hw,
+                             mp::IPAddress{"192.168.64.20"},
+                             default_subnet.min_address(),
+                             dummy_bridge.toStdString()))
+        .WillOnce(Return(true));
+
+    dns.reconcile_leases({active_hw});
+}
+
 TEST_F(DNSMasqServer, dnsmasqStartsAndDoesNotThrow)
 {
     auto dns = make_default_dnsmasq_server();
