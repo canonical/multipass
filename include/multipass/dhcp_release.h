@@ -20,10 +20,10 @@
 #include <multipass/ip_address.h>
 #include <multipass/singleton.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
 #define MP_DHCP_RELEASE multipass::DhcpRelease::instance()
 
@@ -34,10 +34,11 @@ class DhcpRelease : public Singleton<DhcpRelease>
 public:
     using Singleton<DhcpRelease>::Singleton;
 
-    [[nodiscard]] static std::optional<std::vector<std::uint8_t>> build_release_packet(
-        const std::string& mac_address,
-        const IPAddress& client_ip,
-        const IPAddress& server_ip);
+    using Packet = std::array<std::uint8_t, 250>;
+
+    [[nodiscard]] static std::optional<Packet> build_release_packet(const std::string& mac_address,
+                                                                    const IPAddress& client_ip,
+                                                                    const IPAddress& server_ip);
 
     [[nodiscard]] virtual bool send_release(const std::string& mac_address,
                                             const IPAddress& client_ip,
