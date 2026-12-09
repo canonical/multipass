@@ -4266,7 +4266,7 @@ QFuture<mp::ReadinessResult> mp::Daemon::async_wait_vm_ready_impl(
         std::exception_ptr sshfs_missing_error;
     };
 
-    auto wait_op = [=, vm = it->second, vm_mounts = std::move(vm_mounts)]() {
+    auto wait_op = [=, this, vm = it->second, vm_mounts = std::move(vm_mounts)]() {
         vm->wait_until_ssh_up(timeout);
         publish_dns_record(*config->dns_provider, name, *vm);
 
