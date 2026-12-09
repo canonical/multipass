@@ -49,6 +49,9 @@ public:
 
     virtual std::optional<IPAddress> get_ip_for(const std::string& hw_addr) = 0;
     virtual void remove_resources_for(const std::string&) = 0;
+    virtual void release_network_lease(const VirtualMachineDescription&)
+    {
+    }
     virtual void reconcile_network_leases(const std::unordered_set<std::string>& /*active_macs*/)
     {
     }

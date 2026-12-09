@@ -290,7 +290,7 @@ TEST_F(DNSMasqServer, releaseMacLogsFailureOnUnknownBridge)
 
     dns.release_mac(hw_addr, QStringLiteral("unknown-bridge"));
 
-    EXPECT_THAT(logger->logged_lines, Contains(HasSubstr("unknown bridge unknown-bridge")));
+    EXPECT_THAT(logger->logged_lines, Contains(HasSubstr("on bridge unknown-bridge")));
 }
 
 TEST_F(DNSMasqServer, releaseMacLogsFailures)
@@ -315,6 +315,46 @@ TEST_F(DNSMasqServer, releaseMacLogsFailures)
                 Contains(fmt::format("failed to release ip addr {} with mac {}",
                                      expected_ip.as_string(),
                                      hw_addr)));
+}
+
+TEST_F(DNSMasqServer, releaseMacSelectsLeaseOnRequestedBridge)
+{
+    auto [dhcp, guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    const mp::Subnet other{"192.168.65.0/24"};
+    mp::DNSMasqServer dns{data_dir.path(), {{dummy_bridge, default_subnet}, {"other", other}}};
+    mpt::make_file_with_content(QDir{data_dir.path()}.filePath("dnsmasq.leases"),
+                                fmt::format("0 {} 192.168.65.40 other *\n0 {} {} vm *\n",
+                                            hw_addr,
+                                            hw_addr,
+                                            expected_ip.as_string()));
+    EXPECT_CALL(*dhcp,
+                send_release(hw_addr,
+                             expected_ip,
+                             default_subnet.min_address(),
+                             dummy_bridge.toStdString()))
+        .WillOnce(Return(true));
+    dns.release_mac(hw_addr, dummy_bridge);
+}
+
+TEST_F(DNSMasqServer, reconcilesRemainingLeasesWhenDnsmasqRewritesFile)
+{
+    auto [dhcp, guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    auto dns = make_default_dnsmasq_server();
+    const auto path = QDir{data_dir.path()}.filePath("dnsmasq.leases");
+    mpt::make_file_with_content(
+        path,
+        fmt::format("0 {} {} vm *\n{}\n0 52:54:00:aa:bb:02 192.168.64.20 stale *\n",
+                    hw_addr,
+                    expected_ip.as_string(),
+                    std::string(65536, ' ')));
+    InSequence sequence;
+    EXPECT_CALL(*dhcp, send_release(hw_addr, expected_ip, _, _)).WillOnce([&](auto&&...) {
+        mpt::make_file_with_content(path, "");
+        return true;
+    });
+    EXPECT_CALL(*dhcp, send_release("52:54:00:aa:bb:02", mp::IPAddress{"192.168.64.20"}, _, _))
+        .WillOnce(Return(true));
+    dns.reconcile_leases({});
 }
 
 TEST_F(DNSMasqServer, reconcileLeasesReleasesOnlyStaleInSubnetLeases)
