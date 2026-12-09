@@ -615,7 +615,7 @@ TEST_F(TestDaemonRestore, persistsInstancesOnceWhenRestoreChangesMounts)
     EXPECT_CALL(*instance, restore_snapshot(Eq(snapshot_name), _))
         .WillOnce([&](const std::string&, mp::VMSpecs& specs) {
             specs.num_cores += 1;
-            monitor->update_mounts_for(mock_instance_name, restored_mounts);
+            monitor->on_mounts_changed(mock_instance_name, restored_mounts);
         });
     EXPECT_CALL(mock_factory, create_virtual_machine)
         .WillOnce([&](const auto&, const auto&, mp::VMStatusMonitor& mon) {
