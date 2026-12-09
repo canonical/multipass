@@ -25,6 +25,9 @@
 #include <multipass/ssh/throw_on_error.h>
 #include <multipass/top_catch_all.h>
 
+#include <libssh/callbacks.h>
+#include <libssh/libssh.h>
+
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -38,37 +41,63 @@ namespace
 {
 constexpr auto category = "ssh process";
 
-auto make_channel(ssh_session raw_session, const std::string& cmd, ssh_channel_callbacks cb)
+using EventUPtr = std::unique_ptr<ssh_event_struct, void (*)(ssh_event)>;
+
+EventUPtr make_session_event(ssh_session raw_session, const std::string& cmd)
+{
+    EventUPtr event{MP_LIBSSH.ssh_event_new(), [](ssh_event e) { MP_LIBSSH.ssh_event_free(e); }};
+
+    std::optional<std::string> err = std::nullopt;
+    if (!event)
+        err = "could not allocate a libssh event context";
+    else if (MP_LIBSSH.ssh_event_add_session(event.get(), raw_session) != SSH_OK)
+    {
+        const auto raw_err = MP_LIBSSH.ssh_get_error(raw_session);
+        err = fmt::format("could not add a libssh event context to the SSH session: {}",
+                          raw_err && *raw_err ? raw_err : "no detail");
+    }
+
+    if (err.has_value())
+    {
+        throw mp::SSHProcessExitError{cmd, err.value()};
+    }
+
+    return event;
+}
+} // namespace
+
+void mp::PlainSSHProcess::ChannelDeleter::operator()(ssh_channel chan) const noexcept
+{
+    MP_LIBSSH.ssh_channel_free(chan);
+}
+
+mp::PlainSSHProcess::ChannelUPtr mp::PlainSSHProcess::make_channel(ssh_session raw_session,
+                                                                   const std::string& cmd,
+                                                                   ssh_channel_callbacks cb)
 {
     if (!MP_LIBSSH.ssh_is_connected(raw_session))
-        throw mp::SSHException(fmt::format(
+        throw SSHException(fmt::format(
             "unable to create a channel for remote process: '{}', the SSH session is not connected",
             cmd));
 
-    mp::PlainSSHProcess::ChannelUPtr channel{
-        MP_LIBSSH.ssh_channel_new(raw_session),
-        [](ssh_channel ch) { MP_LIBSSH.ssh_channel_free(ch); }};
+    ChannelUPtr channel{MP_LIBSSH.ssh_channel_new(raw_session)};
     // Add callbacks before traffic is open
-    mp::SSH::throw_on_error(
-        channel,
-        raw_session,
-        fmt::format("[{}] failed to add channel callbacks", category).c_str(),
-        std::bind_front(&mp::Libssh::ssh_add_channel_callbacks, &mp::Libssh::instance()),
-        cb);
-    mp::SSH::throw_on_error(
-        channel,
-        raw_session,
-        fmt::format("[{}] failed to open session channel", category).c_str(),
-        std::bind_front(&mp::Libssh::ssh_channel_open_session, &mp::Libssh::instance()));
-    mp::SSH::throw_on_error(
-        channel,
-        raw_session,
-        fmt::format("[{}] exec request failed", category).c_str(),
-        std::bind_front(&mp::Libssh::ssh_channel_request_exec, &mp::Libssh::instance()),
-        cmd.c_str());
+    SSH::throw_on_error(channel,
+                        raw_session,
+                        fmt::format("[{}] failed to add channel callbacks", category).c_str(),
+                        std::bind_front(&Libssh::ssh_add_channel_callbacks, &Libssh::instance()),
+                        cb);
+    SSH::throw_on_error(channel,
+                        raw_session,
+                        fmt::format("[{}] failed to open session channel", category).c_str(),
+                        std::bind_front(&Libssh::ssh_channel_open_session, &Libssh::instance()));
+    SSH::throw_on_error(channel,
+                        raw_session,
+                        fmt::format("[{}] exec request failed", category).c_str(),
+                        std::bind_front(&Libssh::ssh_channel_request_exec, &Libssh::instance()),
+                        cmd.c_str());
     return channel;
 }
-} // namespace
 
 mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& raw_session,
                                      const std::string& cmd,
@@ -78,7 +107,7 @@ mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& raw_session,
       raw_session{&raw_session},
       cmd{cmd},
       cb{make_channel_callbacks()},
-      channel{make_channel(this->raw_session, cmd, &cb)}
+      channel{make_channel(this->raw_session, cmd, cb.get())}
 {
     assert(this->session_lock.owns_lock());
 }
@@ -86,19 +115,19 @@ mp::PlainSSHProcess::PlainSSHProcess(ssh_session_struct& raw_session,
 mp::PlainSSHProcess::~PlainSSHProcess()
 {
     if (channel) // TODO@sftp remove
-        MP_LIBSSH.ssh_remove_channel_callbacks(channel.get(), &cb);
+        MP_LIBSSH.ssh_remove_channel_callbacks(channel.get(), cb.get());
 }
 
-ssh_channel_callbacks_struct mp::PlainSSHProcess::make_channel_callbacks()
+mp::PlainSSHProcess::ChannelCallbacksUPtr mp::PlainSSHProcess::make_channel_callbacks()
 {
-    ssh_channel_callbacks_struct local_cb{};
-    MP_LIBSSH.ssh_callbacks_initialize(&local_cb);
-    local_cb.channel_exit_status_function = &PlainSSHProcess::channel_exit_status_cb;
-    local_cb.channel_exit_signal_function = &PlainSSHProcess::channel_exit_signal_cb;
-    local_cb.channel_eof_function = &PlainSSHProcess::channel_eof_cb;
-    local_cb.channel_close_function = &PlainSSHProcess::channel_close_cb;
+    auto local_cb = std::make_unique<ssh_channel_callbacks_struct>();
+    MP_LIBSSH.ssh_callbacks_initialize(local_cb.get());
+    local_cb->channel_exit_status_function = &PlainSSHProcess::channel_exit_status_cb;
+    local_cb->channel_exit_signal_function = &PlainSSHProcess::channel_exit_signal_cb;
+    local_cb->channel_eof_function = &PlainSSHProcess::channel_eof_cb;
+    local_cb->channel_close_function = &PlainSSHProcess::channel_close_cb;
 
-    local_cb.userdata = this;
+    local_cb->userdata = this;
     return local_cb;
 }
 
@@ -185,7 +214,7 @@ void mp::PlainSSHProcess::read_exit_code(std::chrono::milliseconds timeout)
         throw SSHProcessExitError{cmd, "channel is null"};
 
     // Kept short-lived: the event takes over the session's socket until freed
-    auto event = get_event_in_session();
+    auto event = make_session_event(raw_session, cmd);
 
     auto deadline = std::chrono::steady_clock::now() + timeout;
 
@@ -272,7 +301,7 @@ std::string mp::PlainSSHProcess::read_stream(StreamType type, int timeout)
 }
 
 ssh_channel mp::PlainSSHProcess::borrow_channel(
-    const PrivatePassProvider<PlainSftpSession>::PrivatePass&)
+    const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&)
 {
     auto local_lock = std::move(session_lock); // released at end; caller gets a non-owning handle
     return channel.get();
@@ -285,29 +314,4 @@ ssh_channel mp::PlainSSHProcess::release_channel() // TODO@sftp remove entirely
     auto local_lock = std::move(session_lock);
     // return channel.release();
     return channel.get(); // Temporary fix
-}
-
-// TODO@ricab move to anonymous namespace along with EventUPtr
-mp::PlainSSHProcess::EventUPtr mp::PlainSSHProcess::get_event_in_session()
-{
-
-    mp::PlainSSHProcess::EventUPtr event{MP_LIBSSH.ssh_event_new(),
-                                         [](ssh_event e) { MP_LIBSSH.ssh_event_free(e); }};
-
-    std::optional<std::string> err = std::nullopt;
-    if (!event)
-        err = "could not allocate a libssh event context";
-    else if (MP_LIBSSH.ssh_event_add_session(event.get(), raw_session) != SSH_OK)
-    {
-        const auto raw_err = MP_LIBSSH.ssh_get_error(raw_session);
-        err = fmt::format("could not add a libssh event context to the SSH session: {}",
-                          raw_err && *raw_err ? raw_err : "no detail");
-    }
-
-    if (err.has_value())
-    {
-        throw SSHProcessExitError{cmd, err.value()};
-    }
-
-    return event;
 }

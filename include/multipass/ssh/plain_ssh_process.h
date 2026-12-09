@@ -21,22 +21,24 @@
 
 #include <multipass/private_pass_provider.h>
 
-#include <libssh/callbacks.h>
-#include <libssh/libssh.h>
-
 #include <memory>
 #include <mutex>
 #include <optional>
 
+struct ssh_session_struct;
+struct ssh_channel_struct;
+struct ssh_channel_callbacks_struct;
+
 namespace multipass
 {
-class PlainSftpSession;
+class PlainSftpServerSession;
 
 class PlainSSHProcess : public SSHProcess
 {
 public:
-    using ChannelUPtr = std::unique_ptr<ssh_channel_struct, void (*)(ssh_channel)>;
-    using EventUPtr = std::unique_ptr<ssh_event_struct, void (*)(ssh_event)>;
+    using ssh_channel = ssh_channel_struct*;
+    using ssh_channel_callbacks = ssh_channel_callbacks_struct*;
+    using ssh_session = ssh_session_struct*;
 
     PlainSSHProcess(ssh_session_struct& raw_session,
                     const std::string& cmd,
@@ -65,20 +67,31 @@ public: // but restricted
     // Obtain a non-owning libssh channel handle.
     // The caller adopts thread-safety responsibility for the channel with respect to this
     // SSHProcess and the SSHSession it belongs to.
-    ssh_channel borrow_channel(const PrivatePassProvider<PlainSftpSession>::PrivatePass&);
+    ssh_channel borrow_channel(const PrivatePassProvider<PlainSftpServerSession>::PrivatePass&);
 
 private:
+    struct ChannelDeleter
+    {
+        void operator()(ssh_channel chan) const noexcept;
+    };
+    using ChannelUPtr = std::unique_ptr<ssh_channel_struct, ChannelDeleter>;
+
+    using ChannelCallbacksUPtr = std::unique_ptr<ssh_channel_callbacks_struct>;
+
     enum class StreamType
     {
         out,
         err
     };
 
+    static ChannelUPtr make_channel(ssh_session raw_session,
+                                    const std::string& cmd,
+                                    ssh_channel_callbacks cb);
+
     void read_exit_code(std::chrono::milliseconds timeout);
     std::string read_stream(StreamType type, int timeout = -1);
     ssh_channel release_channel(); // releases the lock on the session; callers are on their own to
                                    // ensure thread safety
-    EventUPtr get_event_in_session();
 
     static void channel_exit_status_cb(ssh_session session,
                                        ssh_channel channel,
@@ -93,7 +106,7 @@ private:
                                        void* userdata) noexcept;
     static void channel_eof_cb(ssh_session session, ssh_channel channel, void* userdata) noexcept;
     static void channel_close_cb(ssh_session session, ssh_channel channel, void* userdata) noexcept;
-    ssh_channel_callbacks_struct make_channel_callbacks();
+    ChannelCallbacksUPtr make_channel_callbacks();
 
     std::unique_lock<std::mutex> session_lock; // do not attempt to re-lock, as this is moved from
     ssh_session raw_session;
@@ -103,7 +116,7 @@ private:
     bool channel_eof{false};
     bool channel_closed{false};
 
-    ssh_channel_callbacks_struct cb;
+    ChannelCallbacksUPtr cb;
     ChannelUPtr channel;
 
     friend class SftpServer;
