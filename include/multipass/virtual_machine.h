@@ -118,7 +118,7 @@ public:
     [[nodiscard]] virtual VMMountMap get_mounts() const = 0;
 
     // The instance owns its mounts and reports every change through
-    // VMStatusMonitor::update_mounts_for.
+    // VMStatusMonitor::on_mounts_changed.
     // Throws MountTargetInUseError, MountActivationError, SSHFSMissingError, or whatever creating
     // the mount handler throws. Nothing is added on failure.
     virtual void add_mount(const std::string& target,

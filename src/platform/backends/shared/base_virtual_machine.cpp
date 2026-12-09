@@ -176,7 +176,7 @@ mp::BaseVirtualMachine::BaseVirtualMachine(St state,
              [this](const VMMountMap& specs) {
                  // A failure to record the change must not leave the mounts half-updated
                  top_catch_all(this->vm_name,
-                               [&] { this->monitor.update_mounts_for(this->vm_name, specs); });
+                               [&] { this->monitor.on_mounts_changed(this->vm_name, specs); });
              }}
 {
 }
@@ -221,7 +221,8 @@ void mp::BaseVirtualMachine::stop_mounts()
 void mp::BaseVirtualMachine::load_mounts()
 {
     auto rollback = sg::make_scope_guard([this]() noexcept { mounts.unload(); });
-    mounts.load(monitor.retrieve_mounts_for(vm_name));
+    mounts.load(desc.mounts);
+    desc.mounts.clear();
     rollback.dismiss();
 }
 

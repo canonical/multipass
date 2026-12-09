@@ -547,7 +547,6 @@ TEST_F(TestDaemonMount, queuedPruningDoesNotUndoLaterUnmount)
             return instance;
         });
     mp::Daemon daemon{config_builder.build()};
-    mp::VMStatusMonitor& monitor = daemon;
 
     std::thread{[&] {
         const auto result = vm->activate_mounts(mp::ServerVariant{});
@@ -555,10 +554,9 @@ TEST_F(TestDaemonMount, queuedPruningDoesNotUndoLaterUnmount)
     }}.join();
 
     vm->remove_mount("/good");
-    EXPECT_THAT(monitor.retrieve_mounts_for(mock_instance_name), IsEmpty());
+    check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), {});
 
     QCoreApplication::sendPostedEvents(&daemon, QEvent::MetaCall);
-    EXPECT_THAT(monitor.retrieve_mounts_for(mock_instance_name), IsEmpty());
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), {});
 
     EXPECT_CALL(*vm, make_native_mount_handler("/good", _))
