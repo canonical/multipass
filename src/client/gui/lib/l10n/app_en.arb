@@ -416,6 +416,10 @@
     "@vmStatState": {
         "description": "Column header label for the VM state stat"
     },
+    "vmStatZone": "ZONE",
+    "@vmStatZone": {
+        "description": "Column header label for the zone stat"
+    },
     "vmStatImage": "IMAGE",
     "@vmStatImage": {
         "description": "Column header label for the image stat"
@@ -778,10 +782,6 @@
     "vmTableAllInstances": "All Instances",
     "@vmTableAllInstances": {
         "description": "Page heading above the VM table"
-    },
-    "vmTableZoneUnsupported": "n/a",
-    "@vmTableZoneUnsupported": {
-        "description": "Displayed in the Zone column when availability zones are not supported by the current backend"
     },
     "vmTableZonesButtonTitle": "Zones",
     "@vmTableZonesButtonTitle": {
