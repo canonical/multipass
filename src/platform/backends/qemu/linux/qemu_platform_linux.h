@@ -38,6 +38,7 @@ public:
 
     std::optional<IPAddress> get_ip_for(const std::string& hw_addr) override;
     void remove_resources_for(const std::string& name) override;
+    void reconcile_network_leases(const std::unordered_set<std::string>& active_macs) override;
     void platform_health_check() override;
     QStringList vm_platform_args(const VirtualMachineDescription& vm_desc) override;
     bool is_network_supported(const std::string& network_type) const override;

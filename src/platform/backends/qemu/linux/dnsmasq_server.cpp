@@ -173,6 +173,41 @@ void mp::DNSMasqServer::release_mac(const std::string& hw_addr, const QString& b
     }
 }
 
+void mp::DNSMasqServer::reconcile_leases(const std::unordered_set<std::string>& active_macs)
+{
+    const auto path = QDir(data_dir).filePath("dnsmasq.leases").toStdString();
+    std::ifstream leases_file{path};
+    std::string line;
+    while (std::getline(leases_file, line))
+    {
+        const auto fields = mp::utils::split(line, " ");
+        if (fields.size() <= 2 || active_macs.contains(fields[1]))
+            continue;
+
+        try
+        {
+            const IPAddress ip{fields[2]};
+            const auto it = std::ranges::find_if(subnets, [&ip](const auto& bridge_subnet) {
+                return bridge_subnet.second.contains(ip);
+            });
+            if (it == subnets.end())
+                continue;
+
+            mpl::debug(log_category,
+                       "Releasing stale lease {} for unknown MAC {}",
+                       ip.as_string(),
+                       fields[1]);
+            (void)MP_DHCP_RELEASE.send_release(fields[1],
+                                               ip,
+                                               it->second.min_address(),
+                                               it->first.toStdString());
+        }
+        catch (const std::invalid_argument&)
+        {
+        }
+    }
+}
+
 void mp::DNSMasqServer::check_dnsmasq_running()
 {
     if (!dnsmasq_cmd->running())

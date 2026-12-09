@@ -196,6 +196,12 @@ void mp::QemuPlatformLinux::remove_resources_for(const std::string& name)
     }
 }
 
+void mp::QemuPlatformLinux::reconcile_network_leases(
+    const std::unordered_set<std::string>& active_macs)
+{
+    dnsmasq_server->reconcile_leases(active_macs);
+}
+
 void mp::QemuPlatformLinux::platform_health_check()
 {
     MP_BACKEND.check_for_kvm_support();

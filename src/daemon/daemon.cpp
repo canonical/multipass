@@ -1758,6 +1758,9 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     if (!invalid_specs.empty())
         persist_instances();
 
+    top_catch_all(category,
+                  [this] { config->factory->reconcile_network_leases(allocated_mac_addrs); });
+
     config->vault->prune_expired_images();
 
     // Fire timer every six hours to perform maintenance on source images such as

@@ -43,6 +43,7 @@ public:
     QString get_backend_directory_name() const override;
     std::vector<NetworkInterfaceInfo> networks() const override;
     void prepare_networking(std::vector<NetworkInterface>& extra_interfaces) override;
+    void reconcile_network_leases(const std::unordered_set<std::string>& active_macs) override;
 
 protected:
     void remove_resources_for_impl(const std::string& name) override;
