@@ -8,16 +8,40 @@ on:
         description: "Snap channel to install Multipass from"
         required: false
         default: "<undefined>"
+      linux-runners:
+        type: string
+        description: "Runner label or JSON array of runners (each a label or label array) for Linux CLI tests"
+        required: false
+        default: "ubuntu-latest"
       macos-pkg-url:
         type: string
         description: "URL to macOS package to install Multipass from"
         required: false
         default: "<undefined>"
+      macos-runners:
+        type: string
+        description: "Runner label or JSON array of runners (each a label or label array) for macOS CLI tests"
+        required: false
+        default: "[]"
       windows-pkg-url:
         type: string
         description: "URL to Windows package to install Multipass from"
         required: false
         default: "<undefined>"
+      windows-runners:
+        type: string
+        description: "Runner label or JSON array of runners (each a label or label array) for Windows CLI tests"
+        required: false
+        default: "windows-latest"
+      multipass-repository:
+        type: string
+        description: "Repository containing tests/cli (defaults to the caller's repository)"
+        required: false
+      multipass-ref:
+        type: string
+        description: "Git ref or commit SHA to check out tests/cli from"
+        required: false
+        default: ""
       backend-driver:
         type: string
         description: "Backend driver to use"
@@ -37,8 +61,11 @@ permissions:
 
 env:
   SNAP_CHANNEL: ${{ inputs['snap-channel'] }}
+  LINUX_RUNNERS: ${{ inputs['linux-runners'] }}
   MACOS_PKG_URL: ${{ inputs['macos-pkg-url'] }}
+  MACOS_RUNNERS: ${{ inputs['macos-runners'] }}
   WINDOWS_PKG_URL: ${{ inputs['windows-pkg-url'] }}
+  WINDOWS_RUNNERS: ${{ inputs['windows-runners'] }}
   PYTEST_EXTRA_ARGS: ${{ inputs['pytest-extra-args'] }}
   BACKEND_DRIVER: ${{ inputs['backend-driver'] }}
   PYTHONUTF8: "1" # force Python UTF-8 mode (needed for Windows)
@@ -56,7 +83,7 @@ jobs:
         with:
           script: |
             const crypto = require('crypto');
-            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, PYTEST_EXTRA_ARGS, BACKEND_DRIVER} = process.env
+            const {SNAP_CHANNEL, LINUX_RUNNERS, MACOS_PKG_URL, MACOS_RUNNERS, WINDOWS_PKG_URL, WINDOWS_RUNNERS, PYTEST_EXTRA_ARGS, BACKEND_DRIVER} = process.env
             const matrix = { include: [] };
 
             for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL }))
@@ -64,57 +91,77 @@ jobs:
                 throw new Error(`${name.toLowerCase().replaceAll('_', '-')} set but empty!`);
 
             const shortHash = str => crypto.createHash("sha256").update(str).digest("hex").slice(0, 12);
+            const formatRunner = runner => Array.isArray(runner) ? runner.join(', ') : runner;
+            const parseRunners = (inputName, raw) => {
+              const trimmed = raw.trim();
+              if (!trimmed) throw new Error(`${inputName} set but empty!`);
+              if (!trimmed.startsWith('[')) return [trimmed];
+              const parsed = JSON.parse(trimmed);
+              if (!Array.isArray(parsed))
+                throw new Error(`${inputName} JSON must be an array`);
+              for (const entry of parsed) {
+                const validString = typeof entry === 'string' && entry.trim().length > 0;
+                const validLabels = Array.isArray(entry) && entry.length > 0 &&
+                  entry.every(l => typeof l === 'string' && l.trim().length > 0);
+                if (!validString && !validLabels)
+                  throw new Error(`Invalid runner entry in ${inputName}: ${JSON.stringify(entry)}`);
+              }
+              return parsed;
+            };
 
             if (SNAP_CHANNEL !== '<undefined>') {
-              for (const runner of [
-                'ubuntu-latest'
-                // 'self-hosted-linux-arm64-noble-edge'
-                ]) {
+              for (const runner of parseRunners('linux-runners', LINUX_RUNNERS)) {
                 matrix.include.push({
                   os: runner,
-                  label: `Snap (${runner})`,
+                  label: `Snap (${formatRunner(runner)})`,
                   'daemon-controller': 'snap',
                   'backend-driver': BACKEND_DRIVER,
                   'sudo-cmd': 'sudo',
                   'pkg-url': '',
                   'cmd-prologue': '',
                   'snap-channel': SNAP_CHANNEL,
-                  'concurrency-key': shortHash(SNAP_CHANNEL + runner)
+                  'concurrency-key': shortHash(SNAP_CHANNEL + JSON.stringify(runner))
                 });
               }
             }
 
-            // macOS runs are disabled since GH macOS intel runners halt during execution
-            // and ARM ones simply not capable of nested virtualization.
-            if (false && MACOS_PKG_URL !== '<undefined>') {
-              matrix.include.push({
-                os: 'macos-15-intel',
-                label: 'macOS',
-                'daemon-controller': 'launchd',
-                'backend-driver': BACKEND_DRIVER,
-                'sudo-cmd': 'sudo',
-                'pkg-url': MACOS_PKG_URL,
-                'pkg-download-destination': '$RUNNER_TEMP/multipass.pkg',
-                'cmd-prologue': 'arch -arch x86_64',
-                'concurrency-key': shortHash(MACOS_PKG_URL)
-              });
+            // macOS runs are disabled by default (macos-runners: "[]") since GH macOS intel
+            // runners halt during execution and ARM ones are not capable of nested virtualization.
+            if (MACOS_PKG_URL !== '<undefined>') {
+              for (const runner of parseRunners('macos-runners', MACOS_RUNNERS)) {
+                matrix.include.push({
+                  os: runner,
+                  label: `macOS (${formatRunner(runner)})`,
+                  'daemon-controller': 'launchd',
+                  'backend-driver': BACKEND_DRIVER,
+                  'sudo-cmd': 'sudo',
+                  'pkg-url': MACOS_PKG_URL,
+                  'pkg-filename': 'multipass.pkg',
+                  'cmd-prologue': '',
+                  'concurrency-key': shortHash(MACOS_PKG_URL + JSON.stringify(runner))
+                });
+              }
             }
 
-            // Hyper-V is not supported because Windows runners does not have
-            // the full Hyper-V feature enabled.
-            if(!['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
-              if (WINDOWS_PKG_URL !== '<undefined>') {
-                matrix.include.push({
-                  os: 'windows-latest',
-                  label: 'Windows',
-                  'daemon-controller': 'winsvc',
-                  'backend-driver': BACKEND_DRIVER,
-                  'sudo-cmd': 'gsudo',
-                  'pkg-url': WINDOWS_PKG_URL,
-                  'pkg-download-destination': '$env:RUNNER_TEMP\\multipass.msi',
-                  'cmd-prologue': '',
-                  'concurrency-key': shortHash(WINDOWS_PKG_URL)
-                });
+            if (WINDOWS_PKG_URL !== '<undefined>') {
+              for (const runner of parseRunners('windows-runners', WINDOWS_RUNNERS)) {
+                // Hyper-V is not supported on the default GitHub-hosted Windows runner because it
+                // does not have the full Hyper-V feature enabled; allow it when a custom runner is set.
+                const isDefaultWindows = runner === 'windows-latest' ||
+                  (Array.isArray(runner) && runner.length === 1 && runner[0] === 'windows-latest');
+                if (!isDefaultWindows || !['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
+                  matrix.include.push({
+                    os: runner,
+                    label: `Windows (${formatRunner(runner)}, ${BACKEND_DRIVER})`,
+                    'daemon-controller': 'winsvc',
+                    'backend-driver': BACKEND_DRIVER,
+                    'sudo-cmd': 'gsudo',
+                    'pkg-url': WINDOWS_PKG_URL,
+                    'pkg-filename': 'multipass.msi',
+                    'cmd-prologue': '',
+                    'concurrency-key': shortHash(WINDOWS_PKG_URL + JSON.stringify(runner) + BACKEND_DRIVER)
+                  });
+                }
               }
             }
 
@@ -135,10 +182,17 @@ jobs:
       - name: Check out cli-tests
         uses: actions/checkout@v7
         with:
+          repository: ${{ inputs['multipass-repository'] || github.repository }}
+          ref: ${{ inputs['multipass-ref'] }}
           fetch-depth: 1
           submodules: false
           sparse-checkout: |
+            .github/actions
             tests/cli
+
+      - name: Prepare Windows runner
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/prepare-windows-runner
 
       # Install specific python
       - uses: actions/setup-python@v7
@@ -147,7 +201,8 @@ jobs:
 
       - name: Download package with cURL
         if: ${{ matrix['pkg-url'] != '' }}
-        run: curl -fL "${{ matrix['pkg-url'] }}" -o ${{ matrix['pkg-download-destination'] }}
+        shell: bash
+        run: curl -fL "${{ matrix['pkg-url'] }}" -o "${{ runner.temp }}/${{ matrix['pkg-filename'] }}"
 
       ##################################################################
       # Platform-specific
@@ -168,62 +223,26 @@ jobs:
           defaults write dev.biscuit.yeetd killapsd true
           yeetd &
 
-      - name: Install prerequisites (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          choco install gsudo -y
-          echo 'C:\ProgramData\chocolatey\bin' >> "$GITHUB_PATH"
-          & "C:\tools\gsudo\Current\gsudo.exe" -v
-          # Update GITHUB_PATH so gsudo can be invoked directly
-          echo "C:\tools\gsudo\Current" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Install package (Snap)
-        if: runner.os == 'Linux'
-        run: ${{ matrix.cmd-prologue }}${{ matrix.sudo-cmd }} snap install multipass --channel=${{ matrix['snap-channel'] }}
-
-      - name: Install package (macOS)
-        if: runner.os == 'macOS'
-        run: ${{ matrix.cmd-prologue }} ${{ matrix.sudo-cmd }} installer -verboseR -pkg ${{ matrix['pkg-download-destination'] }} -target /
-
-      - name: Install package (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          $msi = "${{ matrix['pkg-download-destination'] }}"
-          $log = Join-Path $env:RUNNER_TEMP 'multipass-install.log'
-          Write-Host "Expanded: $msi"
-
-          $args = @(
-            '/i', $msi,
-            '/qn', '/norestart',
-            '/l*vx!', $log,
-            'ADDLOCAL=ALL',
-            'ALLUSERS=1'
-          )
-
-          $proc = Start-Process -FilePath msiexec.exe -ArgumentList $args -Wait -PassThru
-          $code = $proc.ExitCode
-
-          Write-Host "msiexec exit code: $code"
-          if (Test-Path $log) {
-            Get-Content -Path $log
-          } else {
-            Write-Warning "Log not found at: $log"
-          }
-
-          if ($code -ne 0) {
-            throw "MSI install failed with exit code $code"
-          }
-
-          # Add installation path to the GITHUB_PATH so subsequent steps can use the binaries
-          "$env:ProgramFiles\Multipass\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install Multipass
+        uses: ./.github/actions/install-multipass
+        with:
+          snap-channel: ${{ matrix['snap-channel'] }}
+          pkg-path: ${{ runner.temp }}/${{ matrix['pkg-filename'] }}
+          sudo-cmd: ${{ matrix['sudo-cmd'] }}
+          cmd-prologue: ${{ matrix['cmd-prologue'] }}
       ##################################################################
       # Platform-agnostic
       ##################################################################
-      - name: Create virtual environment
-        run: python3 -m venv .venv
-
-      - name: Activate virtual environment
-        run: echo "PATH=${GITHUB_WORKSPACE}/.venv/bin:$PATH" >> $GITHUB_ENV
+      - name: Create and activate virtual environment
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python -m venv .venv
+            echo "${GITHUB_WORKSPACE}\\.venv\\Scripts" >> "$GITHUB_PATH"
+          else
+            python3 -m venv .venv
+            echo "${GITHUB_WORKSPACE}/.venv/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Install cli-tests dependencies
         id: install-cli-test-deps
@@ -259,10 +278,16 @@ jobs:
           sudo du -sh /var/root/Library/Application\ Support/multipassd/ 2>/dev/null || true
 
       - name: Report cli-tests results to Github Checks
-        if: success() || failure()
+        if: always() && (steps.run-cli-tests.outcome == 'success' || steps.run-cli-tests.outcome == 'failure')
         uses: dorny/test-reporter@v3
         with:
           name: CLI Test results (${{ matrix.label }})
           path: reports/junit.xml
           reporter: java-junit # understands standard JUnit
           fail-on-error: false # fail job if there are test failures
+
+      - name: Uninstall package (Windows)
+        if: always() && runner.os == 'Windows'
+        uses: ./.github/actions/uninstall-multipass
+        with:
+          msi-paths: ${{ runner.temp }}/${{ matrix['pkg-filename'] }}
