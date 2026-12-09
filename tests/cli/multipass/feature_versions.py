@@ -75,9 +75,10 @@ def requires_multipass(spec: str):
         @requires_multipass(">=1.12,<1.15")
         def test_deprecated_feature():
             ...
-    """
 
-    return pytest.mark.skipif(
-        get_multipass_version() not in SpecifierSet(spec),
-        reason=f"Requires Multipass {spec}"
-    )
+    Returns a marker evaluated at test setup (after the daemon starts) rather
+    than calling `get_multipass_version()` at import/collection time, when the
+    daemon may not have started or created its root certificate yet.
+    """
+    SpecifierSet(spec)
+    return pytest.mark.requires_multipass(spec)

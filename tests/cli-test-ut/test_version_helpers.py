@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from packaging.version import Version
 
+from cli.multipass.feature_versions import requires_multipass
 from cli.multipass.helpers import get_multipass_version, parse_multipass_versions
 
 
@@ -73,3 +74,11 @@ def test_get_multipass_version_returns_release_version(cli_version):
             assert get_multipass_version() == Version("1.17.0")
     finally:
         get_multipass_version.cache_clear()
+
+
+def test_requires_multipass_does_not_probe_at_decoration_time():
+    with patch("cli.multipass.feature_versions.get_multipass_version") as mock_ver:
+        mark = requires_multipass(">=1.18")
+        assert mark.name == "requires_multipass"
+        assert mark.args == (">=1.18",)
+        mock_ver.assert_not_called()
