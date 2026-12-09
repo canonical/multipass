@@ -1452,6 +1452,31 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests,
 }
 
 TEST_F(HyperVHCSVirtualMachine_UnitTests,
+       release_network_leases_uses_endpoint_when_neighbor_query_fails)
+{
+    default_open_success();
+    auto uut = construct_vm();
+    auto [dhcp, guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    expect_endpoint_query({"10.97.0.82"});
+    EXPECT_CALL(mock_net_io_api, GetIpNetTable2(AF_INET)).WillOnce([] {
+        return mhv::IpNetTableResult{ERROR_ACCESS_DENIED, mhv::IpNetTable{nullptr, nullptr}};
+    });
+    EXPECT_CALL(mock_net_io_api, GetUnicastIpAddressTable(AF_INET)).WillOnce([] {
+        return mpt::make_unicast_table(
+            {{.address = {10, 97, 0, 1}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(*dhcp,
+                send_release(desc.default_mac_address,
+                             mp::IPAddress{"10.97.0.82"},
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
+        .WillOnce(Return(true));
+    EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).Times(0);
+
+    uut->release_network_leases();
+}
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests,
        release_network_leases_falls_back_to_permanent_neighbor_when_endpoint_missing)
 {
     default_open_success();

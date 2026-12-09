@@ -175,29 +175,28 @@ bool release_ics_lease(const std::string& mac_address,
     if (!mac)
         return false;
 
-    auto result = MP_NETIOAPI.GetIpNetTable2(AF_INET);
-    if (result.error != NO_ERROR)
-    {
-        logging::error(log_category, "GetIpNetTable2 failed with error code {}", result.error);
-        return false;
-    }
-
     std::vector<IPAddress> lease_ips;
     std::vector<const MIB_IPNET_ROW2*> matching_rows;
     if (client_ip)
         lease_ips.push_back(*client_ip);
 
-    const auto* begin = result.table->Table;
-    const auto* end = begin + result.table->NumEntries;
-    for (const auto* row = begin; row != end; ++row)
+    auto result = MP_NETIOAPI.GetIpNetTable2(AF_INET);
+    bool neighbors_removed = result.error == NO_ERROR;
+    if (!neighbors_removed)
+        logging::error(log_category, "GetIpNetTable2 failed with error code {}", result.error);
+    else
     {
-        if (!matches_mac(*row, *mac, interface_luid))
-            continue;
+        for (ULONG i = 0; i < result.table->NumEntries; ++i)
+        {
+            const auto& row = result.table->Table[i];
+            if (!matches_mac(row, *mac, interface_luid))
+                continue;
 
-        matching_rows.push_back(row);
-        const IPAddress ip{ntohl(row->Address.Ipv4.sin_addr.s_addr)};
-        if (std::ranges::find(lease_ips, ip) == lease_ips.end())
-            lease_ips.push_back(ip);
+            matching_rows.push_back(&row);
+            const IPAddress ip{ntohl(row.Address.Ipv4.sin_addr.s_addr)};
+            if (std::ranges::find(lease_ips, ip) == lease_ips.end())
+                lease_ips.push_back(ip);
+        }
     }
 
     bool released = true;
@@ -219,7 +218,6 @@ bool release_ics_lease(const std::string& mac_address,
         }
     }
 
-    bool neighbors_removed = true;
     for (const auto* row : matching_rows)
     {
         const auto error = MP_NETIOAPI.DeleteIpNetEntry2(row);
