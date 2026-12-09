@@ -54,8 +54,14 @@ public:
     VirtualMachineMounts(std::string vm_name, HandlerFactory make_handler, Reporter report);
 
     // Initial population: creates handlers for the given specs (expects empty). Mounts whose
-    // handlers cannot be created are kept with a recorded error and retried on activate_all().
+    // handlers cannot be created are kept with a recorded error and retried on prepare_all() or
+    // activate_all().
     void load(const VMMountMap& specs);
+
+    // Retries creating handlers for any entries whose creation previously failed, clearing their
+    // error on success or updating it on failure. Backends whose handlers must attach while the
+    // instance is stopped (e.g. QEMU native mounts) call this before booting.
+    void prepare_all();
 
     // Replaces the current mounts with the given specs, keeping handlers whose spec is unchanged.
     // Nothing is activated. Reports if the resulting set differs from the previous one.
@@ -78,7 +84,7 @@ private:
     struct Entry
     {
         VMMount spec;
-        MountHandler::UPtr handler; // null if creation failed; retried by activate_all()
+        MountHandler::UPtr handler; // null if creation failed; retried by prepare_all/activate_all
     };
     using EntryMap = std::unordered_map<std::string, Entry>;
 

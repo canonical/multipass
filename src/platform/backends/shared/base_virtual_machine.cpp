@@ -231,6 +231,11 @@ void mp::BaseVirtualMachine::load_mounts()
     rollback.dismiss();
 }
 
+void mp::BaseVirtualMachine::prepare_mounts()
+{
+    mounts.prepare_all();
+}
+
 void mp::BaseVirtualMachine::unload_mounts()
 {
     mounts.unload();

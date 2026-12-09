@@ -740,6 +740,22 @@ class TestMount:
                 assert str(mount_dst) in current_mounts
                 assert "does not exist" in current_mounts[str(mount_dst)].get("error", "")
 
+                mount_src.mkdir()
+                (mount_src / "recovered.txt").write_text("back\n")
+                assert multipass("start", instance)
+
+                assert mounts(instance) == {
+                    str(mount_dst): {
+                        "gid_mappings": [f"{default_mount_gid()}:default"],
+                        "source_path": str(mount_src),
+                        "uid_mappings": [f"{default_mount_uid()}:default"],
+                    }
+                }
+                assert read_file(instance, mount_dst / "recovered.txt") == "back"
+
+                if cfg.driver == "lxd":
+                    assert multipass("stop", instance)
+
                 assert multipass("unmount", f"{instance}:{mount_dst}")
                 assert mounts(instance) == {}
 

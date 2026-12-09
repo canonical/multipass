@@ -43,6 +43,34 @@ void mp::VirtualMachineMounts::load(const VMMountMap& specs)
     publish(/*notify=*/false);
 }
 
+void mp::VirtualMachineMounts::prepare_all()
+{
+    const std::lock_guard op_lock{op_mutex};
+    for (auto& [target, entry] : entries)
+    {
+        if (entry.handler)
+            continue;
+
+        try
+        {
+            entry.handler = make_handler(target, entry.spec);
+            const std::lock_guard lock{specs_mutex};
+            activation_errors.erase(target);
+        }
+        catch (const std::exception& e)
+        {
+            mpl::warn(vm_name,
+                      R"(Failed to prepare mount "{}" => "{}" in '{}': {})",
+                      entry.spec.get_source_path(),
+                      target,
+                      vm_name,
+                      e.what());
+            const std::lock_guard lock{specs_mutex};
+            activation_errors[target] = e.what();
+        }
+    }
+}
+
 void mp::VirtualMachineMounts::replace(const VMMountMap& specs)
 {
     const std::lock_guard op_lock{op_mutex};
