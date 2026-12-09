@@ -101,6 +101,14 @@ bool multipass::hyperv::remove_management_ipv4_neighbors(const std::string& netw
     return luid && remove_permanent_ipv4_neighbors(mac_address, *luid);
 }
 
+bool multipass::hyperv::release_management_ipv4_lease(const std::string& network_guid,
+                                                      const std::string& mac_address,
+                                                      const std::optional<IPAddress>& client_ip)
+{
+    const auto luid = host_interface_luid(network_guid);
+    return luid && release_ics_lease(mac_address, client_ip, *luid);
+}
+
 std::optional<std::string> multipass::hyperv::network_guid_for_name(const std::string& name)
 {
     std::vector<std::string> network_guids;

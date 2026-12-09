@@ -62,6 +62,7 @@ public:
     bool set_available(bool available) override;
     std::optional<State> fetch_backend_state() override;
     std::optional<IPAddress> management_ipv4() override;
+    void release_network_leases() override;
     std::unique_ptr<MountHandler> make_native_mount_handler(const std::string& target,
                                                             const VMMount& mount) override;
 
