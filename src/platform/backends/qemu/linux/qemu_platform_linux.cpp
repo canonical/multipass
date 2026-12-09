@@ -171,11 +171,8 @@ mp::QemuPlatformLinux::QemuPlatformLinux(const mp::Path& data_dir,
 
 mp::QemuPlatformLinux::~QemuPlatformLinux()
 {
-    for (const auto& it : name_to_net_device_map)
-    {
-        const auto& [tap_device_name, hw_addr, _] = it.second;
+    for (const auto& [_, tap_device_name] : name_to_net_device_map)
         remove_tap_device(tap_device_name);
-    }
 }
 
 std::optional<mp::IPAddress> mp::QemuPlatformLinux::get_ip_for(const std::string& hw_addr)
@@ -188,12 +185,15 @@ void mp::QemuPlatformLinux::remove_resources_for(const std::string& name)
     auto it = name_to_net_device_map.find(name);
     if (it != name_to_net_device_map.end())
     {
-        const auto& [tap_device_name, hw_addr, bridge_name] = it->second;
-        dnsmasq_server->release_mac(hw_addr, bridge_name);
-        remove_tap_device(tap_device_name);
+        remove_tap_device(it->second);
 
         name_to_net_device_map.erase(name);
     }
+}
+
+void mp::QemuPlatformLinux::release_network_lease(const VirtualMachineDescription& desc)
+{
+    dnsmasq_server->release_mac(desc.default_mac_address, bridges.at(desc.zone).bridge_name);
 }
 
 void mp::QemuPlatformLinux::reconcile_network_leases(
@@ -221,9 +221,7 @@ QStringList mp::QemuPlatformLinux::vm_platform_args(const VirtualMachineDescript
     const QString& bridge_name = bridges.at(vm_desc.zone).bridge_name;
     create_tap_device(tap_device_name, bridge_name);
 
-    name_to_net_device_map.emplace(
-        vm_desc.vm_name,
-        std::make_tuple(tap_device_name, vm_desc.default_mac_address, bridge_name));
+    name_to_net_device_map.emplace(vm_desc.vm_name, tap_device_name);
 
     QStringList opts;
 

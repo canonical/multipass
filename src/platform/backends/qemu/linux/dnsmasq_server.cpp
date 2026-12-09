@@ -22,7 +22,6 @@
 #include <multipass/format.h>
 #include <multipass/logging/log.h>
 #include <multipass/process/process.h>
-#include <multipass/utils.h>
 #include <shared/linux/process_factory.h>
 
 #include <QDir>
@@ -30,6 +29,8 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <sstream>
+#include <string_view>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
@@ -47,11 +48,55 @@ auto make_dnsmasq_process(const mp::Path& data_dir,
     return MP_PROCFACTORY.create_process(std::move(process_spec));
 }
 
-bool ip_in_served_subnets(const mp::BridgeSubnetList& subnets, const mp::IPAddress& ip)
+struct Lease
 {
-    return std::ranges::any_of(subnets, [&ip](const auto& bridge_subnet) {
-        return bridge_subnet.second.contains(ip);
-    });
+    std::string mac;
+    mp::IPAddress ip;
+    QString bridge;
+    mp::IPAddress server;
+};
+
+std::vector<Lease> read_leases(const QString& data_dir,
+                               const mp::BridgeSubnetList& subnets,
+                               const std::optional<std::string_view> mac = std::nullopt)
+{
+    std::ifstream file{QDir(data_dir).filePath("dnsmasq.leases").toStdString()};
+    std::vector<Lease> leases;
+    std::string line;
+    while (std::getline(file, line))
+    {
+        std::istringstream fields{line};
+        std::string expiry, hw_addr, address;
+        if (!(fields >> expiry >> hw_addr >> address) || (mac && hw_addr != *mac))
+            continue;
+
+        try
+        {
+            const mp::IPAddress ip{address};
+            const auto it = std::ranges::find_if(subnets, [&ip](const auto& bridge_subnet) {
+                return bridge_subnet.second.contains(ip);
+            });
+            if (it != subnets.end())
+                leases.push_back({std::move(hw_addr), ip, it->first, it->second.min_address()});
+        }
+        catch (const std::invalid_argument&)
+        {
+            // dnsmasq also writes non-IPv4 records.
+        }
+    }
+    return leases;
+}
+
+void release(const Lease& lease)
+{
+    if (!MP_DHCP_RELEASE.send_release(lease.mac,
+                                      lease.ip,
+                                      lease.server,
+                                      lease.bridge.toStdString()))
+        mpl::warn(log_category,
+                  "failed to release ip addr {} with mac {}",
+                  lease.ip.as_string(),
+                  lease.mac);
 }
 } // namespace
 
@@ -105,106 +150,27 @@ mp::DNSMasqServer::~DNSMasqServer()
 
 std::optional<mp::IPAddress> mp::DNSMasqServer::get_ip_for(const std::string& hw_addr)
 {
-    // DNSMasq leases entries consist of:
-    // <lease expiration> <mac addr> <ipv4> <name> * * *
-    const auto path = QDir(data_dir).filePath("dnsmasq.leases").toStdString();
-    const std::string delimiter{" "};
-    const int hw_addr_idx{1};
-    const int ipv4_idx{2};
-    std::ifstream leases_file{path};
-    std::string line;
-    while (getline(leases_file, line))
-    {
-        const auto fields = mp::utils::split(line, delimiter);
-        if (fields.size() > 2 && fields[hw_addr_idx] == hw_addr)
-        {
-            try
-            {
-                const IPAddress ip{fields[ipv4_idx]};
-                // Ignore leases outside the subnets we currently serve. A version upgrade that
-                // changes the bridge layout can leave an old lease pointing at an unreachable
-                // address; skip it so we resolve the current, reachable one instead.
-                if (ip_in_served_subnets(subnets, ip))
-                    return ip;
-                // TODO: Also check if the lease is still valid
-                // TODO: Aggregate all leases for the MAC before filtering
-            }
-            catch (const std::invalid_argument& ex) // unparseable address -> skip this line
-            {
-                mpl::debug(log_category,
-                           "Could not parse `{}` as IPv4 address: {}, ignoring lease line",
-                           fields[ipv4_idx],
-                           ex.what());
-            }
-        }
-    }
-    return std::nullopt;
+    const auto leases = read_leases(data_dir, subnets, hw_addr);
+    return leases.empty() ? std::nullopt : std::optional{leases.front().ip};
 }
 
 void mp::DNSMasqServer::release_mac(const std::string& hw_addr, const QString& bridge_name)
 {
-    auto ip = get_ip_for(hw_addr);
-    if (!ip)
-    {
-        mpl::warn(log_category, "attempting to release non-existent addr: {}", hw_addr);
-        return;
-    }
-
-    const auto it = std::ranges::find_if(subnets, [&bridge_name](const auto& bridge_subnet) {
-        return bridge_subnet.first == bridge_name;
-    });
-    if (it == subnets.end())
-    {
-        mpl::warn(log_category,
-                  "failed to release ip addr {} with mac {}: unknown bridge {}",
-                  ip->as_string(),
-                  hw_addr,
-                  bridge_name);
-        return;
-    }
-
-    const auto server_ip = it->second.min_address();
-    if (!MP_DHCP_RELEASE.send_release(hw_addr, *ip, server_ip, bridge_name.toStdString()))
-    {
-        mpl::warn(log_category,
-                  "failed to release ip addr {} with mac {}",
-                  ip->as_string(),
-                  hw_addr);
-    }
+    const auto leases = read_leases(data_dir, subnets, hw_addr);
+    const auto lease = std::ranges::find(leases, bridge_name, &Lease::bridge);
+    if (lease != leases.end())
+        release(*lease);
+    else
+        mpl::warn(log_category, "No lease for MAC {} on bridge {}", hw_addr, bridge_name);
 }
 
 void mp::DNSMasqServer::reconcile_leases(const std::unordered_set<std::string>& active_macs)
 {
-    const auto path = QDir(data_dir).filePath("dnsmasq.leases").toStdString();
-    std::ifstream leases_file{path};
-    std::string line;
-    while (std::getline(leases_file, line))
+    // dnsmasq rewrites the lease file after each release; finish reading before sending any.
+    for (const auto& lease : read_leases(data_dir, subnets))
     {
-        const auto fields = mp::utils::split(line, " ");
-        if (fields.size() <= 2 || active_macs.contains(fields[1]))
-            continue;
-
-        try
-        {
-            const IPAddress ip{fields[2]};
-            const auto it = std::ranges::find_if(subnets, [&ip](const auto& bridge_subnet) {
-                return bridge_subnet.second.contains(ip);
-            });
-            if (it == subnets.end())
-                continue;
-
-            mpl::debug(log_category,
-                       "Releasing stale lease {} for unknown MAC {}",
-                       ip.as_string(),
-                       fields[1]);
-            (void)MP_DHCP_RELEASE.send_release(fields[1],
-                                               ip,
-                                               it->second.min_address(),
-                                               it->first.toStdString());
-        }
-        catch (const std::invalid_argument&)
-        {
-        }
+        if (!active_macs.contains(lease.mac))
+            release(lease);
     }
 }
 

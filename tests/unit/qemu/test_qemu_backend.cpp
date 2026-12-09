@@ -1193,6 +1193,24 @@ TEST_F(QemuBackend, sshHostnameReturnsExpectedValue)
     EXPECT_EQ(machine.ssh_hostname(), expected_ip);
 }
 
+TEST_F(QemuBackend, releasesNetworkLeaseForRestoredInstanceWithoutStartingIt)
+{
+    NiceMock<mpt::MockQemuPlatform> platform;
+    default_description.default_mac_address = "52:54:00:aa:bb:01";
+    mp::QemuVirtualMachine machine{default_description,
+                                   &platform,
+                                   stub_monitor,
+                                   key_provider,
+                                   zone,
+                                   instance_dir.path()};
+    EXPECT_CALL(platform,
+                release_network_lease(
+                    AllOf(Field(&mp::VirtualMachineDescription::default_mac_address,
+                                default_description.default_mac_address),
+                          Field(&mp::VirtualMachineDescription::zone, default_description.zone))));
+    machine.release_network_leases();
+}
+
 TEST_F(QemuBackend, getsManagementIp)
 {
     const mp::IPAddress expected_ip{"10.10.0.35"};
