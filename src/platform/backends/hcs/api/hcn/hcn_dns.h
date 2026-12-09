@@ -60,6 +60,11 @@ struct HcnDns
  */
 HcnDns tag_invoke(const boost::json::value_to_tag<HcnDns>&, const boost::json::value& json);
 
+/**
+ * Serialize to the nested `Dns` object of the HCN schema v2.
+ */
+void tag_invoke(const boost::json::value_from_tag&, boost::json::value& json, const HcnDns& dns);
+
 } // namespace multipass::hyperv::hcn
 
 /**

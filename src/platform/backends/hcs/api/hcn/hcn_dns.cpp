@@ -17,7 +17,9 @@
 
 #include <hcs/api/hcn/hcn_dns.h>
 
-#include <hcs/util/string_conversion.h>
+#include <multipass/json_utils.h>
+
+#include <shared/windows/wchar_conversion.h>
 
 #include <boost/json.hpp>
 
@@ -26,51 +28,25 @@
 using namespace multipass::hyperv;
 using namespace multipass::hyperv::hcn;
 
-namespace
-{
-/**
- * Render a list of strings as the contents of a JSON string array,
- * e.g. {"a", "b"} -> `"a","b"`.
- */
-template <typename Char>
-std::basic_string<Char> as_json_string_array(const std::vector<std::string>& values)
-{
-    std::basic_string<Char> result{};
-    bool first = true;
-    for (const auto& value : values)
-    {
-        if (!first)
-            result += static_cast<Char>(',');
-        first = false;
-        result += static_cast<Char>('"');
-        if constexpr (std::is_same_v<Char, wchar_t>)
-            result += multipass::utf8_to_wchar(value);
-        else
-            result += value;
-        result += static_cast<Char>('"');
-    }
-    return result;
-}
-} // namespace
-
 HcnDns multipass::hyperv::hcn::tag_invoke(const boost::json::value_to_tag<HcnDns>&,
                                           const boost::json::value& json)
 {
     using string_list = std::vector<std::string>;
 
-    const auto& obj = json.as_object();
-    HcnDns dns{};
+    return {lookup_or<std::string>(json, "Domain", ""),
+            lookup_or<string_list>(json, "Search", {}),
+            lookup_or<string_list>(json, "ServerList", {}),
+            lookup_or<string_list>(json, "Options", {})};
+}
 
-    if (const auto* domain = obj.if_contains("Domain"))
-        dns.domain = boost::json::value_to<std::string>(*domain);
-    if (const auto* search = obj.if_contains("Search"))
-        dns.search = boost::json::value_to<string_list>(*search);
-    if (const auto* server_list = obj.if_contains("ServerList"))
-        dns.server_list = boost::json::value_to<string_list>(*server_list);
-    if (const auto* options = obj.if_contains("Options"))
-        dns.options = boost::json::value_to<string_list>(*options);
-
-    return dns;
+void multipass::hyperv::hcn::tag_invoke(const boost::json::value_from_tag&,
+                                        boost::json::value& json,
+                                        const HcnDns& dns)
+{
+    json = {{"Domain", dns.domain},
+            {"Search", boost::json::value_from(dns.search)},
+            {"ServerList", boost::json::value_from(dns.server_list)},
+            {"Options", boost::json::value_from(dns.options)}};
 }
 
 template <typename Char>
@@ -78,19 +54,13 @@ template <typename FormatContext>
 auto fmt::formatter<HcnDns, Char>::format(const HcnDns& dns, FormatContext& ctx) const
     -> FormatContext::iterator
 {
-    static constexpr auto json_template = string_literal<Char>(R"json(
-        {{
-            "Domain": "{0}",
-            "Search": [{1}],
-            "ServerList": [{2}],
-            "Options": [{3}]
-        }})json");
-
-    return json_template.format_to(ctx,
-                                   dns.domain,
-                                   as_json_string_array<Char>(dns.search),
-                                   as_json_string_array<Char>(dns.server_list),
-                                   as_json_string_array<Char>(dns.options));
+    const auto json = multipass::pretty_print(boost::json::value_from(dns),
+                                              {.trailing_newline = false});
+    if constexpr (std::is_same_v<Char, wchar_t>)
+        return formatter<basic_string_view<Char>, Char>::format(multipass::utf8_to_wchar(json),
+                                                                ctx);
+    else
+        return formatter<basic_string_view<Char>, Char>::format(json, ctx);
 }
 
 template auto fmt::formatter<HcnDns, char>::format<fmt::format_context>(const HcnDns&,

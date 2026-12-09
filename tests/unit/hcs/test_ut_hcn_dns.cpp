@@ -20,6 +20,8 @@
 
 #include <hcs/api/hcn/hcn_dns.h>
 
+#include <boost/json.hpp>
+
 namespace hcn = multipass::hyperv::hcn;
 
 namespace multipass::test
@@ -107,6 +109,30 @@ TEST_F(HyperVHCNDns_UnitTests, format_empty_lists)
     const auto expected_nws = trim_whitespace(expected_result);
 
     EXPECT_STREQ(result_nws.c_str(), expected_nws.c_str());
+}
+
+// ---------------------------------------------------------
+
+TEST_F(HyperVHCNDns_UnitTests, json_round_trip_and_missing_fields)
+{
+    const uut_t original{.domain = "mshome.net",
+                         .search = {"mshome.net", "example.test"},
+                         .server_list = {"192.168.1.1"},
+                         .options = {"ndots:1"}};
+
+    const auto json = boost::json::value_from(original);
+    const auto parsed = boost::json::value_to<uut_t>(json);
+
+    EXPECT_EQ(parsed.domain, original.domain);
+    EXPECT_EQ(parsed.search, original.search);
+    EXPECT_EQ(parsed.server_list, original.server_list);
+    EXPECT_EQ(parsed.options, original.options);
+
+    const auto partial = boost::json::value_to<uut_t>(boost::json::parse(R"({"Domain":"corp"})"));
+    EXPECT_EQ(partial.domain, "corp");
+    EXPECT_TRUE(partial.search.empty());
+    EXPECT_TRUE(partial.server_list.empty());
+    EXPECT_TRUE(partial.options.empty());
 }
 
 } // namespace multipass::test
