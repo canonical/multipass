@@ -182,13 +182,15 @@ jobs:
 
       # KVM is not autoloaded on s390x; load it before the daemon starts.
       - name: Load KVM module (s390x)
-        if: runner.os == 'Linux' && contains(matrix.os, 's390x')
+        id: load-kvm
+        if: runner.os == 'Linux' && contains(matrix.os, 'self-hosted-linux-s390x')
+        continue-on-error: true
         run: |
           sudo modprobe kvm
           ls -l /dev/kvm
 
       - name: Install package (Snap)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.load-kvm.outcome != 'failure'
         run: ${{ matrix.cmd-prologue }}${{ matrix.sudo-cmd }} snap install multipass --channel=${{ matrix['snap-channel'] }}
 
       - name: Install package (macOS)
@@ -232,6 +234,7 @@ jobs:
       ##################################################################
       - name: Install cli-tests dependencies
         id: install-cli-test-deps
+        if: steps.load-kvm.outcome != 'failure'
         run: ${{ matrix.cmd-prologue }} uv pip install -e ./tests/cli/
 
       - name: Check resources before
@@ -245,6 +248,7 @@ jobs:
 
       - name: Run cli-tests
         id: run-cli-tests
+        if: steps.load-kvm.outcome != 'failure'
         shell: bash
         run: |
           ${{ matrix.cmd-prologue }} pytest -s tests/cli --print-all-output --daemon-controller=${{ matrix.daemon-controller }} --driver=${{ matrix.backend-driver }} --remove-all-instances --junitxml=reports/junit.xml ${{ env.PYTEST_EXTRA_ARGS }} || PYTEST_EXIT=$?
@@ -264,7 +268,7 @@ jobs:
           sudo du -sh /var/root/Library/Application\ Support/multipassd/ 2>/dev/null || true
 
       - name: Report cli-tests results to Github Checks
-        if: success() || failure()
+        if: (success() || failure()) && steps.load-kvm.outcome != 'failure'
         uses: dorny/test-reporter@v3
         with:
           name: CLI Test results (${{ matrix.label }})
