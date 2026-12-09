@@ -26,8 +26,7 @@
 #include <boost/asio/ip/udp.hpp>
 #include <boost/system/error_code.hpp>
 
-#include <algorithm>
-#include <cstring>
+#include <bit>
 #include <random>
 
 namespace multipass
@@ -35,20 +34,33 @@ namespace multipass
 namespace
 {
 constexpr auto log_category = "dhcp-release";
-constexpr std::uint8_t bootp_request = 1;
-constexpr std::uint8_t ethernet_htype = 1;
-constexpr std::size_t bootp_header_size = 236;
-constexpr std::size_t bootp_xid_offset = 4;
-constexpr std::size_t bootp_ciaddr_offset = 12;
-constexpr std::size_t bootp_chaddr_offset = 28;
-constexpr std::uint8_t dhcp_option_end = 255;
 constexpr std::uint16_t dhcp_server_port = 67;
+
+template <std::size_t N>
+using Bytes = std::array<std::uint8_t, N>;
+
+struct ReleaseWire
+{
+    Bytes<4> header{1, 1, 6, 0}; // BOOTREQUEST, Ethernet, MAC length, hops
+    Bytes<4> xid{};
+    Bytes<2> secs{}, flags{};
+    Bytes<4> ciaddr{}, yiaddr{}, siaddr{}, giaddr{};
+    Bytes<6> chaddr{};
+    Bytes<10> chaddr_padding{};
+    Bytes<64> sname{};
+    Bytes<128> file{};
+    Bytes<4> magic_cookie{0x63, 0x82, 0x53, 0x63};
+    Bytes<3> message_type{53, 1, 7}; // DHCPRELEASE
+    Bytes<2> server_id_header{54, 4};
+    Bytes<4> server_id{};
+    std::uint8_t end{255};
+};
+static_assert(sizeof(ReleaseWire) == sizeof(DhcpRelease::Packet));
 } // namespace
 
-std::optional<std::vector<std::uint8_t>> DhcpRelease::build_release_packet(
-    const std::string& mac_address,
-    const IPAddress& client_ip,
-    const IPAddress& server_ip)
+std::optional<DhcpRelease::Packet> DhcpRelease::build_release_packet(const std::string& mac_address,
+                                                                     const IPAddress& client_ip,
+                                                                     const IPAddress& server_ip)
 {
     const auto mac = utils::parse_mac_address(mac_address);
     if (!mac)
@@ -57,32 +69,13 @@ std::optional<std::vector<std::uint8_t>> DhcpRelease::build_release_packet(
         return std::nullopt;
     }
 
-    // RFC 2131 DHCPRELEASE: 236-byte BOOTP header + 4-byte magic cookie + options (53, 54, 255).
-    std::vector<std::uint8_t> packet(bootp_header_size, 0);
-    packet[0] = bootp_request;
-    packet[1] = ethernet_htype;
-    packet[2] = static_cast<std::uint8_t>(mac->size());
-
+    ReleaseWire wire;
     const std::uint32_t xid = std::random_device{}(); // Opaque token; no reply is expected.
-    std::memcpy(packet.data() + bootp_xid_offset, &xid, sizeof(xid));
-
-    std::ranges::copy(client_ip.octets, packet.begin() + bootp_ciaddr_offset);
-    std::ranges::copy(*mac, packet.begin() + bootp_chaddr_offset);
-
-    packet.insert(packet.end(),
-                  {0x63,
-                   0x82,
-                   0x53,
-                   0x63, // DHCP magic cookie
-                   53,
-                   1,
-                   7, // Message type: RELEASE
-                   54,
-                   4}); // Server identifier: IPv4
-    packet.insert(packet.end(), server_ip.octets.begin(), server_ip.octets.end());
-    packet.push_back(dhcp_option_end);
-
-    return packet;
+    wire.xid = std::bit_cast<decltype(wire.xid)>(xid);
+    wire.ciaddr = client_ip.octets;
+    wire.chaddr = *mac;
+    wire.server_id = server_ip.octets;
+    return std::bit_cast<Packet>(wire);
 }
 
 bool DhcpRelease::send_release(const std::string& mac_address,
@@ -105,21 +98,17 @@ bool DhcpRelease::send_release(const std::string& mac_address,
     if (!ec)
         detail::bind_dhcp_release_socket(socket, server_address, interface_name, ec);
 
-    std::size_t written = 0;
     if (!ec)
-        written = socket.send_to(boost::asio::buffer(*packet),
-                                 {server_address, dhcp_server_port},
-                                 0,
-                                 ec);
+        socket.send_to(boost::asio::buffer(*packet), {server_address, dhcp_server_port}, 0, ec);
 
-    if (ec || written != packet->size())
+    if (ec)
     {
         logging::warn(log_category,
                       "Could not send DHCPRELEASE to {} for {} ({}): {}",
                       server_ip.as_string(),
                       client_ip.as_string(),
                       mac_address,
-                      ec ? ec.message() : "short write");
+                      ec.message());
         return false;
     }
 
