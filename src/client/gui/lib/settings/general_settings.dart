@@ -10,6 +10,7 @@ import '../switch.dart';
 import '../update_available.dart';
 import 'autostart_notifiers.dart';
 import 'constants.dart';
+import 'setting_widgets.dart';
 
 final onAppCloseProvider = guiSettingProvider(onAppCloseKey);
 
@@ -30,10 +31,7 @@ class GeneralSettings extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.generalTitle,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
+        SettingsSectionTitle(l10n.generalTitle),
         const SizedBox(height: 20),
         if (update.version.isNotBlank) ...[
           UpdateAvailable(update),
