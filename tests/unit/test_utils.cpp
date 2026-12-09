@@ -644,6 +644,21 @@ TEST(Utils, splitReturnsOneTokenIfNoDelimiter)
     EXPECT_THAT(tokens[0], StrEq(content));
 }
 
+TEST(Utils, splitEmptyStringBehavior)
+{
+    EXPECT_THAT(mp::utils::split("", ","), ElementsAre(""));
+    EXPECT_THAT(mp::utils::split("", ",", mp::utils::SplitBehavior::skip_empty), IsEmpty());
+}
+
+TEST(Utils, splitSkipEmptyDropsEmptyTokens)
+{
+    EXPECT_THAT(mp::utils::split(",a,,b,", ",", mp::utils::SplitBehavior::keep_empty),
+                ElementsAre("", "a", "", "b"));
+    EXPECT_THAT(mp::utils::split(",a,,b,", ",", mp::utils::SplitBehavior::skip_empty),
+                ElementsAre("a", "b"));
+    EXPECT_THAT(mp::utils::split(",,,", ",", mp::utils::SplitBehavior::skip_empty), IsEmpty());
+}
+
 TEST(Utils, validMacAddressWorks)
 {
     EXPECT_TRUE(mp::utils::valid_mac_address("00:11:22:33:44:55"));
