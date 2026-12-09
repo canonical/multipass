@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../display_field.dart';
 import '../ffi.dart';
 import '../l10n/app_localizations.dart';
-import 'setting_widgets.dart';
 import '../providers.dart';
-import 'constants.dart';
+import 'setting_widgets.dart';
 
 class AboutSection extends ConsumerWidget {
   const AboutSection({super.key});
@@ -20,24 +18,19 @@ class AboutSection extends ConsumerWidget {
       children: [
         SettingsSectionTitle(l10n.aboutTitle),
         const SizedBox(height: 20),
-        DisplayField(
+        SettingsDisplayField(
           label: l10n.aboutVersionLabel,
-          width: settingFieldWidth,
           text: multipassVersion,
-          copyable: true,
         ),
         if (multipassVersion != daemonVersion) const SizedBox(height: 20),
         if (multipassVersion != daemonVersion)
-          DisplayField(
+          SettingsDisplayField(
             label: l10n.aboutDaemonVersionLabel,
-            width: settingFieldWidth,
             text: daemonVersion,
-            copyable: true,
           ),
         const SizedBox(height: 20),
-        const DisplayField(
+        const SettingsDisplayField(
           label: 'Copyright © Canonical, Ltd.',
-          width: settingFieldWidth,
           copyable: false,
         ),
       ],

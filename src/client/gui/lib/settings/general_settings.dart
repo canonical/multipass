@@ -4,13 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../dropdown.dart';
 import '../l10n/app_localizations.dart';
-import 'setting_widgets.dart';
 import '../notifications.dart';
 import '../providers.dart';
 import '../switch.dart';
 import '../update_available.dart';
 import 'autostart_notifiers.dart';
 import 'constants.dart';
+import 'setting_widgets.dart';
 
 final onAppCloseProvider = guiSettingProvider(onAppCloseKey);
 

@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'copyable_text.dart';
-import 'settings/setting_widgets.dart';
 
 class DisplayField extends StatelessWidget {
   final String? label;
-  final TextStyle labelStyle;
+  final TextStyle? labelStyle;
   final String? text;
   final double width;
   final bool copyable;
@@ -13,7 +12,7 @@ class DisplayField extends StatelessWidget {
   const DisplayField({
     super.key,
     this.label,
-    this.labelStyle = settingLabelStyle,
+    this.labelStyle,
     this.text,
     this.width = 360,
     this.copyable = false,
