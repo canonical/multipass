@@ -3668,6 +3668,14 @@ void mp::Daemon::persist_instances()
 
 void mp::Daemon::release_resources(const std::string& instance)
 {
+    if (const auto trail = find_instance(operative_instances, deleted_instances, instance);
+        trail.index() != 2)
+    {
+        const auto& vm = (trail.index() == 0 ? std::get<0>(trail) : std::get<1>(trail))->second;
+        if (vm)
+            top_catch_all(category, [&vm] { vm->release_network_leases(); });
+    }
+
     config->vault->remove(instance);
     config->factory->remove_resources_for(instance);
 

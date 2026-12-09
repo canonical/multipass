@@ -136,6 +136,7 @@ struct MockVirtualMachineT : public T
     MOCK_METHOD(void, resize_memory, (const MemorySize&), (override));
     MOCK_METHOD(void, resize_disk, (const MemorySize&, UserMessages&), (override));
     MOCK_METHOD(void, add_network_interface, (const NetworkInterface&), (override));
+    MOCK_METHOD(void, release_network_leases, (), (override));
     MOCK_METHOD(std::unique_ptr<MountHandler>,
                 make_native_mount_handler,
                 (const std::string&, const VMMount&),
