@@ -262,20 +262,23 @@ auto name_from(const std::string& requested_name,
     }
 }
 
-std::unordered_map<std::string, mp::VMSpecs> load_db(const mp::Path& data_path,
-                                                     const mp::Path& cache_path,
-                                                     const mp::AvailabilityZoneManager& az_manager,
-                                                     const mp::VirtualMachineFactory& factory)
+std::optional<std::unordered_map<std::string, mp::VMSpecs>> load_db(
+    const mp::Path& data_path,
+    const mp::Path& cache_path,
+    const mp::AvailabilityZoneManager& az_manager,
+    const mp::VirtualMachineFactory& factory)
 {
     QDir data_dir{data_path};
     QDir cache_dir{cache_path};
     QFile db_file{data_dir.filePath(instance_db_name)};
     if (!db_file.open(QIODevice::ReadOnly))
     {
+        if (db_file.exists())
+            return std::nullopt;
         // Try to open the old location
         db_file.setFileName(cache_dir.filePath(instance_db_name));
         if (!db_file.open(QIODevice::ReadOnly))
-            return {};
+            return std::nullopt;
     }
 
     boost::json::value records;
@@ -285,7 +288,7 @@ std::unordered_map<std::string, mp::VMSpecs> load_db(const mp::Path& data_path,
     }
     catch (const std::runtime_error& e)
     {
-        return {};
+        return std::nullopt;
     }
 
     const mp::DbMigrator legacy_migrator{data_path};
@@ -293,7 +296,7 @@ std::unordered_map<std::string, mp::VMSpecs> load_db(const mp::Path& data_path,
     for (const auto& [key, record] : records.as_object())
     {
         if (record.as_object().empty())
-            return {};
+            return std::nullopt;
 
         try
         {
@@ -1583,29 +1586,33 @@ void mp::Daemon::register_async_operation(QFuture<T> future)
 
 mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     : config{std::move(the_config)},
-      vm_instance_specs{
-          load_db(mp::utils::backend_directory_path(config->data_directory,
-                                                    config->factory->get_backend_directory_name()),
-                  mp::utils::backend_directory_path(config->cache_directory,
-                                                    config->factory->get_backend_directory_name()),
-                  *config->az_manager,
-                  *config->factory)},
       daemon_rpc{config->server_address,
                  *config->cert_provider,
                  config->client_cert_store.get(),
-                 config->logger},
-      instance_mod_handler{register_instance_mod(
-          vm_instance_specs,
-          operative_instances,
-          deleted_instances,
-          preparing_instances,
-          [this] { persist_instances(); },
-          [this](const std::string& n) { return is_bridged(n); },
-          [this](const std::string& n) { return add_bridged_interface(n); })},
-      snapshot_mod_handler{
-          register_snapshot_mod(operative_instances, deleted_instances, preparing_instances)}
+                 config->logger}
 {
     using e_state = VirtualMachine::State;
+
+    const auto backend_dir = config->factory->get_backend_directory_name();
+    auto inventory = load_db(
+        mp::utils::backend_directory_path(config->data_directory, backend_dir),
+        mp::utils::backend_directory_path(config->cache_directory, backend_dir),
+        *config->az_manager,
+        *config->factory);
+    if (inventory)
+        vm_instance_specs = std::move(*inventory);
+
+    instance_mod_handler = register_instance_mod(
+        vm_instance_specs,
+        operative_instances,
+        deleted_instances,
+        preparing_instances,
+        [this] { persist_instances(); },
+        [this](const std::string& n) { return is_bridged(n); },
+        [this](const std::string& n) { return add_bridged_interface(n); });
+    snapshot_mod_handler = register_snapshot_mod(operative_instances,
+                                                 deleted_instances,
+                                                 preparing_instances);
 
     connect_rpc(daemon_rpc);
     std::vector<std::string> invalid_specs;
@@ -1758,8 +1765,9 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     if (!invalid_specs.empty())
         persist_instances();
 
-    top_catch_all(category,
-                  [this] { config->factory->reconcile_network_leases(allocated_mac_addrs); });
+    if (inventory)
+        top_catch_all(category,
+                      [this] { config->factory->reconcile_network_leases(allocated_mac_addrs); });
 
     config->vault->prune_expired_images();
 
