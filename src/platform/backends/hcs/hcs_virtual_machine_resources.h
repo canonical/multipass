@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <multipass/ip_address.h>
+
 #include <optional>
 #include <string>
 
@@ -30,6 +32,9 @@ namespace multipass::hyperv
                                                                   const std::string& mac_address);
 [[nodiscard]] bool remove_management_ipv4_neighbors(const std::string& network_guid,
                                                     const std::string& mac_address);
+[[nodiscard]] bool release_management_ipv4_lease(const std::string& network_guid,
+                                                 const std::string& mac_address,
+                                                 const std::optional<IPAddress>& client_ip);
 
 // GUID of the HCN network with the given name, if exactly one exists. Networks that Multipass
 // didn't create (e.g. vSwitches created through Hyper-V) have GUIDs unrelated to their names.

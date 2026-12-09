@@ -62,6 +62,7 @@ struct HCSVirtualMachine : public BaseVirtualMachine
     void shutdown(ShutdownPolicy shutdown_policy) override;
     void suspend() override;
     [[nodiscard]] std::optional<IPAddress> management_ipv4() override;
+    void release_network_leases() override;
     void restore_snapshot(const std::string& name, VMSpecs& specs) override;
 
     [[nodiscard]] std::unique_ptr<MountHandler>
