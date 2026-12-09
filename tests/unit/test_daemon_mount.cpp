@@ -444,12 +444,11 @@ TEST_F(TestDaemonMount, mountsReportedFromOtherThreadsArePersistedOnTheDaemonThr
     mp::Daemon daemon{config_builder.build()};
     mp::VMStatusMonitor& monitor = daemon;
 
-    std::thread{[&] { monitor.update_mounts_for(mock_instance_name, mounts); }}.join();
+    std::thread{[&] { monitor.on_mounts_changed(mock_instance_name, mounts); }}.join();
 
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), {});
 
     QCoreApplication::processEvents();
-    EXPECT_EQ(monitor.retrieve_mounts_for(mock_instance_name), mounts);
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), mounts);
 }
 
@@ -472,11 +471,10 @@ TEST_F(TestDaemonMount, queuedMountReportUsesCurrentMountsAfterDaemonUpdate)
     mp::Daemon daemon{config_builder.build()};
     mp::VMStatusMonitor& monitor = daemon;
 
-    std::thread{[&] { monitor.update_mounts_for(mock_instance_name, stale_mounts); }}.join();
-    monitor.update_mounts_for(mock_instance_name, current_mounts);
+    std::thread{[&] { monitor.on_mounts_changed(mock_instance_name, stale_mounts); }}.join();
+    monitor.on_mounts_changed(mock_instance_name, current_mounts);
 
     QCoreApplication::processEvents();
-    EXPECT_TRUE(monitor.retrieve_mounts_for(mock_instance_name).empty());
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), current_mounts);
 }
 
@@ -499,10 +497,10 @@ TEST_F(TestDaemonMount, mountsReportedForUnknownOrDeletedInstancesAreIgnored)
     const mp::VMMountMap mounts{
         {fake_target_path,
          {mount_dir.path().toStdString(), {}, {}, mp::VMMount::MountType::Native}}};
-    monitor.update_mounts_for(ghost_name, mounts);
+    monitor.on_mounts_changed(ghost_name, mounts);
     std::thread{[&] {
-        monitor.update_mounts_for(ghost_name, mounts);
-        monitor.update_mounts_for(mock_instance_name, mounts);
+        monitor.on_mounts_changed(ghost_name, mounts);
+        monitor.on_mounts_changed(mock_instance_name, mounts);
     }}.join();
 
     mp::DeleteRequest delete_request;
@@ -514,8 +512,6 @@ TEST_F(TestDaemonMount, mountsReportedForUnknownOrDeletedInstancesAreIgnored)
     daemon.delet(&delete_request, &delete_server, &delete_ctx);
 
     QCoreApplication::processEvents();
-    EXPECT_TRUE(monitor.retrieve_mounts_for(mock_instance_name).empty());
-    EXPECT_TRUE(monitor.retrieve_mounts_for(ghost_name).empty());
     daemon.persist_instances();
     EXPECT_THAT(mp::utils::contents_of(filename), Not(HasSubstr(ghost_name)));
     EXPECT_THAT(mp::utils::contents_of(filename), Not(HasSubstr(mock_instance_name)));
@@ -532,17 +528,17 @@ TEST_F(TestDaemonMount, mountsReportedDuringConstructionArePersisted)
     config_builder.data_directory = temp_dir->path();
 
     EXPECT_CALL(*mock_factory, create_virtual_machine)
-        .WillOnce([&](const auto&, const auto&, mp::VMStatusMonitor& monitor) {
-            EXPECT_EQ(monitor.retrieve_mounts_for(mock_instance_name), initial);
-            monitor.update_mounts_for(mock_instance_name, reduced);
+        .WillOnce([&](const mp::VirtualMachineDescription& desc,
+                      const auto&,
+                      mp::VMStatusMonitor& monitor) {
+            EXPECT_EQ(desc.mounts, initial);
+            monitor.on_mounts_changed(mock_instance_name, reduced);
             auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
             EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(mock_instance_name));
             return mock_vm;
         });
 
     mp::Daemon daemon{config_builder.build()};
-    mp::VMStatusMonitor& monitor = daemon;
 
-    EXPECT_EQ(monitor.retrieve_mounts_for(mock_instance_name), reduced);
     check_mounts_in_json(boost::json::parse(mp::utils::contents_of(filename)), reduced);
 }

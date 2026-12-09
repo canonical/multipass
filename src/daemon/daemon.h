@@ -66,8 +66,7 @@ protected:
     void on_restart(const std::string& name) override;
     void persist_state_for(const std::string& name, const VirtualMachine::State& state) override;
     void update_metadata_for(const std::string& name, const boost::json::object& metadata) override;
-    void update_mounts_for(const std::string& name, const VMMountMap& mounts) override;
-    VMMountMap retrieve_mounts_for(const std::string& name) override;
+    void on_mounts_changed(const std::string& name, const VMMountMap& mounts) override;
 
 public slots:
     virtual void create(const CreateRequest* request,

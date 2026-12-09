@@ -3657,7 +3657,7 @@ void mp::Daemon::update_metadata_for(const std::string& name, const boost::json:
     persist_instances();
 }
 
-void mp::Daemon::update_mounts_for(const std::string& name, const VMMountMap& mounts)
+void mp::Daemon::on_mounts_changed(const std::string& name, const VMMountMap& mounts)
 {
     if (QThread::currentThread() == thread())
     {
@@ -3698,12 +3698,6 @@ void mp::Daemon::apply_mounts_for(const std::string& name, const VMMountMap& mou
     persist_instances();
 }
 
-mp::VMMountMap mp::Daemon::retrieve_mounts_for(const std::string& name)
-{
-    const auto spec_it = vm_instance_specs.find(name);
-    return spec_it == vm_instance_specs.end() ? VMMountMap{} : spec_it->second.mounts;
-}
-
 const mp::VirtualMachine* mp::Daemon::find_registered_vm(const std::string& name) const
 {
     for (const auto* table : {&operative_instances, &deleted_instances})
@@ -3712,6 +3706,7 @@ const mp::VirtualMachine* mp::Daemon::find_registered_vm(const std::string& name
 
     return nullptr;
 }
+
 void mp::Daemon::persist_instances()
 {
     auto instance_records_json = boost::json::value_from(vm_instance_specs);
