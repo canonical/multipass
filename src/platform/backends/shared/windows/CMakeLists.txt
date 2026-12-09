@@ -15,7 +15,6 @@
 set (CMAKE_AUTOMOC ON)
 add_library(shared_win STATIC
   aes.cpp
-  dhcp_release.cpp
   file_io_api.cpp
   file_utils.cpp
   powershell.cpp
@@ -37,12 +36,12 @@ include_directories(shared_win
 target_link_libraries(shared_win
   Qt6::Core
   Advapi32
-  Boost::asio
   Boost::json
   fmt::fmt-header-only
   ip_address
   Iphlpapi
   logger
+  network
   OpenSSL::Crypto
   sftp_client
   utils)

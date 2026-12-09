@@ -41,6 +41,7 @@ public:
 
     [[nodiscard]] virtual bool send_release(const std::string& mac_address,
                                             const IPAddress& client_ip,
-                                            const IPAddress& server_ip) const;
+                                            const IPAddress& server_ip,
+                                            const std::string& interface_name = {}) const;
 };
 } // namespace multipass

@@ -15,11 +15,11 @@
  *
  */
 
-#include "dhcp_release.h"
+#include "dhcp_release_socket.h"
 
-#include "network_utils.h"
-
+#include <multipass/dhcp_release.h>
 #include <multipass/logging/log.h>
+#include <multipass/utils.h>
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
@@ -50,7 +50,7 @@ std::optional<std::vector<std::uint8_t>> DhcpRelease::build_release_packet(
     const IPAddress& client_ip,
     const IPAddress& server_ip)
 {
-    const auto mac = parse_mac_address(mac_address);
+    const auto mac = utils::parse_mac_address(mac_address);
     if (!mac)
     {
         logging::warn(log_category, "Cannot build DHCPRELEASE for invalid MAC `{}`", mac_address);
@@ -87,7 +87,8 @@ std::optional<std::vector<std::uint8_t>> DhcpRelease::build_release_packet(
 
 bool DhcpRelease::send_release(const std::string& mac_address,
                                const IPAddress& client_ip,
-                               const IPAddress& server_ip) const
+                               const IPAddress& server_ip,
+                               const std::string& interface_name) const
 {
     const auto packet = build_release_packet(mac_address, client_ip, server_ip);
     if (!packet)
@@ -102,7 +103,8 @@ bool DhcpRelease::send_release(const std::string& mac_address,
     const auto server_address = boost::asio::ip::make_address_v4(server_ip.octets);
     socket.open(udp::v4(), ec);
     if (!ec)
-        socket.bind({server_address, 0}, ec);
+        detail::bind_dhcp_release_socket(socket, server_address, interface_name, ec);
+
     std::size_t written = 0;
     if (!ec)
         written = socket.send_to(boost::asio::buffer(*packet),

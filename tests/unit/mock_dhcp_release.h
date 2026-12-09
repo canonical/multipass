@@ -17,9 +17,10 @@
 
 #pragma once
 
-#include "shared/windows/dhcp_release.h"
-#include "tests/unit/common.h"
-#include "tests/unit/mock_singleton_helpers.h"
+#include "common.h"
+#include "mock_singleton_helpers.h"
+
+#include <multipass/dhcp_release.h>
 
 namespace multipass::test
 {
@@ -32,7 +33,8 @@ public:
                 send_release,
                 (const std::string& mac_address,
                  const IPAddress& client_ip,
-                 const IPAddress& server_ip),
+                 const IPAddress& server_ip,
+                 const std::string& interface_name),
                 (const, override));
 
     MP_MOCK_SINGLETON_BOILERPLATE(MockDhcpRelease, DhcpRelease);

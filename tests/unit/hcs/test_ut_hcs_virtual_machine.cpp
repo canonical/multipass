@@ -29,6 +29,7 @@
 #include "tests/unit/hcs/mock_hcn_wrapper.h"
 #include "tests/unit/hcs/mock_hcs_wrapper.h"
 #include "tests/unit/hcs/mock_virtdisk_wrapper.h"
+#include "tests/unit/mock_dhcp_release.h"
 #include "tests/unit/mock_file_ops.h"
 #include "tests/unit/mock_logger.h"
 #include "tests/unit/mock_status_monitor.h"
@@ -37,7 +38,6 @@
 #include "tests/unit/stub_status_monitor.h"
 #include "tests/unit/temp_dir.h"
 #include "tests/unit/temp_file.h"
-#include "tests/unit/windows/mock_dhcp_release.h"
 #include "tests/unit/windows/mock_net_io_api.h"
 #include "tests/unit/windows/neighbor_table.h"
 
@@ -1437,12 +1437,14 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests,
     EXPECT_CALL(*mock_dhcp_release,
                 send_release(desc.default_mac_address,
                              mp::IPAddress{"10.97.0.82"},
-                             mp::IPAddress{"10.97.0.1"}))
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
         .WillOnce(Return(true));
     EXPECT_CALL(*mock_dhcp_release,
                 send_release(desc.default_mac_address,
                              mp::IPAddress{"10.97.0.83"},
-                             mp::IPAddress{"10.97.0.1"}))
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
         .WillOnce(Return(true));
     EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).Times(2).WillRepeatedly(Return(NO_ERROR));
 
@@ -1470,7 +1472,8 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests,
     EXPECT_CALL(*mock_dhcp_release,
                 send_release(desc.default_mac_address,
                              mp::IPAddress{"10.97.0.82"},
-                             mp::IPAddress{"10.97.0.1"}))
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
         .WillOnce(Return(true));
     EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).WillOnce(Return(NO_ERROR));
 
@@ -1491,7 +1494,7 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests,
             {{.address = {10, 97, 0, 1}, .interface_luid = host_interface_luid},
              {.address = {10, 97, 0, 2}, .interface_luid = host_interface_luid}});
     });
-    EXPECT_CALL(*mock_dhcp_release, send_release(_, _, _)).Times(0);
+    EXPECT_CALL(*mock_dhcp_release, send_release(_, _, _, _)).Times(0);
     expect_permanent_neighbor(true);
     EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).WillOnce(Return(NO_ERROR));
 
