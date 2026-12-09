@@ -52,6 +52,7 @@ using namespace testing;
 namespace mhv = multipass::hyperv;
 struct HCSVMWithSettableState : public mhv::HCSVirtualMachine
 {
+    using mhv::HCSVirtualMachine::cached_state; // promote to public
     using mhv::HCSVirtualMachine::HCSVirtualMachine;
     using mhv::HCSVirtualMachine::set_state; // promote to public
 };
@@ -895,6 +896,59 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_success)
 
     uut->suspend();
 
+    EXPECT_EQ(uut->fetch_state(), multipass::VirtualMachine::State::suspended);
+}
+
+struct HyperVHCSVirtualMachine_SuspendNoop : public HyperVHCSVirtualMachine_UnitTests,
+                                             public WithParamInterface<mp::VirtualMachine::State>
+{
+};
+
+TEST_P(HyperVHCSVirtualMachine_SuspendNoop, vm_suspend_non_running_is_noop)
+{
+    default_open_success();
+
+    EXPECT_CALL(mock_hcs, pause_compute_system(_)).Times(0);
+    EXPECT_CALL(mock_hcs, save_compute_system(_, _)).Times(0);
+    EXPECT_CALL(mock_hcs, terminate_compute_system(_)).Times(0);
+
+    std::shared_ptr<uut_t> uut{nullptr};
+    ASSERT_NO_THROW(uut = construct_vm());
+
+    uut->set_state(GetParam());
+
+    EXPECT_NO_THROW(uut->suspend());
+    EXPECT_EQ(uut->cached_state(), GetParam());
+}
+
+INSTANTIATE_TEST_SUITE_P(HyperVHCSVirtualMachine_UnitTests,
+                         HyperVHCSVirtualMachine_SuspendNoop,
+                         Values(mp::VirtualMachine::State::stopped,
+                                mp::VirtualMachine::State::starting,
+                                mp::VirtualMachine::State::restarting,
+                                mp::VirtualMachine::State::suspending,
+                                mp::VirtualMachine::State::suspended,
+                                mp::VirtualMachine::State::unknown,
+                                mp::VirtualMachine::State::unavailable));
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests, vm_suspend_delayed_shutdown_succeeds)
+{
+    auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
+    default_open_success();
+
+    EXPECT_CALL(mock_hcs, pause_compute_system(Eq(mock_handle))).Times(1);
+    EXPECT_CALL(mock_hcs, save_compute_system(Eq(mock_handle), _)).Times(1);
+    EXPECT_CALL(mock_hcs, terminate_compute_system(Eq(mock_handle))).Times(1);
+
+    EXPECT_CALL(*mock_file_ops, exists(A<const std::filesystem::path&>()))
+        .WillRepeatedly(Return(true));
+
+    std::shared_ptr<uut_t> uut{nullptr};
+    ASSERT_NO_THROW(uut = construct_vm());
+
+    uut->set_state(multipass::VirtualMachine::State::delayed_shutdown);
+
+    EXPECT_NO_THROW(uut->suspend());
     EXPECT_EQ(uut->fetch_state(), multipass::VirtualMachine::State::suspended);
 }
 

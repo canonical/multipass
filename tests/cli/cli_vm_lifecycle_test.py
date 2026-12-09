@@ -73,6 +73,9 @@ class TestVmLifecycle:
         boot_id_before = get_boot_id(instance)
         assert multipass("suspend", f"{instance}")
         assert state(f"{instance}") == "Suspended"
+        # Suspending an already-suspended instance should be a no-op.
+        assert multipass("suspend", f"{instance}")
+        assert state(f"{instance}") == "Suspended"
         if cfg.driver == "qemu":
             # Make sure the snap revision (/snap/multipass/[revision]) is
             # not used in any argument. This would break resume after a refresh
