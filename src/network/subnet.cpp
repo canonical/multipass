@@ -32,25 +32,27 @@ namespace mp = multipass;
 namespace
 {
 [[nodiscard]] mp::Subnet parse(const std::string& cidr_string)
-try
 {
     if (auto i = cidr_string.find('/'); i != std::string::npos)
     {
         mp::IPAddress addr{cidr_string.substr(0, i)};
+        auto prefix_length = cidr_string.substr(i + 1);
 
-        const auto prefix_length = std::stoul(cidr_string.substr(i + 1));
-        return mp::Subnet(addr, prefix_length);
+        try
+        {
+            return mp::Subnet(addr, std::stol(prefix_length));
+        }
+        catch (const mp::Subnet::PrefixLengthOutOfRange&)
+        {
+            throw;
+        }
+        catch (const std::out_of_range&)
+        {
+            throw mp::Subnet::PrefixLengthOutOfRange(prefix_length);
+        }
     }
     throw std::invalid_argument(
         fmt::format("CIDR {:?} does not contain '/' seperator", cidr_string));
-}
-catch (const mp::Subnet::PrefixLengthOutOfRange&)
-{
-    throw;
-}
-catch (const std::out_of_range& e)
-{
-    throw mp::Subnet::PrefixLengthOutOfRange(e.what());
 }
 
 [[nodiscard]] mp::IPAddress get_subnet_mask(mp::Subnet::PrefixLength prefix_length)

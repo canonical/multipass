@@ -67,19 +67,27 @@ TEST(SubnetTest, throwsOnLargePrefixLength)
                          mpt::match_what(HasSubstr("33")));
 
     // at 8 bit limit
-    EXPECT_THROW(mp::Subnet{"192.168.0.0/255"}, mp::Subnet::PrefixLengthOutOfRange);
+    MP_EXPECT_THROW_THAT(mp::Subnet{"192.168.0.0/255"},
+                         mp::Subnet::PrefixLengthOutOfRange,
+                         mpt::match_what(HasSubstr("255")));
 
     // above 8 bit limit
-    EXPECT_THROW(mp::Subnet{"192.168.0.0/895231337"}, mp::Subnet::PrefixLengthOutOfRange);
+    MP_EXPECT_THROW_THAT(mp::Subnet{"192.168.0.0/81101337"},
+                         mp::Subnet::PrefixLengthOutOfRange,
+                         mpt::match_what(HasSubstr("81101337")));
 
     // extreme case
-    EXPECT_THROW(mp::Subnet{"192.168.0.0/895231337890712387952378952359871235987169601436"},
-                 mp::Subnet::PrefixLengthOutOfRange);
+    MP_EXPECT_THROW_THAT(
+        mp::Subnet{"192.168.0.0/895231337890712387952378952359871235987169601436"},
+        mp::Subnet::PrefixLengthOutOfRange,
+        mpt::match_what(HasSubstr("895231337890712387952378952359871235987169601436")));
 }
 
 TEST(SubnetTest, throwsOnNegativePrefixLength)
 {
-    EXPECT_THROW(mp::Subnet{"192.168.0.0/-24"}, mp::Subnet::PrefixLengthOutOfRange);
+    MP_EXPECT_THROW_THAT(mp::Subnet{"192.168.0.0/-24"},
+                         mp::Subnet::PrefixLengthOutOfRange,
+                         mpt::match_what(HasSubstr("-24")));
 }
 
 TEST(SubnetTest, givesCorrectRange)
