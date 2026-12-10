@@ -106,7 +106,7 @@ QemuMountHandler::QemuMountHandler(QemuVirtualMachine* vm,
 bool QemuMountHandler::is_active()
 try
 {
-    return active &&
+    return enabled &&
            !vm->ssh_exec_process(fmt::format("findmnt --type 9p | grep '{} {}'", target, tag))
                 ->exit_code();
 }

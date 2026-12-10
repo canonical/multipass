@@ -73,7 +73,7 @@ protected:
     const VMMount mount_spec = {};
     const std::string target;
     const std::string& source = mount_spec.get_source_path();
-    bool active = false;
+    bool enabled = false;
     std::mutex active_mutex;
 
 private:
@@ -100,7 +100,7 @@ inline const multipass::VMMount& multipass::MountHandler::get_mount_spec() const
 
 inline bool multipass::MountHandler::is_active()
 {
-    return active;
+    return enabled;
 }
 
 template <typename Reply, typename Request>

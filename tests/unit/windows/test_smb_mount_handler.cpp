@@ -26,6 +26,7 @@
 #include "tests/unit/mock_ssh_session.h"
 #include "tests/unit/mock_utils.h"
 #include "tests/unit/mock_virtual_machine.h"
+#include "tests/unit/mount_record_commands.h"
 #include "tests/unit/stub_ssh_key_provider.h"
 #include "tests/unit/windows/powershell_test_helper.h"
 
@@ -195,6 +196,45 @@ TEST_F(SmbMountHandlerTest, success)
 
     mp::SmbMountHandler handler{&vm, &key_provider, target, mount, local_cred_dir, smb_manager};
     handler.activate(&server);
+}
+
+TEST_F(SmbMountHandlerTest, undeploysRecordWhenShareIsMissing)
+{
+    auto session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
+    expect_dpkg_query(*session, "installed");
+    expect_mount_path_success(*session, target, remote_creds_path);
+    EXPECT_CALL(vm, new_ssh_session()).WillOnce(Return(std::move(session)));
+
+    EXPECT_CALL(file_ops, exists(A<const QFile&>())).WillOnce(Return(true));
+    EXPECT_CALL(aes, decrypt).WillOnce(Return(fmt::format("password={}", password)));
+
+    EXPECT_CALL(smb_manager, create_share).WillOnce(Return());
+
+    EXPECT_CALL(*sftp_client, from_cin).WillOnce(Return());
+    EXPECT_CALL(sftp_utils, make_SFTPClient).WillOnce(Return(std::move(sftp_client)));
+
+    const auto deploy_cmd = mpt::mount_record_cmd(source, target, &mp::GuestMountRecord::deploy);
+    const auto undeploy_cmd = mpt::mount_record_cmd(source,
+                                                    target,
+                                                    &mp::GuestMountRecord::undeploy);
+
+    auto handler =
+        mp::SmbMountHandler{&vm, &key_provider, target, mount, local_cred_dir, smb_manager};
+
+    // Make sure the handler is activated and called the deploy command.
+    EXPECT_CALL(vm, ssh_exec(deploy_cmd, _));
+    handler.activate(&server);
+
+    // Simulate missing share.
+    EXPECT_CALL(smb_manager, share_exists(QString::fromStdString(smb_share_name)))
+        .WillOnce(Return(false));
+
+    // remove_share and umount command should not be called, but undeploy should
+    // be called and invoking the undeploy command.
+    EXPECT_CALL(smb_manager, remove_share).Times(0);
+    EXPECT_CALL(vm, ssh_exec(umount_command, _)).Times(0);
+    EXPECT_CALL(vm, ssh_exec(undeploy_cmd, _)).Times(1);
+    EXPECT_NO_THROW(handler.deactivate());
 }
 
 TEST_F(SmbMountHandlerTest, generateKey)
