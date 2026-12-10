@@ -80,6 +80,12 @@ enum class TimeoutAction
     done
 };
 
+enum class SplitBehavior
+{
+    keep_empty,
+    skip_empty
+};
+
 // filesystem and path helpers
 QDir base_dir(const QString& path);
 bool is_dir(const std::filesystem::path& path);
@@ -157,7 +163,9 @@ bool iequals(std::string_view lhs, std::string_view rhs);
 bool istarts_with(std::string_view str, std::string_view prefix);
 std::string& trim_newline(std::string& s);
 std::string escape_for_shell(const std::string& s);
-std::vector<std::string> split(const std::string& string, const std::string& delimiter);
+std::vector<std::string> split(const std::string& string,
+                               const std::string& delimiter,
+                               SplitBehavior behavior = SplitBehavior::keep_empty);
 std::string match_line_for(const std::string& output, const std::string& matcher);
 
 // enum helpers

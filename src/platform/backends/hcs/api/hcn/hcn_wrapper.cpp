@@ -164,6 +164,40 @@ std::pair<OperationResult, UniqueHcnEndpoint> open_endpoint(const std::string& e
     return std::make_pair(result, std::move(endpoint));
 }
 
+/**
+ * Parse the DNS configuration out of a queried HCN resource.
+ *
+ * When queried without a schema version (i.e. the legacy HNS v1 projection), HCN
+ * flattens the DNS configuration into top-level, comma-separated string fields
+ * (DNSDomain/DNSSuffix/DNSServerList) rather than echoing back the nested "Dns"
+ * object used on creation. Schema v2 queries (e.g. query_endpoint) return the
+ * nested "Dns" object instead, which is handled by HcnDns's tag_invoke.
+ */
+std::optional<HcnDns> parse_flattened_dns(const boost::json::object& obj)
+{
+    const auto* domain = obj.if_contains("DNSDomain");
+    const auto* suffix = obj.if_contains("DNSSuffix");
+    const auto* servers = obj.if_contains("DNSServerList");
+
+    if (!(domain || suffix || servers))
+        return std::nullopt;
+
+    const auto split_csv = [](const boost::json::value& value) {
+        return multipass::utils::split(value_to<std::string>(value),
+                                       ",",
+                                       multipass::utils::SplitBehavior::skip_empty);
+    };
+
+    HcnDns dns{};
+    if (domain)
+        dns.domain = value_to<std::string>(*domain);
+    if (suffix)
+        dns.search = split_csv(*suffix);
+    if (servers)
+        dns.server_list = split_csv(*servers);
+    return dns;
+}
+
 } // namespace
 
 // ---------------------------------------------------------
@@ -272,6 +306,7 @@ OperationResult HCNWrapper::query_endpoint(const std::string& endpoint_guid,
     try
     {
         out_info = boost::json::value_to<HcnEndpointInfo>(boost::json::parse(properties_as_str));
+        out_info.guid = endpoint_guid;
     }
     catch (const std::exception& e)
     {
@@ -434,6 +469,11 @@ OperationResult HCNWrapper::query_network(const std::string& network_guid,
                     // JSON blob."
                     out_info.type = "NAT";
                 }
+
+                // On query, HCN flattens the DNS configuration into top-level,
+                // comma-separated string fields rather than echoing back the nested
+                // "Dns" object used on creation.
+                out_info.dns = parse_flattened_dns(obj);
             }
             catch (const std::exception& ex)
             {

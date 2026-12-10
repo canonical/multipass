@@ -17,16 +17,18 @@
 
 #include <hcs/api/hcn/hcn_endpoint_info.h>
 
+#include <multipass/json_utils.h>
+
 namespace multipass::hyperv::hcn
 {
 HcnEndpointInfo tag_invoke(const boost::json::value_to_tag<HcnEndpointInfo>&,
                            const boost::json::value& json)
 {
     const auto& endpoint = json.as_object();
-    HcnEndpointInfo info;
-
-    if (const auto* mac_address = endpoint.if_contains("MacAddress"))
-        info.mac_address = boost::json::value_to<std::string>(*mac_address);
+    HcnEndpointInfo info{
+        .network_guid = lookup_or<std::string>(json, "HostComputeNetwork", ""),
+        .dns = lookup_or<std::optional<HcnDns>>(json, "Dns", std::nullopt),
+        .mac_address = lookup_or<std::optional<std::string>>(json, "MacAddress", std::nullopt)};
 
     const auto append_address = [&info](const boost::json::value& address) {
         info.ip_addresses.emplace_back(boost::json::value_to<std::string>(address));
