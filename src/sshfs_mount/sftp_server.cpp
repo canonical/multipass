@@ -23,6 +23,7 @@
 #include <multipass/logging/log.h>
 #include <multipass/platform.h>
 #include <multipass/ssh/libssh_wrapper.h>
+#include <multipass/ssh/plain_sftp_message.h>
 #include <multipass/ssh/plain_ssh_process.h>
 #include <multipass/ssh/ssh_session.h>
 #include <multipass/sshfs_mount/sftp_message.h>
@@ -582,8 +583,6 @@ void mp::SftpServer::process_message(sftp_client_message msg)
 
 void mp::SftpServer::run()
 {
-    using MsgUPtr = std::unique_ptr<sftp_client_message_struct, void (*)(sftp_client_message)>;
-
     while (true)
     {
         // Wait for data before reading: sftp_get_client_message blocks, bounded by the session
@@ -607,11 +606,10 @@ void mp::SftpServer::run()
 
         // poll_result > 0: bytes available; < 0 (SSH_ERROR/SSH_EOF): peer gone or session broken,
         // handled below exactly like a null message.
-        MsgUPtr client_msg{
-            poll_result > 0 ? MP_LIBSSH.sftp_get_client_message(raw_sftp_session.get()) : nullptr,
-            [](sftp_client_message m) { MP_LIBSSH.sftp_client_message_free(m); }};
-        auto msg = client_msg.get();
-        if (msg == nullptr)
+        const auto raw_msg = poll_result > 0
+                               ? MP_LIBSSH.sftp_get_client_message(raw_sftp_session.get())
+                               : nullptr;
+        if (raw_msg == nullptr)
         {
             if (stop_invoked)
                 break;
@@ -662,7 +660,8 @@ void mp::SftpServer::run()
             }
         }
 
-        process_message(msg);
+        PlainSftpMessage msg{*raw_msg}; // owns raw_msg
+        process_message(raw_msg);
     }
 }
 
