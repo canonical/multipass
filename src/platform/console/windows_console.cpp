@@ -236,9 +236,13 @@ void mp::WindowsConsole::write_console()
     }
 }
 
-void mp::WindowsConsole::exit_console()
+void mp::WindowsConsole::signal_session_finished()
 {
     session_finished_event.signal();
+}
+
+void mp::WindowsConsole::exit_console()
+{
     restore_console();
     FreeConsole();
 }
