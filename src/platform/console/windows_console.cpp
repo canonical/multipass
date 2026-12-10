@@ -84,8 +84,10 @@ DWORD mp::WindowsConsoleSessionEvent::wait_for_input(HANDLE input_handle,
 {
     std::array<HANDLE, 2> wait_handles{event_handle, input_handle};
     const auto handle_count = input_is_console ? wait_handles.size() : 1;
-    return WaitForMultipleObjects(
-        static_cast<DWORD>(handle_count), wait_handles.data(), FALSE, timeout);
+    return WaitForMultipleObjects(static_cast<DWORD>(handle_count),
+                                  wait_handles.data(),
+                                  FALSE,
+                                  timeout);
 }
 
 void mp::WindowsConsoleSessionEvent::signal() const
