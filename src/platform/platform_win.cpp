@@ -225,69 +225,6 @@ Json::Value read_winterm_settings(const QString& path)
     return json_root;
 }
 
-// work around white showing as pale-green, unless the user has a custom value
-void wt_patch_colors(Json::Value& primary_profile)
-{
-    static constexpr auto off_white = "#FDFDFD";
-    static constexpr auto comment_placement = Json::commentAfterOnSameLine;
-
-    if (auto& cursor_color = primary_profile["cursorColor"]; cursor_color.isNull())
-    {
-        cursor_color = off_white;
-        cursor_color.setComment("// work around white showing as pale-green", comment_placement);
-
-        // match cursor color in the foreground if there is no custom value
-        if (auto& foreground = primary_profile["foreground"]; foreground.isNull())
-        {
-            foreground = off_white;
-            foreground.setComment("// match cursor", comment_placement);
-        }
-    }
-}
-
-Json::Value create_primary_profile()
-{
-    Json::Value primary_profile{};
-    primary_profile["guid"] = mp::winterm_profile_guid;
-    primary_profile["name"] = "Multipass";
-    primary_profile["commandline"] = "multipass shell";
-    primary_profile["background"] = "#350425";
-    primary_profile["cursorShape"] = "filledBox";
-    primary_profile["fontFace"] = "Ubuntu Mono";
-    primary_profile["historySize"] = 50000;
-    primary_profile["icon"] =
-        QDir{QCoreApplication::applicationDirPath()}.filePath("multipass_wt.ico").toStdString();
-
-    return primary_profile;
-}
-
-Json::Value update_profiles(const QString& path,
-                            const Json::Value& json_root,
-                            const QString& winterm_setting)
-{
-    Json::Value ret = json_root;
-    auto& profiles = edit_profiles(path, ret);
-
-    auto primary_profile_it = std::find_if(
-        std::begin(profiles),
-        std::end(profiles),
-        [](const auto& profile) { return profile["guid"] == mp::winterm_profile_guid; });
-
-    Json::Value* primary_profile_ptr = nullptr;
-    if (primary_profile_it != std::end(profiles))
-    {
-        if (primary_profile_it->isMember("hidden") || winterm_setting == none)
-            (*primary_profile_it)["hidden"] = winterm_setting == none;
-        primary_profile_ptr = &(*primary_profile_it);
-    }
-    else if (winterm_setting != none)
-        primary_profile_ptr = &profiles.append(create_primary_profile());
-
-    if (primary_profile_ptr)
-        wt_patch_colors(*primary_profile_ptr);
-
-    return ret;
-}
 
 void write_profiles(const std::string& path, const Json::Value& json_root)
 {
@@ -796,7 +733,6 @@ void mp::platform::sync_winterm_profiles()
 {
     constexpr auto log_category = "winterm";
     const auto profiles_path = locate_profiles_path();
-    const auto winterm_setting = MP_SETTINGS.get(mp::winterm_key);
 
     try
     {
@@ -806,21 +742,30 @@ void mp::platform::sync_winterm_profiles()
                                              "File not found"};
 
         auto json_root = read_winterm_settings(profiles_path);
-        auto updated_json = update_profiles(profiles_path, json_root, winterm_setting);
+        auto updated_json = json_root;
+        auto& profiles = edit_profiles(profiles_path, updated_json);
+
+        for (Json::ArrayIndex i = 0; i != profiles.size(); i++)
+        {
+            if (profiles[i]["guid"] == mp::winterm_legacy_profile_guid)
+            {
+                profiles.removeIndex(i, nullptr);
+                break;
+            }
+        }
+
         if (updated_json != json_root)
             save_profiles(profiles_path, updated_json);
     }
-    catch (LesserWintermSyncException& e)
+    catch (const LesserWintermSyncException& e)
     {
-        const auto level = winterm_setting == none ? mpl::Level::debug : mpl::Level::warning;
-        mpl::log_message(level, log_category, e.what());
+        mpl::log_message(mpl::Level::debug, log_category, e.what());
     }
-    catch (ModerateWintermSyncException& e)
+    catch (const ModerateWintermSyncException& e)
     {
-        const auto level = winterm_setting == none ? mpl::Level::info : mpl::Level::error;
-        mpl::log_message(level, log_category, e.what());
+        mpl::log_message(mpl::Level::info, log_category, e.what());
     }
-    catch (GreaterWintermSyncException& e)
+    catch (const GreaterWintermSyncException& e)
     {
         mpl::log_message(mpl::Level::error, log_category, e.what());
     }
