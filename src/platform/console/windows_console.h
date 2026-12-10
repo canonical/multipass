@@ -35,6 +35,7 @@ class WindowsConsole final : public Console
 {
 public:
     WindowsConsole(ssh_channel channel, WindowsTerminal* term);
+    ~WindowsConsole() override;
 
     void read_console() override;
     void write_console() override;
@@ -49,6 +50,7 @@ private:
 
     bool interactive{false};
     HANDLE input_handle;
+    bool input_is_console{false};
     HANDLE output_handle;
     HANDLE error_handle;
     DWORD console_input_mode;
@@ -56,6 +58,7 @@ private:
     ssh_channel channel;
     socket_t session_socket_fd;
     ConsoleGeometry last_geometry;
+    HANDLE session_finished_event;
     mutable std::mutex ssh_mutex;
 };
 } // namespace multipass
