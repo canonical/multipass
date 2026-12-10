@@ -56,6 +56,7 @@ final headers = <TableHeader<VmInfo>>[
   ),
   TableHeader(
     name: 'ZONE',
+    childBuilder: _l10nHeader((l10n) => l10n.vmTableColumnZone),
     width: 100,
     minWidth: 70,
     // Sorting is data-only and has no BuildContext, so this fallback is not user-visible.
