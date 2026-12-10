@@ -32,6 +32,7 @@
 #include <multipass/logging/logger.h>
 
 #include <QDir>
+#include <QFile>
 
 #include <memory>
 #include <stdexcept>
@@ -349,7 +350,7 @@ TEST_F(DNSMasqServer, reconcilesRemainingLeasesWhenDnsmasqRewritesFile)
                     std::string(65536, ' ')));
     InSequence sequence;
     EXPECT_CALL(*dhcp, send_release(hw_addr, expected_ip, _, _)).WillOnce([&](auto&&...) {
-        mpt::make_file_with_content(path, "");
+        EXPECT_TRUE(QFile::resize(path, 0));
         return true;
     });
     EXPECT_CALL(*dhcp, send_release("52:54:00:aa:bb:02", mp::IPAddress{"192.168.64.20"}, _, _))
