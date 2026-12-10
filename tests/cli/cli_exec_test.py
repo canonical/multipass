@@ -17,6 +17,8 @@
 
 """Multipass command line tests for the `multipass launch`."""
 
+import time
+
 import pytest
 
 from cli.multipass import exec
@@ -30,3 +32,16 @@ class TestExec:
     def test_exec_propagates_command_exit_code(self, instance):
         """Check if exec propagates exit code of the command executed in the VM"""
         assert exec(instance, "exit", "33").exitstatus == 33
+
+    def test_exec_returns_without_keypress(self, instance):
+        with exec(
+            instance, "sudo", "-n", "sh", "-c", "sleep 1; echo guest-done", interactive=True
+        ) as child:
+            child.expect_exact("guest-done", timeout=30)
+
+            deadline = time.monotonic() + 10
+            while child.isalive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+            assert not child.isalive(), "exec printed guest output but did not exit without a keypress"
+            assert child.wait() == 0
