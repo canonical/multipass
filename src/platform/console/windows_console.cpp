@@ -54,7 +54,49 @@ bool is_console_handle(HANDLE handle)
     DWORD mode;
     return GetConsoleMode(handle, &mode);
 }
+
+HANDLE make_session_finished_event()
+{
+    return CreateEvent(nullptr, TRUE, FALSE, nullptr);
+}
 } // namespace
+
+mp::WindowsConsoleSessionEvent::WindowsConsoleSessionEvent()
+    : WindowsConsoleSessionEvent(make_session_finished_event)
+{
+}
+
+mp::WindowsConsoleSessionEvent::WindowsConsoleSessionEvent(EventFactory event_factory)
+    : event_handle{event_factory()}
+{
+    if (!event_handle)
+        throw std::runtime_error("Could not create Windows console completion event");
+}
+
+mp::WindowsConsoleSessionEvent::~WindowsConsoleSessionEvent()
+{
+    CloseHandle(event_handle);
+}
+
+DWORD mp::WindowsConsoleSessionEvent::wait_for_input(HANDLE input_handle,
+                                                     bool input_is_console,
+                                                     DWORD timeout) const
+{
+    std::array<HANDLE, 2> wait_handles{event_handle, input_handle};
+    const auto handle_count = input_is_console ? wait_handles.size() : 1;
+    return WaitForMultipleObjects(
+        static_cast<DWORD>(handle_count), wait_handles.data(), FALSE, timeout);
+}
+
+void mp::WindowsConsoleSessionEvent::signal() const
+{
+    SetEvent(event_handle);
+}
+
+HANDLE mp::WindowsConsoleSessionEvent::native_handle() const
+{
+    return event_handle;
+}
 
 mp::WindowsConsole::WindowsConsole(ssh_channel channel, WindowsTerminal* term)
     : interactive{term->cout_is_live()},
@@ -64,18 +106,9 @@ mp::WindowsConsole::WindowsConsole(ssh_channel channel, WindowsTerminal* term)
       error_handle{term->cerr_handle()},
       channel{channel},
       session_socket_fd{MP_LIBSSH.ssh_get_fd(MP_LIBSSH.ssh_channel_get_session(channel))},
-      last_geometry{get_console_size(output_handle)},
-      session_finished_event{CreateEvent(nullptr, TRUE, FALSE, nullptr)}
+      last_geometry{get_console_size(output_handle)}
 {
-    if (!session_finished_event)
-        throw std::runtime_error("Could not create Windows console completion event");
-
     setup_console();
-}
-
-mp::WindowsConsole::~WindowsConsole()
-{
-    CloseHandle(session_finished_event);
 }
 
 void mp::WindowsConsole::setup_console()
@@ -98,10 +131,7 @@ void mp::WindowsConsole::setup_console()
 
 void mp::WindowsConsole::read_console()
 {
-    std::array<HANDLE, 2> wait_handles{session_finished_event, input_handle};
-    const auto handle_count = input_is_console ? wait_handles.size() : 1;
-    const auto wait_result = WaitForMultipleObjects(
-        static_cast<DWORD>(handle_count), wait_handles.data(), FALSE, INFINITE);
+    const auto wait_result = session_finished_event.wait_for_input(input_handle, input_is_console);
 
     if (wait_result == WAIT_OBJECT_0)
         return;
@@ -206,7 +236,7 @@ void mp::WindowsConsole::write_console()
 
 void mp::WindowsConsole::exit_console()
 {
-    SetEvent(session_finished_event);
+    session_finished_event.signal();
     restore_console();
     FreeConsole();
 }

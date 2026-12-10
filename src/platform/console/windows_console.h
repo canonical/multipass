@@ -31,11 +31,33 @@ namespace multipass
 {
 class WindowsTerminal;
 
+class WindowsConsoleSessionEvent
+{
+public:
+    using EventFactory = HANDLE (*)();
+
+    WindowsConsoleSessionEvent();
+    explicit WindowsConsoleSessionEvent(EventFactory event_factory);
+    ~WindowsConsoleSessionEvent();
+
+    WindowsConsoleSessionEvent(const WindowsConsoleSessionEvent&) = delete;
+    WindowsConsoleSessionEvent& operator=(const WindowsConsoleSessionEvent&) = delete;
+
+    DWORD wait_for_input(HANDLE input_handle,
+                         bool input_is_console,
+                         DWORD timeout = INFINITE) const;
+    void signal() const;
+    HANDLE native_handle() const;
+
+private:
+    HANDLE event_handle{nullptr};
+};
+
 class WindowsConsole final : public Console
 {
 public:
     WindowsConsole(ssh_channel channel, WindowsTerminal* term);
-    ~WindowsConsole() override;
+    ~WindowsConsole() override = default;
 
     void read_console() override;
     void write_console() override;
@@ -58,7 +80,7 @@ private:
     ssh_channel channel;
     socket_t session_socket_fd;
     ConsoleGeometry last_geometry;
-    HANDLE session_finished_event;
+    WindowsConsoleSessionEvent session_finished_event;
     mutable std::mutex ssh_mutex;
 };
 } // namespace multipass
