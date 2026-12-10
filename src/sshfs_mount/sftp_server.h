@@ -59,7 +59,7 @@ public:
     using SSHFSProcUptr = std::unique_ptr<SSHProcess>;
 
 private:
-    void process_message(sftp_client_message msg);
+    void process_message(SftpMessage& msg, sftp_client_message raw_msg); // TODO@sftp drop raw
     sftp_attributes_struct attr_from(const QFileInfo& file_info);
     std::optional<uint32_t> mapped_uid_for(const int uid);
     std::optional<uint32_t> mapped_gid_for(const int gid);

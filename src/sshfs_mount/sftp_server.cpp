@@ -125,9 +125,14 @@ int reply_bad_handle(sftp_client_message msg, const char* type)
                                        fmt::format("{}: invalid handle", type).c_str());
 }
 
-int reply_unsupported(sftp_client_message msg)
+int reply_unsupported(sftp_client_message msg) // TODO@sftp drop once handle_extended is converted
 {
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_OP_UNSUPPORTED, "Unsupported message");
+}
+
+bool reply_unsupported(mp::SftpMessage& msg)
+{
+    return msg.reply_status(mp::SftpStatus::op_unsupported, "Unsupported message");
 }
 
 fmt::memory_buffer& operator<<(fmt::memory_buffer& buf, const char* v)
@@ -514,71 +519,72 @@ std::string mp::SftpServer::host_to_guest_path(const fs::path& host_path) const
     return (target_path / relative).lexically_normal().generic_string();
 }
 
-void mp::SftpServer::process_message(sftp_client_message msg)
+void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_msg)
 {
-    int ret = 0;
-    const auto type = type_of(msg);
+    // TODO@sftp pass msg to handlers, returning bool, and drop raw_msg
+    bool replied = false;
+    const auto type = msg.type();
     switch (type)
     {
     case SftpMessageType::realpath:
-        ret = handle_realpath(msg);
+        replied = handle_realpath(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::opendir:
-        ret = handle_opendir(msg);
+        replied = handle_opendir(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::mkdir:
-        ret = handle_mkdir(msg);
+        replied = handle_mkdir(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::rmdir:
-        ret = handle_rmdir(msg);
+        replied = handle_rmdir(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::lstat:
     case SftpMessageType::stat:
-        ret = handle_stat(msg, type == SftpMessageType::stat);
+        replied = handle_stat(raw_msg, type == SftpMessageType::stat) == SSH_OK;
         break;
     case SftpMessageType::fstat:
-        ret = handle_fstat(msg);
+        replied = handle_fstat(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::readdir:
-        ret = handle_readdir(msg);
+        replied = handle_readdir(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::close:
-        ret = handle_close(msg);
+        replied = handle_close(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::open:
-        ret = handle_open(msg);
+        replied = handle_open(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::read:
-        ret = handle_read(msg);
+        replied = handle_read(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::write:
-        ret = handle_write(msg);
+        replied = handle_write(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::rename:
-        ret = handle_rename(msg);
+        replied = handle_rename(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::remove:
-        ret = handle_remove(msg);
+        replied = handle_remove(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::setstat:
     case SftpMessageType::fsetstat:
-        ret = handle_setstat(msg);
+        replied = handle_setstat(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::readlink:
-        ret = handle_readlink(msg);
+        replied = handle_readlink(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::symlink:
-        ret = handle_symlink(msg);
+        replied = handle_symlink(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::extended:
-        ret = handle_extended(msg);
+        replied = handle_extended(raw_msg) == SSH_OK;
         break;
     default:
         mpl::trace(category, "Unknown message: {}", static_cast<int>(type));
-        ret = reply_unsupported(msg);
+        replied = reply_unsupported(msg);
     }
-    if (ret != 0)
-        mpl::error(category, "error occurred when replying to client: {}", ret);
+    if (!replied)
+        mpl::error(category, "error occurred when replying to client");
 }
 
 void mp::SftpServer::run()
@@ -661,7 +667,7 @@ void mp::SftpServer::run()
         }
 
         PlainSftpMessage msg{*raw_msg}; // owns raw_msg
-        process_message(raw_msg);
+        process_message(msg, raw_msg);
     }
 }
 
