@@ -132,10 +132,10 @@ Json::Value read_json(const QString& filename)
     return json;
 }
 
-Json::Value& setup_primary_profile(Json::Value& json)
+Json::Value& setup_legacy_profile(Json::Value& json)
 {
     auto& ret = json["profiles"][0u];
-    ret["guid"] = mp::winterm_profile_guid;
+    ret["guid"] = mp::winterm_legacy_profile_guid;
     ret["cursorColor"] = "#FDFDFD";
     ret["foreground"] = "#FDFDFD";
     return ret;
@@ -301,97 +301,43 @@ TEST(PlatformWin, unsupportedWintermSettingValuesCauseException)
                                             HasSubstr("primary"))));
 }
 
-struct TestWinTermBase : public Test
+TEST(TestLegacyWinTermSyncLogging, loggingOnNoFile)
 {
-    void mock_winterm_setting(const QString& ret)
-    {
-        EXPECT_CALL(mock_settings, get(Eq(mp::winterm_key))).WillOnce(Return(ret));
-    }
-
-    mpt::MockSettings::GuardedMock mock_settings_injection =
-        mpt::MockSettings::inject<StrictMock>();
-    mpt::MockSettings& mock_settings = *mock_settings_injection.first;
-};
-
-struct TestWinTermSyncLesserLogging : public TestWinTermBase,
-                                      public WithParamInterface<std::pair<QString, mpl::Level>>
-{
-};
-
-TEST_P(TestWinTermSyncLesserLogging, loggingOnNoFile)
-{
-    const auto& [setting, lvl] = GetParam();
-
-    mock_winterm_setting(setting);
     mock_stdpaths_locate("");
-    auto mock_logger_guard = expect_only_log(lvl, "Could not find");
+    auto mock_logger_guard = expect_only_log(mpl::Level::debug, "Could not find");
 
     mp::platform::sync_winterm_profiles();
 }
 
-INSTANTIATE_TEST_SUITE_P(PlatformWin,
-                         TestWinTermSyncLesserLogging,
-                         Values(std::make_pair(QStringLiteral("none"), mpl::Level::debug),
-                                std::make_pair(QStringLiteral("primary"), mpl::Level::warning)));
-
-struct TestWinTermSyncModerateLogging : public TestWinTermBase,
-                                        public WithParamInterface<std::pair<QString, mpl::Level>>
+TEST(TestLegacyWinTermSyncLogging, loggingOnUnreadableSettings)
 {
-};
-
-TEST_P(TestWinTermSyncModerateLogging, loggingOnUnreadableSettings)
-{
-    const auto& [setting, lvl] = GetParam();
-
-    mock_winterm_setting(setting);
     mock_stdpaths_locate("C:\\unreadable\\settings.json");
-    const auto mock_logger_guard = expect_only_log(lvl, "Could not read");
+    const auto mock_logger_guard = expect_only_log(mpl::Level::info, "Could not read");
 
     mp::platform::sync_winterm_profiles();
 }
 
-TEST_P(TestWinTermSyncModerateLogging, loggingOnUnparseableSettings)
+TEST(TestLegacyWinTermSyncLogging, loggingOnUnparseableSettings)
 {
-    const auto& [setting, lvl] = GetParam();
-    mock_winterm_setting(setting);
-
     const auto [json_file_name, tmp_file_guard] = guarded_fake_json("~!@#$% rubbish ^&*()_+");
-    const auto mock_logger_guard = expect_only_log(lvl, "Could not parse");
+    const auto mock_logger_guard = expect_only_log(mpl::Level::info, "Could not parse");
 
     mp::platform::sync_winterm_profiles();
 }
 
-TEST_P(TestWinTermSyncModerateLogging, loggingOnUnavailableProfiles)
+TEST(TestLegacyWinTermSyncLogging, loggingOnUnavailableProfiles)
 {
-    const auto& [setting, lvl] = GetParam();
-    mock_winterm_setting(setting);
-
     const auto [json_file_name, tmp_file_guard] =
         guarded_fake_json("{ \"someNode\": \"someValue\" }");
-    const auto mock_logger_guard = expect_only_log(lvl, "Could not find");
+    const auto mock_logger_guard = expect_only_log(mpl::Level::info, "Could not find");
 
     mp::platform::sync_winterm_profiles();
 }
 
-INSTANTIATE_TEST_SUITE_P(PlatformWin,
-                         TestWinTermSyncModerateLogging,
-                         Values(std::make_pair(QStringLiteral("none"), mpl::Level::info),
-                                std::make_pair(QStringLiteral("primary"), mpl::Level::error)));
-
-struct TestWinTermSyncGreaterLogging : public TestWinTermBase, public WithParamInterface<QString>
+TEST(TestLegacyWinTermSyncLogging, loggingOnFailureToOverwrite)
 {
-};
-
-TEST_P(TestWinTermSyncGreaterLogging, loggingOnFailureToOverwrite)
-{
-    const auto& setting = GetParam();
-    mock_winterm_setting(setting);
-
     Json::Value json;
-    auto& profile = setup_primary_profile(json);
-    profile["hidden"] =
-        (setting !=
-         "none"); // make this the opposite of what the setting says, to require an update
+    auto& profile = setup_legacy_profile(json);
 
     const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
 
@@ -402,21 +348,16 @@ TEST_P(TestWinTermSyncGreaterLogging, loggingOnFailureToOverwrite)
     mp::platform::sync_winterm_profiles();
 }
 
-INSTANTIATE_TEST_SUITE_P(PlatformWin,
-                         TestWinTermSyncGreaterLogging,
-                         Values(QStringLiteral("none"), QStringLiteral("primary")));
-
-struct TestWinTermSyncNoLeftovers : public TestWinTermBase, public WithParamInterface<bool>
+struct TestLegacyWinTermSyncNoLeftovers : public TestWithParam<bool>
 {
 };
 
-TEST_P(TestWinTermSyncNoLeftovers, noLeftoverFilesOnOverwriting)
+TEST_P(TestLegacyWinTermSyncNoLeftovers, noLeftoverFilesOnOverwriting)
 {
     bool fail = GetParam();
-    mock_winterm_setting("primary");
 
     Json::Value json;
-    json["profiles"];
+    setup_legacy_profile(json);
     const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
 
     const auto json_file_info = QFileInfo{json_file_name};
@@ -442,9 +383,9 @@ TEST_P(TestWinTermSyncNoLeftovers, noLeftoverFilesOnOverwriting)
     EXPECT_EQ(json_file_info.dir().entryList(), file_list);
 }
 
-INSTANTIATE_TEST_SUITE_P(PlatformWin, TestWinTermSyncNoLeftovers, Values(true, false));
+INSTANTIATE_TEST_SUITE_P(PlatformWin, TestLegacyWinTermSyncNoLeftovers, Values(true, false));
 
-class TestWinTermSyncJson : public TestWinTermBase, public WithParamInterface<unsigned char>
+class TestLegacyWinTermSyncJson : public TestWithParam<unsigned char>
 {
 public:
     struct DressUpFlags
@@ -491,29 +432,17 @@ public:
         return profiles["list"];
     }
 
-    Json::Value& edit_profiles(Json::Value& json)
-    {
-        return const_cast<Json::Value&>(get_profiles(json));
-    }
-
-    const Json::Value& get_primary_profile(const Json::Value& json)
+    bool has_legacy_profile(const Json::Value& json)
     {
         const auto& profiles = get_profiles(json);
 
         auto it = std::find_if(profiles.begin(), profiles.end(), [](const auto& profile) {
-            return profile["guid"] == mp::winterm_profile_guid;
+            return profile["guid"] == mp::winterm_legacy_profile_guid;
         });
 
-        if (it == profiles.end())
-            throw std::runtime_error{"Test error - could not find primary profile"};
-
-        return *it;
+        return it != profiles.end();
     }
 
-    Json::Value& edit_primary_profile(Json::Value& json)
-    {
-        return const_cast<Json::Value&>(get_primary_profile(json));
-    }
 
 private:
     void dress_with_comments(Json::Value& profiles, unsigned char flags)
@@ -575,153 +504,41 @@ private:
     mpt::MockLogger::Scope logger_scope = mpt::MockLogger::inject();
 };
 
-TEST_P(TestWinTermSyncJson, wintermSyncKeepsVisibleProfileIfSettingPrimary)
+TEST_P(TestLegacyWinTermSyncJson, wintermSyncRemovesLegacyProfile)
 {
-    mock_winterm_setting("primary");
-
     Json::Value json;
-    auto& profile = setup_primary_profile(json);
-    profile["hidden"] = false;
-
+    setup_legacy_profile(json);
     dress_up(json, GetParam());
+
+    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
+
+    mp::platform::sync_winterm_profiles();
+
+    auto final_json = read_json(json_file_name);
+    EXPECT_NE(json, final_json);
+    EXPECT_FALSE(has_legacy_profile(final_json));
+}
+
+TEST_P(TestLegacyWinTermSyncJson, wintermSyncDoesntTouchCleanFile)
+{
+    Json::Value json;
+    dress_up(json, GetParam());
+
     const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
     const auto timestamp = QFileInfo{json_file_name}.lastModified();
 
     mp::platform::sync_winterm_profiles();
 
     EXPECT_EQ(QFileInfo{json_file_name}.lastModified(), timestamp);
-    EXPECT_EQ(json, read_json(json_file_name));
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncEnablesHiddenProfileIfSettingPrimary)
-{
-    mock_winterm_setting("primary");
-
-    Json::Value json;
-    auto& profile = setup_primary_profile(json);
-    profile["hidden"] = true;
-
-    dress_up(json, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
-
-    mp::platform::sync_winterm_profiles();
-
-    edit_primary_profile(json)["hidden"] = false;
-    EXPECT_EQ(json, read_json(json_file_name));
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncKeepsProfileWithoutHiddenFlagIfSettingPrimary)
-{
-    mock_winterm_setting("primary");
-
-    Json::Value json;
-    setup_primary_profile(json);
-
-    dress_up(json, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
-    const auto timestamp = QFileInfo{json_file_name}.lastModified();
-
-    mp::platform::sync_winterm_profiles();
-
-    EXPECT_EQ(QFileInfo{json_file_name}.lastModified(), timestamp);
-    EXPECT_EQ(json, read_json(json_file_name));
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncAddsMissingProfileIfSettingPrimary)
-{
-    mock_winterm_setting("primary");
-
-    Json::Value json_in;
-    dress_up(json_in, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json_in);
-
-    mp::platform::sync_winterm_profiles();
-    const auto json_out = read_json(json_file_name);
-
-    Json::Value primary_profile;
-    ASSERT_NO_THROW(primary_profile = get_primary_profile(json_out));
-    EXPECT_EQ(primary_profile["name"], "Multipass");
-    EXPECT_THAT(primary_profile["commandline"].asString(), HasSubstr(mp::client_name));
-    EXPECT_THAT(primary_profile["fontFace"].asString(), HasSubstr("Ubuntu"));
-    EXPECT_THAT(primary_profile["icon"].asString(), EndsWith(".ico"));
-    EXPECT_TRUE(primary_profile.isMember("background"));
-
-    auto json_proof = json_out; // copy json_out so we can keep it const (to ensure indexing doesn't
-                                // change it above)
-    edit_profiles(json_proof) = get_profiles(json_in);
-    EXPECT_EQ(json_proof, json_in); // confirm the rest of the json is the same
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncKeepsMissingProfileIfSettingNone)
-{
-    mock_winterm_setting("none");
-
-    Json::Value json;
-    dress_up(json, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
-    const auto timestamp = QFileInfo{json_file_name}.lastModified();
-
-    mp::platform::sync_winterm_profiles();
-
-    EXPECT_EQ(QFileInfo{json_file_name}.lastModified(), timestamp);
-    EXPECT_EQ(json, read_json(json_file_name));
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncKeepsHiddenProfileIfSettingNone)
-{
-    mock_winterm_setting("none");
-
-    Json::Value json;
-    auto& profile = setup_primary_profile(json);
-    profile["hidden"] = true;
-
-    dress_up(json, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
-    const auto timestamp = QFileInfo{json_file_name}.lastModified();
-
-    mp::platform::sync_winterm_profiles();
-
-    EXPECT_EQ(QFileInfo{json_file_name}.lastModified(), timestamp);
-    EXPECT_EQ(json, read_json(json_file_name));
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncDisablesVisibleProfileIfSettingNone)
-{
-    mock_winterm_setting("none");
-
-    Json::Value json;
-    auto& profile = setup_primary_profile(json);
-    profile["hidden"] = false;
-
-    dress_up(json, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
-
-    mp::platform::sync_winterm_profiles();
-
-    edit_primary_profile(json)["hidden"] = true;
-    EXPECT_EQ(json, read_json(json_file_name));
-}
-
-TEST_P(TestWinTermSyncJson, wintermSyncDisablesProfileWithoutHiddenFlagIfSettingNone)
-{
-    mock_winterm_setting("none");
-
-    Json::Value json;
-    setup_primary_profile(json);
-
-    dress_up(json, GetParam());
-    const auto [json_file_name, tmp_file_guard] = guarded_fake_json(json);
-
-    mp::platform::sync_winterm_profiles();
-
-    edit_primary_profile(json)["hidden"] = true;
-    EXPECT_EQ(json, read_json(json_file_name));
+    auto final_json = read_json(json_file_name);
+    EXPECT_EQ(json, final_json);
+    EXPECT_FALSE(has_legacy_profile(final_json));
 }
 
 INSTANTIATE_TEST_SUITE_P(PlatformWin,
-                         TestWinTermSyncJson,
-                         Range(TestWinTermSyncJson::DressUpFlags::begin,
-                               TestWinTermSyncJson::DressUpFlags::end));
+                         TestLegacyWinTermSyncJson,
+                         Range(TestLegacyWinTermSyncJson::DressUpFlags::begin,
+                               TestLegacyWinTermSyncJson::DressUpFlags::end));
 
 TEST(PlatformWin, createAliasScriptWorks)
 {
