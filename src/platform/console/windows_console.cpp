@@ -26,6 +26,7 @@
 #include <winsock2.h>
 
 #include <array>
+#include <stdexcept>
 #include <string>
 
 namespace mp = multipass;
@@ -47,18 +48,34 @@ mp::Console::ConsoleGeometry get_console_size(HANDLE handle)
 
     return {rows, columns};
 }
+
+bool is_console_handle(HANDLE handle)
+{
+    DWORD mode;
+    return GetConsoleMode(handle, &mode);
+}
 } // namespace
 
 mp::WindowsConsole::WindowsConsole(ssh_channel channel, WindowsTerminal* term)
     : interactive{term->cout_is_live()},
       input_handle{term->cin_handle()},
+      input_is_console{is_console_handle(input_handle)},
       output_handle{term->cout_handle()},
       error_handle{term->cerr_handle()},
       channel{channel},
       session_socket_fd{MP_LIBSSH.ssh_get_fd(MP_LIBSSH.ssh_channel_get_session(channel))},
-      last_geometry{get_console_size(output_handle)}
+      last_geometry{get_console_size(output_handle)},
+      session_finished_event{CreateEvent(nullptr, TRUE, FALSE, nullptr)}
 {
+    if (!session_finished_event)
+        throw std::runtime_error("Could not create Windows console completion event");
+
     setup_console();
+}
+
+mp::WindowsConsole::~WindowsConsole()
+{
+    CloseHandle(session_finished_event);
 }
 
 void mp::WindowsConsole::setup_console()
@@ -81,6 +98,23 @@ void mp::WindowsConsole::setup_console()
 
 void mp::WindowsConsole::read_console()
 {
+    std::array<HANDLE, 2> wait_handles{session_finished_event, input_handle};
+    const auto handle_count = input_is_console ? wait_handles.size() : 1;
+    const auto wait_result = WaitForMultipleObjects(
+        static_cast<DWORD>(handle_count), wait_handles.data(), FALSE, INFINITE);
+
+    if (wait_result == WAIT_OBJECT_0)
+        return;
+
+    if (wait_result == WAIT_FAILED)
+    {
+        mpl::warn(category, "Could not wait for console input; error code: {}", GetLastError());
+        return;
+    }
+
+    if (wait_result != WAIT_OBJECT_0 + 1)
+        return;
+
     std::array<INPUT_RECORD, chunk> input_records;
     DWORD num_records_read = 0;
     std::basic_string<CHAR> text_buffer;
@@ -114,11 +148,13 @@ void mp::WindowsConsole::read_console()
             }
         }
 
-        std::lock_guard<std::mutex> lock(ssh_mutex);
-        MP_LIBSSH.ssh_channel_write(
-            channel,
-            text_buffer.data(),
-            static_cast<uint32_t>(text_buffer.size() * sizeof(text_buffer.front())));
+        if (!text_buffer.empty())
+        {
+            std::lock_guard<std::mutex> lock(ssh_mutex);
+            MP_LIBSSH.ssh_channel_write(channel,
+                                        text_buffer.data(),
+                                        static_cast<uint32_t>(text_buffer.size()));
+        }
     }
 }
 
@@ -170,6 +206,7 @@ void mp::WindowsConsole::write_console()
 
 void mp::WindowsConsole::exit_console()
 {
+    SetEvent(session_finished_event);
     restore_console();
     FreeConsole();
 }
