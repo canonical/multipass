@@ -460,13 +460,13 @@ bool mp::SftpServer::validate_path(const fs::path& current_path, bool follows_sy
 
 fs::path mp::SftpServer::get_absolute_path(std::string_view path) const
 {
-    fs::path raw{path}; // TODO@sftp rename var to client_path
-    if (raw.is_relative() && !raw.empty()) // TODO@sftp simplify
+    fs::path client_path{path}; // TODO@sftp rename var to client_path
+    if (client_path.is_relative() && !client_path.empty()) // TODO@sftp simplify
     {
-        return source_path / raw;
+        return source_path / client_path;
     }
 
-    return raw;
+    return client_path;
 }
 
 fs::path mp::SftpServer::get_absolute_path(const char* path) const
