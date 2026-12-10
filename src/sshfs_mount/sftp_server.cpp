@@ -25,6 +25,7 @@
 #include <multipass/ssh/libssh_wrapper.h>
 #include <multipass/ssh/plain_ssh_process.h>
 #include <multipass/ssh/ssh_session.h>
+#include <multipass/sshfs_mount/sftp_message.h>
 #include <multipass/sshfs_mount/sftp_protocol.h>
 #include <multipass/utils.h>
 
@@ -475,8 +476,18 @@ fs::path mp::SftpServer::get_absolute_path(const char* path) const
 
 std::optional<fs::path> mp::SftpServer::get_validated_path(sftp_client_message msg) const
 {
-    bool follows{follows_symlinks(type_of(msg))};
-    const auto path = get_absolute_path(MP_LIBSSH.sftp_client_message_get_filename(msg));
+    return get_validated_path(get_absolute_path(MP_LIBSSH.sftp_client_message_get_filename(msg)),
+                              follows_symlinks(type_of(msg)));
+}
+
+std::optional<fs::path> mp::SftpServer::get_validated_path(const SftpMessage& msg) const
+{
+    return get_validated_path(get_absolute_path(msg.filename().value_or(std::string_view{})),
+                              follows_symlinks(msg.type()));
+}
+
+std::optional<fs::path> mp::SftpServer::get_validated_path(fs::path path, bool follows) const
+{
     if (!validate_path(path, follows))
     {
         mpl::trace(category,

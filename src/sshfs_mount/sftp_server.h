@@ -34,6 +34,7 @@
 
 namespace multipass
 {
+class SftpMessage;
 class SSHSession;
 class SSHProcess; // TODO@sftp remove
 
@@ -73,7 +74,9 @@ private:
     std::string host_to_guest_path(const fs::path& host_path) const;
     fs::path get_absolute_path(std::string_view path) const;
     fs::path get_absolute_path(const char* path) const; // TODO@sftp drop
-    std::optional<fs::path> get_validated_path(sftp_client_message msg) const;
+    std::optional<fs::path> get_validated_path(sftp_client_message msg) const; // TODO@sftp drop
+    std::optional<fs::path> get_validated_path(const SftpMessage& msg) const;
+    std::optional<fs::path> get_validated_path(fs::path path, bool follows) const;
 
     int handle_close(sftp_client_message msg);
     int handle_fstat(sftp_client_message msg);
