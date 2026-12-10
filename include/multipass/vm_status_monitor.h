@@ -19,6 +19,7 @@
 
 #include "disabled_copy_move.h"
 #include "virtual_machine.h"
+#include "vm_mount.h"
 
 #include <string>
 
@@ -37,6 +38,9 @@ public:
     virtual void persist_state_for(const std::string& name, const VirtualMachine::State& state) = 0;
     virtual void update_metadata_for(const std::string& name,
                                      const boost::json::object& metadata) = 0;
+    // May be called from any thread, including while the instance is being constructed.
+    // Off-thread calls may re-query VirtualMachine::get_mounts() on the monitor's thread.
+    virtual void on_mounts_changed(const std::string& name, const VMMountMap& mounts) = 0;
 
 protected:
     VMStatusMonitor() = default;

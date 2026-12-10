@@ -45,6 +45,9 @@ struct StubVMStatusMonitor : public multipass::VMStatusMonitor
                              const boost::json::object& /*metadata*/) override
     {
     }
+    void on_mounts_changed(const std::string& /*name*/, const VMMountMap& /*mounts*/) override
+    {
+    }
 };
 } // namespace test
 } // namespace multipass

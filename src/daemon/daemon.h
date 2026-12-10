@@ -66,6 +66,7 @@ protected:
     void on_restart(const std::string& name) override;
     void persist_state_for(const std::string& name, const VirtualMachine::State& state) override;
     void update_metadata_for(const std::string& name, const boost::json::object& metadata) override;
+    void on_mounts_changed(const std::string& name, const VMMountMap& mounts) override;
 
 public slots:
     virtual void create(const CreateRequest* request,
@@ -246,6 +247,9 @@ private:
     MountHandler::ShPtr make_mount(VirtualMachine* vm,
                                    const std::string& target,
                                    const VMMount& mount);
+
+    void apply_mounts_for(const std::string& name, const VMMountMap& mounts);
+    const VirtualMachine* find_registered_vm(const std::string& name) const;
 
     // These async_* methods need to operate on instance names and look up the VMs again, lest they
     // be gone or moved.

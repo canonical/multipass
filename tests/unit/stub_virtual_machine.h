@@ -178,6 +178,11 @@ struct StubVirtualMachine final : public VirtualMachine
         return std::make_unique<StubMountHandler>();
     }
 
+    VMMountMap get_mounts() const override
+    {
+        return {};
+    }
+
     SnapshotVista view_snapshots(SnapshotPredicate) const override
     {
         return {};
