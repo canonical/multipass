@@ -26,6 +26,7 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 
 #include <QFile>
@@ -70,7 +71,8 @@ private:
     bool has_id_mappings_for(const QFileInfo& file_info);
     bool validate_path(const fs::path& current_path, bool follows_symlinks) const;
     std::string host_to_guest_path(const fs::path& host_path) const;
-    fs::path get_absolute_path(const char* path) const;
+    fs::path get_absolute_path(std::string_view path) const;
+    fs::path get_absolute_path(const char* path) const; // TODO@sftp drop
     std::optional<fs::path> get_validated_path(sftp_client_message msg) const;
 
     int handle_close(sftp_client_message msg);
