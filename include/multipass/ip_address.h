@@ -27,6 +27,7 @@ namespace multipass
 {
 struct IPAddress
 {
+    IPAddress() = default;
     explicit IPAddress(std::array<uint8_t, 4> octets);
     explicit IPAddress(const std::string& ip_string);
     explicit IPAddress(uint32_t value);

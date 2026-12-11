@@ -63,6 +63,9 @@ struct QemuPlatformLinux : public Test
                     _))
                 .WillOnce(Return(false))
                 .WillOnce(Return(true));
+
+            EXPECT_CALL(*mock_backend,
+                        set_bridge_dns(QString{vswitch.bridge_name}, mp::IPAddress{"127.0.0.1"}));
         }
 
         EXPECT_CALL(*mock_dnsmasq_server_factory, make_dnsmasq_server(_, _))
