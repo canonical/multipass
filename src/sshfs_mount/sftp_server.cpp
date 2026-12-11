@@ -542,7 +542,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
     switch (type)
     {
     case SftpMessageType::realpath:
-        replied = handle_realpath(raw_msg) == SSH_OK;
+        replied = handle_realpath(msg);
         break;
     case SftpMessageType::opendir:
         replied = handle_opendir(raw_msg) == SSH_OK;
@@ -1070,7 +1070,7 @@ int mp::SftpServer::handle_readlink(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_names(msg);
 }
 
-int mp::SftpServer::handle_realpath(sftp_client_message msg)
+bool mp::SftpServer::handle_realpath(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
@@ -1087,8 +1087,7 @@ int mp::SftpServer::handle_realpath(sftp_client_message msg)
     }
 
     // Path is already absolute from get_validated_path
-    const auto guest_path = host_to_guest_path(*filename);
-    return MP_LIBSSH.sftp_reply_name(msg, guest_path.c_str(), nullptr);
+    return msg.reply_name(host_to_guest_path(*filename));
 }
 
 bool mp::SftpServer::handle_remove(SftpMessage& msg)
