@@ -2020,6 +2020,59 @@ TEST_F(Daemon, launchPersistsRealZoneNameEvenWhenBackendDoesNotSupportAvailabili
     daemon.persist_instances();
 }
 
+TEST_F(Daemon, launchFailsWhenZoneBecomesUnavailableDuringPreparation)
+{
+    const std::string instance_name{"wanted-velvetbreast"};
+    const std::string zone_name{"zone1"};
+    const mp::Subnet zone_subnet{"192.168.1.0/24"};
+    bool zone_available = true;
+
+    NiceMock<mpt::MockAvailabilityZone> mock_zone;
+    ON_CALL(mock_zone, get_name()).WillByDefault(ReturnRef(zone_name));
+    ON_CALL(mock_zone, get_subnet()).WillByDefault(ReturnRef(zone_subnet));
+    ON_CALL(mock_zone, is_available()).WillByDefault([&zone_available] { return zone_available; });
+
+    auto mock_az_manager = std::make_unique<NiceMock<mpt::MockAvailabilityZoneManager>>();
+    ON_CALL(*mock_az_manager, get_automatic_zone_name()).WillByDefault(Return(zone_name));
+    ON_CALL(*mock_az_manager, get_zone(zone_name)).WillByDefault(ReturnRef(mock_zone));
+    ON_CALL(Const(*mock_az_manager), get_zone(zone_name)).WillByDefault(ReturnRef(mock_zone));
+    ON_CALL(*mock_az_manager, get_zones())
+        .WillByDefault(Return(mp::AvailabilityZoneManager::Zones{mock_zone}));
+    ON_CALL(Const(*mock_az_manager), get_zones())
+        .WillByDefault(Return(mp::AvailabilityZoneManager::ConstZones{mock_zone}));
+    config_builder.az_manager = std::move(mock_az_manager);
+
+    mpt::TempFile dummy_image;
+    auto mock_vault = std::make_unique<NiceMock<mpt::MockVMImageVault>>();
+    EXPECT_CALL(*mock_vault, fetch_image).WillOnce([&zone_available, &dummy_image](auto&&...) {
+        zone_available = false;
+        return mp::VMImage{dummy_image.path(), {}, {}, {}, {}, {}, {}};
+    });
+    EXPECT_CALL(*mock_vault, remove(instance_name)).Times(1);
+    config_builder.vault = std::move(mock_vault);
+
+    auto mock_factory = use_a_mock_vm_factory();
+    ON_CALL(*mock_factory, supports_availability_zones()).WillByDefault(Return(true));
+    EXPECT_CALL(*mock_factory, create_virtual_machine).Times(0);
+    EXPECT_CALL(*mock_factory, remove_resources_for(instance_name)).Times(1);
+
+    mp::Daemon daemon{config_builder.build()};
+
+    std::stringstream err_stream;
+    send_command({"launch", "--name", instance_name, "--zone", zone_name},
+                 trash_stream,
+                 err_stream);
+
+    EXPECT_THAT(err_stream.str(), HasSubstr(fmt::format("Zone {:?} is unavailable", zone_name)));
+
+    StrictMock<mpt::MockServerReaderWriter<mp::ListReply, mp::ListRequest>> mock_server;
+    mp::ListReply list_reply;
+    EXPECT_CALL(mock_server, Write(_, _)).WillOnce(DoAll(SaveArg<0>(&list_reply), Return(true)));
+
+    EXPECT_TRUE(call_daemon_slot(daemon, &mp::Daemon::list, mp::ListRequest{}, mock_server).ok());
+    EXPECT_THAT(list_reply.instance_list().instances(), IsEmpty());
+}
+
 struct RunningInstanceWithoutIP : public Daemon, public WithParamInterface<std::vector<std::string>>
 {
 };
