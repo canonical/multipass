@@ -81,14 +81,14 @@ private:
     int handle_close(sftp_client_message msg);
     int handle_fstat(sftp_client_message msg);
     int handle_mkdir(sftp_client_message msg);
-    int handle_rmdir(sftp_client_message msg);
+    bool handle_rmdir(SftpMessage& msg);
     int handle_open(sftp_client_message msg);
     int handle_opendir(sftp_client_message msg);
     int handle_read(sftp_client_message msg);
     int handle_readdir(sftp_client_message msg);
     int handle_readlink(sftp_client_message msg);
     int handle_realpath(sftp_client_message msg);
-    int handle_remove(sftp_client_message msg);
+    bool handle_remove(SftpMessage& msg);
     int handle_rename(sftp_client_message msg);
     int handle_setstat(sftp_client_message msg);
     int handle_stat(sftp_client_message msg, bool follow);

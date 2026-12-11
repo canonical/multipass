@@ -108,14 +108,29 @@ int reply_ok(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_OK, nullptr);
 }
 
+bool reply_ok(mp::SftpMessage& msg)
+{
+    return msg.reply_status(mp::SftpStatus::ok);
+}
+
 int reply_failure(sftp_client_message msg)
 {
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_FAILURE, nullptr);
 }
 
+bool reply_failure(mp::SftpMessage& msg)
+{
+    return msg.reply_status(mp::SftpStatus::failure);
+}
+
 int reply_perm_denied(sftp_client_message msg)
 {
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_PERMISSION_DENIED, "permission denied");
+}
+
+bool reply_perm_denied(mp::SftpMessage& msg)
+{
+    return msg.reply_status(mp::SftpStatus::permission_denied, "permission denied");
 }
 
 int reply_bad_handle(sftp_client_message msg, const char* type)
@@ -536,7 +551,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_mkdir(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::rmdir:
-        replied = handle_rmdir(raw_msg) == SSH_OK;
+        replied = handle_rmdir(msg);
         break;
     case SftpMessageType::lstat:
     case SftpMessageType::stat:
@@ -564,7 +579,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_rename(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::remove:
-        replied = handle_remove(raw_msg) == SSH_OK;
+        replied = handle_remove(msg);
         break;
     case SftpMessageType::setstat:
     case SftpMessageType::fsetstat:
@@ -772,7 +787,7 @@ int mp::SftpServer::handle_mkdir(sftp_client_message msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_rmdir(sftp_client_message msg)
+bool mp::SftpServer::handle_rmdir(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
@@ -1069,7 +1084,7 @@ int mp::SftpServer::handle_realpath(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_name(msg, guest_path.c_str(), nullptr);
 }
 
-int mp::SftpServer::handle_remove(sftp_client_message msg)
+bool mp::SftpServer::handle_remove(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
