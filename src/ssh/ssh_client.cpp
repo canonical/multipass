@@ -151,7 +151,7 @@ void mp::SSHClient::handle_ssh_events()
         {
             console->write_console();
         }
-        console->exit_console();
+        console->signal_session_finished();
     });
 
     while (MP_LIBSSH.ssh_channel_is_open(channel.get()) &&
@@ -161,6 +161,7 @@ void mp::SSHClient::handle_ssh_events()
     }
 
     stdout_thread.join();
+    console->exit_console();
 #endif
 }
 
