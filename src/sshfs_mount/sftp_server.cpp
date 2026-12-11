@@ -140,9 +140,30 @@ int reply_bad_handle(sftp_client_message msg, const char* type)
                                        fmt::format("{}: invalid handle", type).c_str());
 }
 
+bool reply_bad_handle(mp::SftpMessage& msg, std::string_view type)
+{
+    return msg.reply_status(mp::SftpStatus::bad_message, fmt::format("{}: invalid handle", type));
+}
+
 bool reply_unsupported(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::op_unsupported, "Unsupported message");
+}
+
+// TODO@sftp drop once platform::symlink_attr_from produces SftpAttributes
+std::optional<mp::SftpAttributes> symlink_attr_from(const fs::path& path)
+{
+    sftp_attributes_struct raw{};
+    if (mp::platform::symlink_attr_from(path.string().c_str(), &raw) != 0)
+        return std::nullopt;
+
+    return mp::SftpAttributes{raw.flags,
+                              raw.size,
+                              raw.uid,
+                              raw.gid,
+                              raw.permissions,
+                              raw.atime,
+                              raw.mtime};
 }
 
 fmt::memory_buffer& operator<<(fmt::memory_buffer& buf, const char* v)
@@ -346,9 +367,9 @@ mp::SftpServer::~SftpServer()
     stop_invoked = true;
 }
 
-sftp_attributes_struct mp::SftpServer::attr_from(const QFileInfo& file_info)
+mp::SftpAttributes mp::SftpServer::attr_from(const QFileInfo& file_info)
 {
-    sftp_attributes_struct attr{};
+    SftpAttributes attr{};
 
     attr.size = file_info.size();
 
@@ -557,13 +578,13 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         break;
     case SftpMessageType::lstat:
     case SftpMessageType::stat:
-        replied = handle_stat(raw_msg, type == SftpMessageType::stat) == SSH_OK;
+        replied = handle_stat(msg, type == SftpMessageType::stat);
         break;
     case SftpMessageType::fstat:
-        replied = handle_fstat(raw_msg) == SSH_OK;
+        replied = handle_fstat(msg);
         break;
     case SftpMessageType::readdir:
-        replied = handle_readdir(raw_msg) == SSH_OK;
+        replied = handle_readdir(msg);
         break;
     case SftpMessageType::close:
         replied = handle_close(raw_msg) == SSH_OK;
@@ -707,7 +728,7 @@ int mp::SftpServer::handle_close(sftp_client_message msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_fstat(sftp_client_message msg)
+bool mp::SftpServer::handle_fstat(SftpMessage& msg)
 {
     const auto handle = get_handle<NamedFd>(msg);
     if (handle == nullptr)
@@ -718,7 +739,7 @@ int mp::SftpServer::handle_fstat(sftp_client_message msg)
 
     const auto& [path, _] = *handle;
 
-    if (!validate_path(path, follows_symlinks(type_of(msg))))
+    if (!validate_path(path, follows_symlinks(msg.type())))
     {
         mpl::trace(category,
                    "{}: cannot validate target path \'{}\' against source \'{}\'",
@@ -733,8 +754,7 @@ int mp::SftpServer::handle_fstat(sftp_client_message msg)
     if (file_info.isSymLink())
         file_info = QFileInfo(file_info.symLinkTarget());
 
-    auto attr = attr_from(file_info);
-    return MP_LIBSSH.sftp_reply_attr(msg, &attr);
+    return msg.reply_attributes(attr_from(file_info));
 }
 
 bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
@@ -998,7 +1018,7 @@ int mp::SftpServer::handle_read(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_FAILURE, std::strerror(errno));
 }
 
-int mp::SftpServer::handle_readdir(sftp_client_message msg)
+bool mp::SftpServer::handle_readdir(SftpMessage& msg)
 {
     const auto handle = get_handle<DirIterator>(msg);
     if (handle == nullptr)
@@ -1010,18 +1030,18 @@ int mp::SftpServer::handle_readdir(sftp_client_message msg)
     auto& dir_iterator = *handle;
 
     if (!dir_iterator.hasNext())
-        return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_EOF, nullptr);
+        return msg.reply_status(SftpStatus::eof);
 
     const auto max_num_entries_per_packet = 50ll;
     for (int i = 0; i < max_num_entries_per_packet && dir_iterator.hasNext(); i++)
     {
         const auto& entry = dir_iterator.next();
         QFileInfo file_info(entry.path());
-        sftp_attributes_struct attr{};
+        SftpAttributes attr{};
         if (entry.is_symlink())
         {
-            mp::platform::symlink_attr_from(file_info.absoluteFilePath().toStdString().c_str(),
-                                            &attr);
+            attr = symlink_attr_from(file_info.absoluteFilePath().toStdString())
+                       .value_or(SftpAttributes{});
             attr.uid = mapped_uid_for(attr.uid).value_or(id_unchanged);
             attr.gid = mapped_gid_for(attr.gid).value_or(id_unchanged);
         }
@@ -1030,13 +1050,10 @@ int mp::SftpServer::handle_readdir(sftp_client_message msg)
             attr = attr_from(file_info);
         }
         const auto longname = longname_from(file_info, entry.path().string());
-        MP_LIBSSH.sftp_reply_names_add(msg,
-                                       entry.path().filename().string().c_str(),
-                                       longname.c_str(),
-                                       &attr);
+        msg.reply_names_add(entry.path().filename().string(), longname, attr);
     }
 
-    return MP_LIBSSH.sftp_reply_names(msg);
+    return msg.reply_names();
 }
 
 bool mp::SftpServer::handle_readlink(SftpMessage& msg)
@@ -1312,7 +1329,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_stat(sftp_client_message msg, const bool follow)
+bool mp::SftpServer::handle_stat(SftpMessage& msg, const bool follow)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
@@ -1325,16 +1342,17 @@ int mp::SftpServer::handle_stat(sftp_client_message msg, const bool follow)
                    "{}: cannot stat \'{}\': no such file",
                    __FUNCTION__,
                    filename->string());
-        return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "no such file");
+        return msg.reply_status(SftpStatus::no_such_file, "no such file");
     }
 
-    sftp_attributes_struct attr{};
+    std::optional<SftpAttributes> attr;
+    if (!follow && file_info.isSymLink())
+        attr = symlink_attr_from(*filename);
 
-    if (!follow && file_info.isSymLink() &&
-        mp::platform::symlink_attr_from(filename->string().c_str(), &attr) == 0)
+    if (attr)
     {
-        attr.uid = mapped_uid_for(attr.uid).value_or(id_unchanged);
-        attr.gid = mapped_gid_for(attr.gid).value_or(id_unchanged);
+        attr->uid = mapped_uid_for(attr->uid).value_or(id_unchanged);
+        attr->gid = mapped_gid_for(attr->gid).value_or(id_unchanged);
     }
     else
     {
@@ -1344,7 +1362,7 @@ int mp::SftpServer::handle_stat(sftp_client_message msg, const bool follow)
         attr = attr_from(file_info);
     }
 
-    return MP_LIBSSH.sftp_reply_attr(msg, &attr);
+    return msg.reply_attributes(*attr);
 }
 
 bool mp::SftpServer::handle_symlink(SftpMessage& msg)
@@ -1521,4 +1539,10 @@ template <typename T>
 T* multipass::SftpServer::get_handle(sftp_client_message msg)
 {
     return static_cast<T*>(MP_LIBSSH.sftp_handle(msg->sftp, msg->handle));
+}
+
+template <typename T>
+T* multipass::SftpServer::get_handle(const SftpMessage& msg)
+{
+    return static_cast<T*>(msg.handle());
 }

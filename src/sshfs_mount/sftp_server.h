@@ -20,6 +20,7 @@
 #include <multipass/file_ops.h>
 #include <multipass/id_mappings.h>
 #include <multipass/recursive_dir_iterator.h>
+#include <multipass/sshfs_mount/sftp_protocol.h>
 
 #include <libssh/sftp.h>
 
@@ -60,7 +61,7 @@ public:
 
 private:
     void process_message(SftpMessage& msg, sftp_client_message raw_msg); // TODO@sftp drop raw
-    sftp_attributes_struct attr_from(const QFileInfo& file_info);
+    SftpAttributes attr_from(const QFileInfo& file_info);
     std::optional<uint32_t> mapped_uid_for(const int uid);
     std::optional<uint32_t> mapped_gid_for(const int gid);
     std::optional<uint32_t> reverse_uid_for(const int uid);
@@ -80,25 +81,27 @@ private:
 
     // Each handler returns whether its reply was sent
     int handle_close(sftp_client_message msg);
-    int handle_fstat(sftp_client_message msg);
+    bool handle_fstat(SftpMessage& msg);
     bool handle_mkdir(SftpMessage& msg);
     bool handle_rmdir(SftpMessage& msg);
     int handle_open(sftp_client_message msg);
     int handle_opendir(sftp_client_message msg);
     int handle_read(sftp_client_message msg);
-    int handle_readdir(sftp_client_message msg);
+    bool handle_readdir(SftpMessage& msg);
     bool handle_readlink(SftpMessage& msg);
     bool handle_realpath(SftpMessage& msg);
     bool handle_remove(SftpMessage& msg);
     bool handle_rename(SftpMessage& msg);
     int handle_setstat(sftp_client_message msg);
-    int handle_stat(sftp_client_message msg, bool follow);
+    bool handle_stat(SftpMessage& msg, bool follow);
     bool handle_symlink(SftpMessage& msg);
     int handle_write(sftp_client_message msg);
     bool handle_extended(SftpMessage& msg);
 
     template <typename T>
-    T* get_handle(sftp_client_message msg);
+    T* get_handle(sftp_client_message msg); // TODO@sftp drop
+    template <typename T>
+    T* get_handle(const SftpMessage& msg);
 
     std::unique_ptr<SSHSession> ssh_session_obj; // TODO@sftp remove
     SSHFSProcUptr sshfs_process;                 // TODO@sftp remove
