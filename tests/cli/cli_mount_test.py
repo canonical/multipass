@@ -588,3 +588,121 @@ class TestMount:
             # assert not multipass(
             #     "exec", instance, "--", "ls", str(instance_target_path)
             # )
+
+    def test_mount_target_already_in_use(self, instance, mount_type):
+        with TempDirectory() as mount_src1, TempDirectory() as mount_src2:
+            target = "/tmp/dup-target"
+            if mount_type == "native":
+                assert multipass("stop", instance)
+
+            assert multipass(
+                "mount", "--type", mount_type, str(mount_src1), f"{instance}:{target}"
+            )
+            with multipass(
+                "mount", "--type", mount_type, str(mount_src2), f"{instance}:{target}"
+            ) as result:
+                assert not result
+                assert f'"{target}" is already mounted in \'{instance}\'' in result
+
+            assert mounts(instance) == {
+                target: {
+                    "gid_mappings": [f"{default_mount_gid()}:default"],
+                    "source_path": str(mount_src1),
+                    "uid_mappings": [f"{default_mount_uid()}:default"],
+                }
+            }
+
+            assert multipass("unmount", instance)
+            assert mounts(instance) == {}
+
+    def test_unmount_nonexistent_target(self, instance, mount_type):
+        target = "/tmp/not-mounted"
+        with multipass("unmount", f"{instance}:{target}") as result:
+            assert not result
+            assert f'path "{target}" is not mounted in \'{instance}\'' in result
+
+    def test_mount_nonexistent_source(self, instance, mount_type):
+        with TempDirectory() as parent:
+            missing = parent / "does-not-exist"
+            with multipass(
+                "mount", "--type", mount_type, str(missing), instance
+            ) as result:
+                assert not result
+                assert f'Source path "{missing}" does not exist' in result
+            assert mounts(instance) == {}
+
+    def test_mount_survives_stop_start(self, instance, mount_type):
+        with TempDirectory() as mount_src, src_to_dst(mount_src) as mount_dst:
+            if mount_type == "native":
+                assert multipass("stop", instance)
+
+            assert multipass("mount", "--type", mount_type, str(mount_src), instance)
+            assert multipass("start", instance)
+
+            expected_mounts = {
+                str(mount_dst): {
+                    "gid_mappings": [f"{default_mount_gid()}:default"],
+                    "source_path": str(mount_src),
+                    "uid_mappings": [f"{default_mount_uid()}:default"],
+                }
+            }
+            assert mounts(instance) == expected_mounts
+            assert write_file(instance, mount_dst / "test.txt", "before stop")
+
+            assert multipass("stop", instance)
+            assert mounts(instance) == expected_mounts
+
+            assert multipass("start", instance)
+            assert mounts(instance) == expected_mounts
+            assert read_file(instance, mount_dst / "test.txt") == "before stop"
+
+            if cfg.driver == "lxd":
+                assert multipass("stop", instance)
+
+            assert multipass("unmount", instance)
+            assert mounts(instance) == {}
+
+    def test_mount_and_unmount_while_stopped(self, instance, mount_type):
+        assert multipass("stop", instance)
+
+        with TempDirectory() as mount_src, src_to_dst(mount_src) as mount_dst:
+            assert multipass("mount", "--type", mount_type, str(mount_src), instance)
+            assert mounts(instance) == {
+                str(mount_dst): {
+                    "gid_mappings": [f"{default_mount_gid()}:default"],
+                    "source_path": str(mount_src),
+                    "uid_mappings": [f"{default_mount_uid()}:default"],
+                }
+            }
+
+            assert multipass("unmount", f"{instance}:{mount_dst}")
+            assert mounts(instance) == {}
+
+        # Host source directory is now gone; starting the instance should still succeed.
+        assert multipass("start", instance)
+        assert mounts(instance) == {}
+
+
+@pytest.fixture
+def require_qemu():
+    if cfg.driver != "qemu":
+        pytest.skip("Only QEMU native mounts require a stopped instance")
+
+
+@pytest.mark.mount
+@pytest.mark.parametrize("mount_type", ["native"])
+@pytest.mark.usefixtures("require_qemu", "multipassd")
+class TestQemuNativeMount:
+    """QEMU-specific native mount tests."""
+
+    def test_native_mount_requires_stopped_vm(self, instance, mount_type):
+        with TempDirectory() as mount_src:
+            with multipass(
+                "mount", "--type", mount_type, str(mount_src), instance
+            ) as result:
+                assert not result
+                assert (
+                    f"Please stop the instance {instance} before attempting native mounts."
+                    in result
+                )
+            assert mounts(instance) == {}

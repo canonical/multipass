@@ -48,8 +48,9 @@ struct TestDaemonDelete : public mpt::DaemonTestFixture
 
     auto build_daemon_with_mock_instance()
     {
-        const auto [temp_dir,
-                    filename] = plant_instance_json(fake_json_contents(mac_addr, extra_interfaces));
+        auto [temp_dir,
+              filename] = plant_instance_json(fake_json_contents(mac_addr, extra_interfaces));
+        instance_data_dir = std::move(temp_dir);
 
         auto instance_ptr = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
         auto* ret_instance = instance_ptr.get();
@@ -57,7 +58,7 @@ struct TestDaemonDelete : public mpt::DaemonTestFixture
         EXPECT_CALL(*instance_ptr, get_name).WillRepeatedly(ReturnRef(mock_instance_name));
         EXPECT_CALL(mock_factory, create_virtual_machine).WillOnce(Return(std::move(instance_ptr)));
 
-        config_builder.data_directory = temp_dir->path();
+        config_builder.data_directory = instance_data_dir->path();
         auto daemon = std::make_unique<mp::Daemon>(config_builder.build());
 
         return std::pair{std::move(daemon), ret_instance};
@@ -88,6 +89,7 @@ struct TestDaemonDelete : public mpt::DaemonTestFixture
 
     StrictMock<mpt::MockServerReaderWriter<mp::DeleteReply, mp::DeleteRequest>> server;
 
+    std::unique_ptr<mpt::TempDir> instance_data_dir;
     std::vector<mp::NetworkInterface> extra_interfaces;
     const std::string mac_addr{"52:54:00:73:76:28"};
     const std::string mock_instance_name{"real-zebraphant"};
@@ -222,5 +224,26 @@ TEST_F(TestDaemonDelete, abortsWhenConfirmationUnavailable)
 
     EXPECT_EQ(status.error_code(), grpc::StatusCode::CANCELLED);
     EXPECT_THAT(status.error_message(), HasSubstr("Cannot get confirmation from client"));
+}
+
+TEST_F(TestDaemonDelete, deleteStopsMountsAfterPoweringOff)
+{
+    auto [daemon, instance] = build_daemon_with_mock_instance();
+    {
+        InSequence seq;
+        EXPECT_CALL(*instance, shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff));
+        EXPECT_CALL(*instance, stop_mounts);
+    }
+
+    EXPECT_CALL(server, Write(Property(&mp::DeleteReply::deleted_instances_size, 1), _))
+        .WillOnce(Return(true));
+
+    mp::DeleteRequest request{};
+    request.add_instance_snapshot_pairs()->set_instance_name(mock_instance_name);
+    request.set_force(true);
+
+    auto status = call_daemon_slot(*daemon, &mp::Daemon::delet, request, server);
+
+    EXPECT_TRUE(status.ok());
 }
 } // namespace

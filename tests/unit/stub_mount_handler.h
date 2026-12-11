@@ -26,10 +26,12 @@ namespace multipass::test
 struct StubMountHandler : public MountHandler
 {
     StubMountHandler()
-        : MountHandler{nullptr,
-                       nullptr,
-                       {std::filesystem::temp_directory_path().string(), {}, {}, {}},
-                       {}}
+        : StubMountHandler{{}, {std::filesystem::temp_directory_path().string(), {}, {}, {}}}
+    {
+    }
+
+    StubMountHandler(const std::string& target, VMMount mount_spec)
+        : MountHandler{nullptr, nullptr, std::move(mount_spec), target}
     {
     }
 

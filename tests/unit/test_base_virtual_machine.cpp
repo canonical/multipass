@@ -21,12 +21,15 @@
 #include "mock_cloud_init_file_ops.h"
 #include "mock_file_ops.h"
 #include "mock_logger.h"
+#include "mock_mount_handler.h"
 #include "mock_snapshot.h"
 #include "mock_ssh_test_fixture.h"
+#include "mock_status_monitor.h"
 #include "mock_utils.h"
 #include "mock_virtual_machine.h"
 #include "multipass/virtual_machine_description.h"
 #include "stub_availability_zone.h"
+#include "stub_mount_handler.h"
 #include "stub_status_monitor.h"
 #include "temp_dir.h"
 
@@ -121,6 +124,7 @@ struct MockBaseVirtualMachine : public mpt::MockVirtualMachineT<mp::BaseVirtualM
     MOCK_METHOD(void, handle_state_update, (), (override));
 
     using mp::BaseVirtualMachine::desc;
+    using mp::BaseVirtualMachine::load_mounts;       // promote to public
     using mp::BaseVirtualMachine::renew_ssh_session; // promote to public
 
     void simulate_state(St state)
@@ -866,7 +870,131 @@ TEST_F(BaseVM, restoresSnapshots)
 
     vm.restore_snapshot(snapshot_name, changed_specs);
 
+    EXPECT_THAT(changed_specs.mounts, IsEmpty()); // mounts are reported to the monitor instead
+    changed_specs.mounts = original_specs.mounts;
     EXPECT_EQ(original_specs, changed_specs);
+}
+
+TEST_F(BaseVM, restoringSnapshotReconcilesAndReportsMounts)
+{
+    mpt::TempDir source;
+    const mp::VMMount kept{source.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
+    const mp::VMMount gone{source.path().toStdString(),
+                           {{1, 2}},
+                           {},
+                           mp::VMMount::MountType::Native};
+    const std::unordered_map<std::string, mp::VMMount> current{{"/kept", kept}, {"/gone", gone}};
+    const std::unordered_map<std::string, mp::VMMount> restored{{"/kept", kept}, {"/new", kept}};
+
+    mp::VirtualMachineDescription desc{};
+    desc.mounts = current;
+    NiceMock<mpt::MockVMStatusMonitor> monitor;
+    NiceMock<MockBaseVirtualMachine> vm{"vm", desc, monitor, key_provider, zone};
+
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/kept"), _))
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/kept", kept)));
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/gone"), _))
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/gone", gone)));
+    vm.load_mounts();
+
+    EXPECT_CALL(vm, make_specific_snapshot(_, _, _, _, _))
+        .WillOnce(Return(std::make_shared<NiceMock<mpt::MockSnapshot>>()));
+    auto snapshot = std::const_pointer_cast<mp::Snapshot>(vm.take_snapshot({}, "snap", ""));
+    auto& mock_snapshot = dynamic_cast<mpt::MockSnapshot&>(*snapshot);
+    boost::json::object metadata;
+    EXPECT_CALL(mock_snapshot, get_mounts).WillRepeatedly(ReturnRef(restored));
+    EXPECT_CALL(mock_snapshot, get_metadata).WillRepeatedly(ReturnRef(metadata));
+
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/new"), _))
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/new", kept)));
+    EXPECT_CALL(monitor, on_mounts_changed(Eq("vm"), Eq(restored)));
+
+    mp::VMSpecs specs{};
+    vm.restore_snapshot("snap", specs);
+    EXPECT_THAT(specs.mounts, IsEmpty());
+}
+
+TEST_F(BaseVM, failingToRecordMountsDoesNotInterruptRestoringSnapshot)
+{
+    NiceMock<mpt::MockVMStatusMonitor> monitor;
+    NiceMock<MockBaseVirtualMachine> vm{"vm",
+                                        mp::VirtualMachineDescription{},
+                                        monitor,
+                                        key_provider,
+                                        zone};
+
+    mpt::TempDir source;
+    const mp::VMMount mount{source.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
+    const std::unordered_map<std::string, mp::VMMount> restored{{"/new", mount}};
+
+    EXPECT_CALL(vm, make_specific_snapshot(_, _, _, _, _))
+        .WillOnce(Return(std::make_shared<NiceMock<mpt::MockSnapshot>>()));
+    auto snapshot = std::const_pointer_cast<mp::Snapshot>(vm.take_snapshot({}, "snap", ""));
+    auto& mock_snapshot = dynamic_cast<mpt::MockSnapshot&>(*snapshot);
+    boost::json::object metadata;
+    EXPECT_CALL(mock_snapshot, get_mounts).WillRepeatedly(ReturnRef(restored));
+    EXPECT_CALL(mock_snapshot, get_metadata).WillRepeatedly(ReturnRef(metadata));
+
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/new"), _))
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/new", mount)));
+    EXPECT_CALL(monitor, on_mounts_changed)
+        .WillOnce(Throw(std::runtime_error{"disk full"}))
+        .WillRepeatedly(Return());
+
+    mp::VMSpecs specs{};
+    EXPECT_NO_THROW(vm.restore_snapshot("snap", specs));
+    EXPECT_NO_THROW(vm.remove_mount("/new"));
+}
+
+TEST_F(BaseVM, takingSnapshotRecordsTheInstanceMounts)
+{
+    mpt::TempDir source;
+    const mp::VMMount mount{source.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
+    const std::unordered_map<std::string, mp::VMMount> own_mounts{{"/own", mount}};
+
+    mp::VirtualMachineDescription desc{};
+    desc.mounts = own_mounts;
+    NiceMock<mpt::MockVMStatusMonitor> monitor;
+    NiceMock<MockBaseVirtualMachine> vm{"vm", desc, monitor, key_provider, zone};
+
+    EXPECT_CALL(vm, make_native_mount_handler)
+        .WillOnce(Return(std::make_unique<mpt::StubMountHandler>("/own", mount)));
+    vm.load_mounts();
+
+    mp::VMSpecs specs{};
+    specs.mounts = {{"/stale", mount}};
+
+    EXPECT_CALL(vm, make_specific_snapshot(_, _, _, Field(&mp::VMSpecs::mounts, Eq(own_mounts)), _))
+        .WillOnce(Return(std::make_shared<NiceMock<mpt::MockSnapshot>>()));
+
+    vm.take_snapshot(specs, "snap", "");
+}
+
+TEST_F(BaseVM, addMountActivatesOnlyWhenRunning)
+{
+    NiceMock<mpt::MockVMStatusMonitor> monitor;
+    NiceMock<MockBaseVirtualMachine> vm{"vm",
+                                        mp::VirtualMachineDescription{},
+                                        monitor,
+                                        key_provider,
+                                        zone};
+
+    mpt::TempDir source;
+    const mp::VMMount mount{source.path().toStdString(), {}, {}, mp::VMMount::MountType::Native};
+
+    auto stopped_handler = std::make_unique<NiceMock<mpt::MockMountHandler>>();
+    EXPECT_CALL(*stopped_handler, activate_impl).Times(0);
+    EXPECT_CALL(vm, fetch_state).WillOnce(Return(mp::VirtualMachine::State::stopped));
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/stopped"), Eq(mount)))
+        .WillOnce(Return(std::move(stopped_handler)));
+    vm.add_mount("/stopped", mount, mp::ServerVariant{});
+
+    auto running_handler = std::make_unique<NiceMock<mpt::MockMountHandler>>();
+    EXPECT_CALL(*running_handler, activate_impl).Times(1);
+    EXPECT_CALL(vm, fetch_state).WillOnce(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, make_native_mount_handler(Eq("/running"), Eq(mount)))
+        .WillOnce(Return(std::move(running_handler)));
+    vm.add_mount("/running", mount, mp::ServerVariant{});
 }
 
 TEST_F(BaseVM, restoresSnapshotsWithExtraInterfaceDiff)

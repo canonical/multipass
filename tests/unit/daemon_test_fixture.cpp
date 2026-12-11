@@ -623,6 +623,10 @@ grpc::Status mpt::DaemonTestFixture::call_daemon_slot(Daemon& daemon,
         }
     }
 
+    // Slots can reply before work they handed to other threads has delivered what it queued for the
+    // daemon (e.g. mount reports), so deliver that as the daemon's event loop would
+    QCoreApplication::sendPostedEvents(&daemon, QEvent::MetaCall);
+
     return status_future.get();
 }
 
