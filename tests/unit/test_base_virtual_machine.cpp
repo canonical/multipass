@@ -1435,7 +1435,10 @@ TEST_F(BaseVM, waitForCloudInitErrorWarnsAndStopsWaiting)
     EXPECT_CALL(vm, ssh_exec_process("cloud-init status", _))
         .WillOnce(Return(ByMove(make_cloud_init_status_proc("status: error\n", 1))));
 
-    std::chrono::milliseconds timeout(std::chrono::minutes(5));
+    auto [mock_utils_ptr, guard] = mpt::MockUtils::inject();
+    EXPECT_CALL(*mock_utils_ptr, sleep_for).Times(0);
+
+    std::chrono::milliseconds timeout(2000);
     EXPECT_NO_THROW(vm.wait_for_cloud_init(timeout));
 }
 
