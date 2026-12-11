@@ -57,6 +57,15 @@ struct PublicMountHandler : public mp::MountHandler
     }
 };
 
+struct MountHandlerMock : PublicMountHandler
+{
+    using PublicMountHandler::PublicMountHandler;
+
+    MOCK_METHOD(bool, is_active, (), (override));
+    MOCK_METHOD(void, activate_impl, (mp::ServerVariant, std::chrono::milliseconds), (override));
+    MOCK_METHOD(void, deactivate_impl, (bool), (override));
+};
+
 TEST(MountHandler, providesMountSpec)
 {
     namespace fs = std::filesystem;
@@ -119,6 +128,23 @@ TEST_F(MountHandlerRecords, deactivationUndeploysRecord)
     EXPECT_CALL(vm, ssh_exec(expected_undeploy_cmd, _));
 
     handler.activate({});
+    handler.deactivate();
+}
+
+TEST_F(MountHandlerRecords, deactivationUndeploysOnceWhenIsActiveReturnsFalse)
+{
+    auto handler = MountHandlerMock{&vm, nullptr, mount, target};
+
+    EXPECT_CALL(handler, is_active()).WillRepeatedly(Return(false));
+
+    EXPECT_CALL(vm, ssh_exec(expected_deploy_cmd, _));
+    EXPECT_CALL(handler, activate_impl).Times(1);
+    handler.activate({});
+
+    EXPECT_CALL(vm, ssh_exec(expected_undeploy_cmd, _)).Times(1);
+    EXPECT_CALL(handler, deactivate_impl).Times(0);
+    handler.deactivate();
+    EXPECT_CALL(vm, ssh_exec(expected_undeploy_cmd, _)).Times(0);
     handler.deactivate();
 }
 
