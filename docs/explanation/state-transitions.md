@@ -5,6 +5,8 @@
 
 Every Multipass instance is always in a single state: such as *Running*, *Stopped*, or *Suspended*, as reported by [`multipass list`](reference-command-line-interface-list) and [`multipass info`](reference-command-line-interface-info). Its state reflects its current lifecycle status and determines which commands it accepts, and a **state transition** occurs whenever a command, an availability zone change, or a completed operation moves the instance from one state to another. This page explains how and why these transitions happen; for definitions of each state, see the {ref}`Instance states <reference-instance-states>` reference.
 
+The Apple Virtualization framework driver (`applevz`) supports neither `multipass suspend` nor `multipass snapshot`. See {ref}`driver-feature-disparities`.
+
 ## How instance states are grouped
 
 Apart from *Deleted*, instance states fall into three broad groups:
@@ -138,7 +140,8 @@ flowchart LR
     Suspended((Suspended)) --> StartingFromSuspended((Starting))
     StartingFromSuspended -->|Connected| RunningAfterResume((Running))
     RunningAfterResume -->|stop| Stopped
-    Stopped -->|"snapshot taken, then start"| StartingAfterSnapshot((Starting))
+    Stopped -->|"snapshot only (already stopped)"| StillStopped[Stopped]
+    Stopped -->|"snapshot, then start (--restart or confirmed prompt)"| StartingAfterSnapshot((Starting))
 
     StartingAfterSnapshot -->|Connected| Running((Running))
     StartingFromSuspended -->|No connection| Unknown((Unknown))
