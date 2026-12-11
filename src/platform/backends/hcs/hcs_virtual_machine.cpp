@@ -546,7 +546,14 @@ void HCSVirtualMachine::shutdown(ShutdownPolicy shutdown_policy)
 
 void HCSVirtualMachine::suspend()
 {
-    mpl::debug(get_name(), "suspend() -> Suspending, current state {}", cached_state());
+    const auto current_state = cached_state();
+    mpl::debug(get_name(), "suspend() -> Suspending, current state {}", current_state);
+
+    if (current_state != State::running && current_state != State::delayed_shutdown)
+    {
+        mpl::info(get_name(), "Ignoring suspend issued while {}", current_state);
+        return;
+    }
 
     if (const auto pause_result = HCS().pause_compute_system(hcs_system); !pause_result)
         throw SaveComputeSystemException{"Could not pause VM for suspend: {}", pause_result};
