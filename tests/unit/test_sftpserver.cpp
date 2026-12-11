@@ -974,6 +974,35 @@ TEST_F(SftpServer, mkdirChownFailureFails)
     EXPECT_EQ(failure_num_calls, 1);
 }
 
+TEST_F(SftpServer, mkdirWithoutAttributesFails)
+{
+    mpt::TempDir temp_dir;
+    auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
+    auto new_dir_name = name_as_char_array(new_dir);
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_MKDIR);
+    msg->filename = new_dir_name.data();
+
+    int failure_num_calls{0};
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+    EXPECT_CALL(mock_libssh, sftp_reply_status)
+        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+
+    screen_logs_trace();
+    EXPECT_CALL(*logger_scope.mock_logger,
+                log(Eq(mpl::Level::trace),
+                    StrEq("sftp server"),
+                    AllOf(HasSubstr("no attributes for"), HasSubstr(new_dir))));
+
+    sftp.run();
+
+    EXPECT_EQ(failure_num_calls, 1);
+    EXPECT_FALSE(QDir{new_dir_name.data()}.exists());
+}
+
 TEST_F(SftpServer, mkdirFailsInDirThatsMissingMappedIds)
 {
     mpt::TempDir temp_dir;

@@ -78,9 +78,10 @@ private:
     std::optional<fs::path> get_validated_path(const SftpMessage& msg) const;
     std::optional<fs::path> get_validated_path(fs::path path, bool follows) const;
 
+    // Each handler returns whether its reply was sent
     int handle_close(sftp_client_message msg);
     int handle_fstat(sftp_client_message msg);
-    int handle_mkdir(sftp_client_message msg);
+    bool handle_mkdir(SftpMessage& msg);
     bool handle_rmdir(SftpMessage& msg);
     int handle_open(sftp_client_message msg);
     int handle_opendir(sftp_client_message msg);

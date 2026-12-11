@@ -548,7 +548,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_opendir(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::mkdir:
-        replied = handle_mkdir(raw_msg) == SSH_OK;
+        replied = handle_mkdir(msg);
         break;
     case SftpMessageType::rmdir:
         replied = handle_rmdir(msg);
@@ -735,11 +735,18 @@ int mp::SftpServer::handle_fstat(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_attr(msg, &attr);
 }
 
-int mp::SftpServer::handle_mkdir(sftp_client_message msg)
+bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
         return reply_perm_denied(msg);
+
+    const auto attributes = msg.attributes();
+    if (!attributes)
+    {
+        mpl::trace(category, "{}: no attributes for '{}'", __FUNCTION__, filename->string());
+        return reply_failure(msg);
+    }
 
     QDir dir(*filename);
     QFileInfo current_dir(*filename);
@@ -762,7 +769,7 @@ int mp::SftpServer::handle_mkdir(sftp_client_message msg)
         return reply_failure(msg);
     }
 
-    if (!MP_PLATFORM.set_permissions(*filename, static_cast<fs::perms>(msg->attr->permissions)))
+    if (!MP_PLATFORM.set_permissions(*filename, static_cast<fs::perms>(attributes->permissions)))
     {
         mpl::trace(category,
                    "{}: set permissions failed for '{}'",
