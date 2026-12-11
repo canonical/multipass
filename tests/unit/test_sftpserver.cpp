@@ -317,13 +317,6 @@ std::string string_for_message(const ::testing::TestParamInfo<uint8_t>& info)
     return fmt::format("message_{}", name_for_message(info.param));
 }
 
-auto name_as_char_array(const std::string& name)
-{
-    std::vector<char> out(name.begin(), name.end());
-    out.push_back('\0');
-    return out;
-}
-
 auto make_data(const std::string& in)
 {
     StringUPtr out{ssh_string_new(in.size()), ssh_string_free};
@@ -597,7 +590,7 @@ TEST_F(SftpServer, stopsOnIdlePollWithoutKeepaliveWhenStopRequested)
 TEST_F(SftpServer, handlesRealpath)
 {
     mpt::TempFile file;
-    auto file_name = name_as_char_array(file.name().toStdString());
+    auto file_name = file.name().toStdString();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_REALPATH);
     msg->filename = file_name.data();
@@ -622,7 +615,7 @@ TEST_F(SftpServer, handlesRealpath)
 TEST_F(SftpServer, realpathFailsWhenIdsAreNotMapped)
 {
     mpt::TempFile file;
-    auto file_name = name_as_char_array(file.name().toStdString());
+    auto file_name = file.name().toStdString();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_REALPATH);
     msg->filename = file_name.data();
@@ -642,8 +635,7 @@ TEST_F(SftpServer, realpathFailsWhenIdsAreNotMapped)
 
 TEST_F(SftpServer, handlesOpendir)
 {
-    auto dir_name = name_as_char_array(
-        fs::weakly_canonical(mpt::test_data_path().toStdString()).string());
+    auto dir_name = fs::weakly_canonical(mpt::test_data_path().toStdString()).string();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPENDIR);
     msg->filename = dir_name.data();
@@ -666,8 +658,7 @@ TEST_F(SftpServer, handlesOpendir)
 
 TEST_F(SftpServer, opendirNotExistingFails)
 {
-    auto dir_name = name_as_char_array(
-        fs::weakly_canonical(mpt::test_data_path().toStdString()).string());
+    auto dir_name = fs::weakly_canonical(mpt::test_data_path().toStdString()).string();
     auto init_msg = make_msg(SSH_FXP_INIT);
     const auto msg = make_msg(SFTP_OPENDIR);
     msg->filename = dir_name.data();
@@ -697,8 +688,7 @@ TEST_F(SftpServer, opendirNotExistingFails)
 
 TEST_F(SftpServer, opendirNotReadableFails)
 {
-    auto dir_name = name_as_char_array(
-        fs::weakly_canonical(mpt::test_data_path().toStdString()).string());
+    auto dir_name = fs::weakly_canonical(mpt::test_data_path().toStdString()).string();
     auto init_msg = make_msg(SSH_FXP_INIT);
     const auto msg = make_msg(SFTP_OPENDIR);
     msg->filename = dir_name.data();
@@ -739,7 +729,7 @@ TEST_F(SftpServer, opendirNotReadableFails)
 
 TEST_F(SftpServer, opendirNoHandleAllocatedFails)
 {
-    auto dir_name = name_as_char_array(mpt::test_data_path().toStdString());
+    auto dir_name = mpt::test_data_path().toStdString();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPENDIR);
     msg->filename = dir_name.data();
@@ -787,7 +777,7 @@ TEST_F(SftpServer, opendirFailsWhenIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto open_dir_msg = make_msg(SFTP_OPENDIR);
-    auto dir_name = name_as_char_array(temp_dir.path().toStdString());
+    auto dir_name = temp_dir.path().toStdString();
     open_dir_msg->filename = dir_name.data();
 
     int perm_denied_num_calls{0};
@@ -808,13 +798,12 @@ TEST_F(SftpServer, handlesMkdir)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     auto init_msg = make_msg(SSH_FXP_INIT);
     const auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     msg->attr = &attr;
 
     const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
@@ -846,7 +835,7 @@ TEST_F(SftpServer, handlesMkdir)
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    EXPECT_TRUE(QDir{new_dir_name.data()}.exists());
+    EXPECT_TRUE(QDir{new_dir.data()}.exists());
     EXPECT_EQ(num_calls, 1);
 }
 
@@ -854,15 +843,14 @@ TEST_F(SftpServer, mkdirOnExistingDirFails)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
-    QDir dir(new_dir_name.data());
-    ASSERT_TRUE(dir.mkdir(new_dir_name.data()));
+    QDir dir(new_dir.data());
+    ASSERT_TRUE(dir.mkdir(new_dir.data()));
     ASSERT_TRUE(dir.exists());
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     msg->attr = &attr;
@@ -891,7 +879,6 @@ TEST_F(SftpServer, mkdirSetPermissionsFails)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
@@ -916,7 +903,7 @@ TEST_F(SftpServer, mkdirSetPermissionsFails)
     attr.permissions = 0777;
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     msg->attr = &attr;
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
@@ -941,7 +928,6 @@ TEST_F(SftpServer, mkdirChownFailureFails)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
 
@@ -950,7 +936,7 @@ TEST_F(SftpServer, mkdirChownFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     msg->attr = &attr;
@@ -978,11 +964,10 @@ TEST_F(SftpServer, mkdirWithoutAttributesFails)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
 
     int failure_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
@@ -1000,20 +985,19 @@ TEST_F(SftpServer, mkdirWithoutAttributesFails)
     sftp.run();
 
     EXPECT_EQ(failure_num_calls, 1);
-    EXPECT_FALSE(QDir{new_dir_name.data()}.exists());
+    EXPECT_FALSE(QDir{new_dir.data()}.exists());
 }
 
 TEST_F(SftpServer, mkdirFailsInDirThatsMissingMappedIds)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     const auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     msg->attr = &attr;
 
     int perm_denied_num_calls{0};
@@ -1025,7 +1009,7 @@ TEST_F(SftpServer, mkdirFailsInDirThatsMissingMappedIds)
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
-    EXPECT_FALSE(QDir{new_dir_name.data()}.exists());
+    EXPECT_FALSE(QDir{new_dir.data()}.exists());
     EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
@@ -1033,15 +1017,14 @@ TEST_F(SftpServer, handlesRmdir)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
-    QDir dir(new_dir_name.data());
-    ASSERT_TRUE(dir.mkdir(new_dir_name.data()));
+    QDir dir(new_dir.data());
+    ASSERT_TRUE(dir.mkdir(new_dir.data()));
     ASSERT_TRUE(dir.exists());
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RMDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
 
     int num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
@@ -1059,11 +1042,10 @@ TEST_F(SftpServer, rmdirNonExistingFails)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RMDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
 
     int failure_num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
@@ -1089,7 +1071,6 @@ TEST_F(SftpServer, rmdirUnableToRemoveFails)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
     const auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
@@ -1106,7 +1087,7 @@ TEST_F(SftpServer, rmdirUnableToRemoveFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RMDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
 
     int failure_num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
@@ -1131,15 +1112,14 @@ TEST_F(SftpServer, rmdirFailsToRemoveDirThatsMissingMappedIds)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
-    QDir dir(new_dir_name.data());
-    ASSERT_TRUE(dir.mkdir(new_dir_name.data()));
+    QDir dir(new_dir.data());
+    ASSERT_TRUE(dir.mkdir(new_dir.data()));
     ASSERT_TRUE(dir.exists());
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RMDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -1170,7 +1150,7 @@ TEST_F(SftpServer, handlesReadlink)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_READLINK);
-    auto name = name_as_char_array(link_name.toStdString());
+    auto name = link_name.toStdString();
     msg->filename = name.data();
 
     int num_calls{0};
@@ -1208,7 +1188,7 @@ TEST_F(SftpServer, readlinkFailsWhenIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_READLINK);
-    auto name = name_as_char_array(link_name.toStdString());
+    auto name = link_name.toStdString();
     msg->filename = name.data();
 
     int perm_denied_num_calls{0};
@@ -1233,7 +1213,7 @@ TEST_F(SftpServer, handlesSymlink)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SYMLINK);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
@@ -1266,7 +1246,7 @@ TEST_F(SftpServer, symlinkInInvalidDirFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SYMLINK);
-    auto target = name_as_char_array("bar");
+    auto target = std::string{"bar"};
     msg->filename = target.data();
 
     auto invalid_link = make_data("/foo/baz");
@@ -1294,7 +1274,7 @@ TEST_F(SftpServer, symlinkWithoutLinkPathFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SYMLINK);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int failure_num_calls{0};
@@ -1325,7 +1305,7 @@ TEST_F(SftpServer, brokenSymlinkDoesNotFail)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SYMLINK);
-    auto broken_target = name_as_char_array(missing_file_name.toStdString());
+    auto broken_target = missing_file_name.toStdString();
     msg->filename = broken_target.data();
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
@@ -1361,7 +1341,7 @@ TEST_F(SftpServer, symlinkFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SYMLINK);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(link_name.toStdString());
@@ -1402,7 +1382,7 @@ TEST_F(SftpServer, symlinkFailsWhenMissingMappedIds)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SYMLINK);
-    auto name = name_as_char_array(new_target.toStdString());
+    auto name = new_target.toStdString();
     msg->filename = name.data();
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
@@ -1438,7 +1418,7 @@ TEST_F(SftpServer, handlesRename)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -1466,7 +1446,7 @@ TEST_F(SftpServer, renameTargetWithNulFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     const std::string nul(1, '\0');
@@ -1506,7 +1486,7 @@ TEST_F(SftpServer, renameWithoutTargetFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     int failure_num_calls{0};
@@ -1538,7 +1518,7 @@ TEST_F(SftpServer, renameCannotRemoveTargetFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -1594,7 +1574,7 @@ TEST_F(SftpServer, renameFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -1651,7 +1631,7 @@ TEST_F(SftpServer, renameInvalidTargetFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
     msg->data = invalid_target.get();
 
@@ -1678,7 +1658,7 @@ TEST_F(SftpServer, renameFailsWhenSourceFileIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -1735,7 +1715,7 @@ TEST_F(SftpServer, renameFailsWhenTargetFileIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -1772,7 +1752,7 @@ TEST_F(SftpServer, handlesRemove)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_REMOVE);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int num_calls{0};
@@ -1796,7 +1776,7 @@ TEST_F(SftpServer, removeNonExistingFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_REMOVE);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int failure_num_calls{0};
@@ -1829,7 +1809,7 @@ TEST_F(SftpServer, removeFailsWhenIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_REMOVE);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int perm_denied_num_calls{0};
@@ -1856,7 +1836,7 @@ TEST_F(SftpServer, openInWriteModeCreatesFile)
 
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
     msg->flags |= SSH_FXF_WRITE | SSH_FXF_CREAT;
@@ -1892,7 +1872,7 @@ TEST_F(SftpServer, openInTruncateModeTruncatesFile)
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
     msg->flags |= SSH_FXF_WRITE | SSH_FXF_TRUNC;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     bool reply_handle_invoked{false};
@@ -1921,7 +1901,7 @@ TEST_F(SftpServer, openUnableToOpenFails)
 
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
     msg->flags |= SSH_FXF_READ | SSH_FXF_WRITE | SSH_FXF_APPEND | SSH_FXF_EXCL;
@@ -1981,7 +1961,7 @@ TEST_F(SftpServer, openUnableToGetStatusFails)
 
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
     msg->flags |= SSH_FXF_READ | SSH_FXF_WRITE | SSH_FXF_APPEND | SSH_FXF_EXCL;
@@ -2037,7 +2017,7 @@ TEST_F(SftpServer, openChownFailureFails)
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     msg->attr = &attr;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int failure_num_calls{0};
@@ -2074,7 +2054,7 @@ TEST_F(SftpServer, openNoHandleAllocatedFails)
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     msg->attr = &attr;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int failure_num_calls{0};
@@ -2104,7 +2084,7 @@ TEST_F(SftpServer, openFailsWhenIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int perm_denied_num_calls{0};
@@ -2128,7 +2108,7 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     int perm_denied_num_calls{0};
@@ -2290,7 +2270,7 @@ TEST_F(SftpServer, handlesClose)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto open_dir_msg = make_msg(SFTP_OPENDIR);
-    auto dir_name = name_as_char_array(temp_dir.path().toStdString());
+    auto dir_name = temp_dir.path().toStdString();
     open_dir_msg->filename = dir_name.data();
 
     auto close_msg = make_msg(SFTP_CLOSE);
@@ -2327,7 +2307,7 @@ TEST_F(SftpServer, handlesFstat)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto open_msg = make_msg(SFTP_OPEN);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     open_msg->filename = name.data();
     open_msg->flags |= SSH_FXF_READ;
 
@@ -2371,7 +2351,7 @@ TEST_F(SftpServer, handlesFsetstat)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto open_msg = make_msg(SFTP_OPEN);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     const int expected_size = 7777;
     attr.size = expected_size;
@@ -2420,7 +2400,7 @@ TEST_F(SftpServer, handlesSetstat)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     const int expected_size = 7777;
     attr.size = expected_size;
@@ -2456,7 +2436,7 @@ TEST_F(SftpServer, setstatCorrectlyModifiesFileTimestamp)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     attr.mtime = static_cast<uint32_t>(original_time + 1);
     attr.flags = SSH_FILEXFER_ATTR_ACMODTIME;
@@ -2488,7 +2468,7 @@ TEST_F(SftpServer, setstatResizeFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     const int expected_size = 7777;
     attr.size = expected_size;
@@ -2544,7 +2524,7 @@ TEST_F(SftpServer, setstatSetPermissionsFailureFails)
     auto file_name = temp_dir.path() + "/test-file";
     mpt::make_file_with_content(file_name);
 
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     attr.size = 7777;
     attr.flags = SSH_FILEXFER_ATTR_SIZE | SSH_FILEXFER_ATTR_PERMISSIONS;
@@ -2606,7 +2586,7 @@ TEST_F(SftpServer, setstatChownFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     const int expected_size = 7777;
     attr.size = expected_size;
@@ -2653,7 +2633,7 @@ TEST_F(SftpServer, setstatUtimeFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     const int expected_size = 7777;
     attr.size = expected_size;
@@ -2698,7 +2678,7 @@ TEST_F(SftpServer, setstatFailsWhenMissingMappedIds)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     attr.size = 777;
     attr.flags = SSH_FILEXFER_ATTR_SIZE | SSH_FILEXFER_ATTR_PERMISSIONS;
@@ -2731,7 +2711,7 @@ TEST_F(SftpServer, setstatChownFailsWhenNewIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     attr.flags = SSH_FILEXFER_ATTR_UIDGID;
     attr.uid = 1001;
@@ -3039,9 +3019,9 @@ TEST_F(SftpServer, handleExtendedLink)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("hardlink@openssh.com");
+    auto submessage = std::string{"hardlink@openssh.com"};
     msg->submessage = submessage.data();
-    auto name = name_as_char_array(file_path.toStdString());
+    auto name = file_path.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(link_name.toStdString());
@@ -3072,9 +3052,9 @@ TEST_F(SftpServer, extendedLinkWithoutTargetFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("hardlink@openssh.com");
+    auto submessage = std::string{"hardlink@openssh.com"};
     msg->submessage = submessage.data();
-    auto name = name_as_char_array(file_path.toStdString());
+    auto name = file_path.toStdString();
     msg->filename = name.data();
 
     int failure_num_calls{0};
@@ -3103,9 +3083,9 @@ TEST_F(SftpServer, extendedLinkInInvalidDirFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("hardlink@openssh.com");
+    auto submessage = std::string{"hardlink@openssh.com"};
     msg->submessage = submessage.data();
-    auto invalid_path = name_as_char_array("bar");
+    auto invalid_path = std::string{"bar"};
     msg->filename = invalid_path.data();
 
     auto invalid_link = make_data("/foo/baz");
@@ -3135,9 +3115,9 @@ TEST_F(SftpServer, extendedLinkFailureFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("hardlink@openssh.com");
+    auto submessage = std::string{"hardlink@openssh.com"};
     msg->submessage = submessage.data();
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(link_name.toStdString());
@@ -3177,9 +3157,9 @@ TEST_F(SftpServer, extendedLinkFailureFailsWhenSourceFileIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("hardlink@openssh.com");
+    auto submessage = std::string{"hardlink@openssh.com"};
     msg->submessage = submessage.data();
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(link_name.toStdString());
@@ -3211,9 +3191,9 @@ TEST_F(SftpServer, handleExtendedRename)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("posix-rename@openssh.com");
+    auto submessage = std::string{"posix-rename@openssh.com"};
     msg->submessage = submessage.data();
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -3241,9 +3221,9 @@ TEST_F(SftpServer, extendedRenameFailsWhenMissingMappedIds)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("posix-rename@openssh.com");
+    auto submessage = std::string{"posix-rename@openssh.com"};
     msg->submessage = submessage.data();
-    auto name = name_as_char_array(old_name.toStdString());
+    auto name = old_name.toStdString();
     msg->filename = name.data();
 
     auto target_name = make_data(new_name.toStdString());
@@ -3270,9 +3250,9 @@ TEST_F(SftpServer, extendedRenameInInvalidDirFails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("posix-rename@openssh.com");
+    auto submessage = std::string{"posix-rename@openssh.com"};
     msg->submessage = submessage.data();
-    auto invalid_path = name_as_char_array("/foo/bar");
+    auto invalid_path = std::string{"/foo/bar"};
     msg->filename = invalid_path.data();
 
     int perm_denied_num_calls{0};
@@ -3293,7 +3273,7 @@ TEST_F(SftpServer, invalidExtendedFails)
 {
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_EXTENDED);
-    auto submessage = name_as_char_array("invalid submessage");
+    auto submessage = std::string{"invalid submessage"};
     msg->submessage = submessage.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
@@ -3327,7 +3307,7 @@ TEST_P(Stat, handles)
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(msg_type);
 
-    auto name = name_as_char_array(link_name.toStdString());
+    auto name = link_name.toStdString();
     msg->filename = name.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
@@ -3357,7 +3337,7 @@ TEST_P(WhenInInvalidDir, fails)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(msg_type);
-    auto invalid_path = name_as_char_array("/foo/bar");
+    auto invalid_path = std::string{"/foo/bar"};
     msg->filename = invalid_path.data();
 
     int perm_denied_num_calls{0};
@@ -3400,8 +3380,8 @@ TEST_P(WhenInvalidMessageReceived, repliesFailure)
 
     auto params = GetParam();
 
-    auto file_name = name_as_char_array(temp_dir.path().toStdString() +
-                                        QDir::separator().toLatin1() + "this.does.not.exist");
+    auto file_name = temp_dir.path().toStdString() + QDir::separator().toLatin1() +
+                     "this.does.not.exist";
     EXPECT_FALSE(QFile::exists(file_name.data()));
 
     auto init_msg = make_msg(SSH_FXP_INIT);
@@ -3460,8 +3440,7 @@ TEST_P(PathValidation, validatesAccordingToRequest)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(params.message_type);
-    auto name = name_as_char_array(params.input_path);
-    msg->filename = name.data();
+    msg->filename = params.input_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3557,8 +3536,7 @@ TEST_P(AbsolutePath, normalizesToAbsolutePath)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(params.message_type);
-    auto name = name_as_char_array(params.input_path);
-    msg->filename = name.data();
+    msg->filename = params.input_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3616,8 +3594,7 @@ TEST_P(HostToGuestTranslation, translatesCorrectly)
     }
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(params.message_type);
-    auto name = name_as_char_array(params.input_path);
-    msg->filename = name.data();
+    msg->filename = params.input_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3683,11 +3660,10 @@ TEST_F(SftpServer, allowsPathWithinMount)
     mpt::TempDir temp_dir;
 
     std::string sibling_path = temp_dir.path().toStdString() + "/non_existent.txt";
-    auto file_name = name_as_char_array(sibling_path);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SSH_FXP_OPENDIR);
-    msg->filename = file_name.data();
+    msg->filename = sibling_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3717,7 +3693,7 @@ TEST_F(SftpServer, symlinkInPathResolved)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_REALPATH);
-    auto filename = name_as_char_array((link / "file.txt").string());
+    auto filename = (link / "file.txt").string();
     msg->filename = filename.data();
 
     int num_name_calls{};
@@ -3768,11 +3744,10 @@ TEST_F(SftpServer, blocksSiblingDirectoryBypass)
     mpt::TempDir temp_dir;
 
     std::string sibling_path = temp_dir.path().toStdString() + "_malicious";
-    auto file_name = name_as_char_array(sibling_path);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SSH_FXP_OPENDIR);
-    msg->filename = file_name.data();
+    msg->filename = sibling_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3803,8 +3778,7 @@ TEST_F(SftpServer, brokenLinkInParentPathFailsValidation)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_STAT); // A request that follows symlinks
-    auto filename = name_as_char_array(broken_path);
-    msg->filename = filename.data();
+    msg->filename = broken_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3823,11 +3797,10 @@ TEST_F(SftpServer, isSymlinkErrorFailsValidation)
     mpt::TempDir temp_dir;
 
     std::string traversal_path = temp_dir.path().toStdString();
-    auto file_name = name_as_char_array(traversal_path);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SSH_FXP_OPENDIR);
-    msg->filename = file_name.data();
+    msg->filename = traversal_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3855,11 +3828,10 @@ TEST_F(SftpServer, canonicalErrorPermissionDenied)
     mpt::TempDir temp_dir;
 
     std::string traversal_path = temp_dir.path().toStdString();
-    auto file_name = name_as_char_array(traversal_path);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SSH_FXP_OPENDIR);
-    msg->filename = file_name.data();
+    msg->filename = traversal_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3889,11 +3861,10 @@ TEST_F(SftpServer, relativeErrorPermissionDenied)
     mpt::TempDir temp_dir;
 
     std::string traversal_path = temp_dir.path().toStdString();
-    auto file_name = name_as_char_array(traversal_path);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SSH_FXP_OPENDIR);
-    msg->filename = file_name.data();
+    msg->filename = traversal_path.data();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
@@ -3918,7 +3889,6 @@ TEST_F(SftpServer, mkdirChownHonorsMapsInTheHost)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
 
@@ -3932,7 +3902,7 @@ TEST_F(SftpServer, mkdirChownHonorsMapsInTheHost)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     sftp_attributes_struct attr{};
     msg->attr = &attr;
     msg->attr->uid = sftp_uid;
@@ -3952,13 +3922,12 @@ TEST_F(SftpServer, mkdirChownWorksWhenIdsAreNotMapped)
 {
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
-    auto new_dir_name = name_as_char_array(new_dir);
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
-    msg->filename = new_dir_name.data();
+    msg->filename = new_dir.data();
     sftp_attributes_struct attr{};
     msg->attr = &attr;
     msg->attr->uid = 1003;
@@ -3995,7 +3964,7 @@ TEST_F(SftpServer, openChownHonorsMapsInTheHost)
     sftp_attributes_struct attr{};
     attr.permissions = 0777;
     msg->attr = &attr;
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     msg->filename = name.data();
     msg->attr->uid = sftp_uid;
     msg->attr->gid = sftp_gid;
@@ -4024,7 +3993,7 @@ TEST_F(SftpServer, setstatChownHonorsMapsInTheHost)
     mp::id_mappings gid_mappings{{host_gid, sftp_gid}};
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_name.toStdString());
+    auto name = file_name.toStdString();
     sftp_attributes_struct attr{};
     const int expected_size = 7777;
     attr.size = expected_size;
@@ -4077,7 +4046,7 @@ TEST_P(SftpServerSetstatUnchangedIds, chownReceivesMinusOneOnlyForUnchangedIds)
     mp::id_mappings gid_mappings{{host_gid, sftp_gid}};
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_SETSTAT);
-    auto name = name_as_char_array(file_path.toStdString());
+    auto name = file_path.toStdString();
     sftp_attributes_struct attr{};
     attr.flags = SSH_FILEXFER_ATTR_UIDGID;
 
