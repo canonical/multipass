@@ -1447,7 +1447,8 @@ TEST_F(SftpServer, renameTargetWithNulFails)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = make_data(new_name.toStdString() + '\0' + "suffix");
+    const std::string nul(1, '\0');
+    auto target_name = make_data(new_name.toStdString() + nul + "suffix");
     msg->data = target_name.get();
 
     int perm_denied_num_calls{0};
@@ -1462,10 +1463,11 @@ TEST_F(SftpServer, renameTargetWithNulFails)
     EXPECT_CALL(*logger_scope.mock_logger,
                 log(Eq(mpl::Level::trace),
                     StrEq("sftp server"),
-                    HasSubstr("Path contains a NUL character")));
-    EXPECT_CALL(
-        *logger_scope.mock_logger,
-        log(Eq(mpl::Level::trace), StrEq("sftp server"), HasSubstr("cannot validate target path")));
+                    AllOf(HasSubstr("Path contains a NUL character"), Not(HasSubstr(nul)))));
+    EXPECT_CALL(*logger_scope.mock_logger,
+                log(Eq(mpl::Level::trace),
+                    StrEq("sftp server"),
+                    AllOf(HasSubstr("cannot validate target path"), Not(HasSubstr(nul)))));
 
     sftp.run();
 

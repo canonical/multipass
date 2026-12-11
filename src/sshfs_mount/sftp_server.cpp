@@ -433,7 +433,7 @@ bool mp::SftpServer::validate_path(const fs::path& current_path, bool follows_sy
     // System calls would see the path only up to the NUL, but we would validate all of it
     if (current_path.native().find(fs::path::value_type{}) != fs::path::string_type::npos)
     {
-        mpl::trace(category, "Path contains a NUL character: {}", current_path.string());
+        mpl::trace(category, "Path contains a NUL character: {:?}", current_path.string());
         return false;
     }
 
@@ -1159,7 +1159,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     if (!validate_path(target, false))
     {
         mpl::trace(category,
-                   "{}: cannot validate target path \'{}\' against source \'{}\'",
+                   "{}: cannot validate target path {:?} against source \'{}\'",
                    __FUNCTION__,
                    target.string(),
                    source_path.string());
@@ -1365,9 +1365,9 @@ int mp::SftpServer::handle_symlink(sftp_client_message msg)
     if (!validate_path(link_path, false))
     {
         mpl::trace(category,
-                   "{}: cannot validate path \'{}\' against source \'{}\'",
+                   "{}: cannot validate path {:?} against source \'{}\'",
                    __FUNCTION__,
-                   link_path,
+                   link_path.string(),
                    source_path);
         return reply_perm_denied(msg);
     }
@@ -1469,9 +1469,9 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
         if (!validate_path(new_name, follows_symlinks(msg.type())))
         {
             mpl::trace(category,
-                       "{}: cannot validate path \'{}\' against source \'{}\'",
+                       "{}: cannot validate path {:?} against source \'{}\'",
                        __FUNCTION__,
-                       new_name,
+                       new_name.string(),
                        source_path);
             return reply_perm_denied(msg);
         }
