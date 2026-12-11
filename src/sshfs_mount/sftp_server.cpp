@@ -151,7 +151,7 @@ fmt::memory_buffer& operator<<(fmt::memory_buffer& buf, const char* v)
     return buf;
 }
 
-auto longname_from(const QFileInfo& file_info, const std::string& filename)
+std::string longname_from(const QFileInfo& file_info, const std::string& filename)
 {
     fmt::memory_buffer out;
     auto mode = file_info.permissions();
@@ -220,7 +220,7 @@ auto longname_from(const QFileInfo& file_info, const std::string& filename)
     const auto timestamp = file_info.lastModified().toString("MMM d hh:mm:ss yyyy").toStdString();
     fmt::format_to(std::back_inserter(out), " {} {}", timestamp, filename);
 
-    return out;
+    return fmt::to_string(out);
 }
 
 auto to_unix_permissions(QFile::Permissions perms)
@@ -1032,7 +1032,7 @@ int mp::SftpServer::handle_readdir(sftp_client_message msg)
         const auto longname = longname_from(file_info, entry.path().string());
         MP_LIBSSH.sftp_reply_names_add(msg,
                                        entry.path().filename().string().c_str(),
-                                       longname.data(),
+                                       longname.c_str(),
                                        &attr);
     }
 
