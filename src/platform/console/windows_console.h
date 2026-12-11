@@ -47,7 +47,6 @@ public:
                          bool input_is_console,
                          DWORD timeout = INFINITE) const;
     void signal() const;
-    HANDLE native_handle() const;
 
 private:
     HANDLE event_handle{nullptr};

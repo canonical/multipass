@@ -95,11 +95,6 @@ void mp::WindowsConsoleSessionEvent::signal() const
     SetEvent(event_handle);
 }
 
-HANDLE mp::WindowsConsoleSessionEvent::native_handle() const
-{
-    return event_handle;
-}
-
 mp::WindowsConsole::WindowsConsole(ssh_channel channel, WindowsTerminal* term)
     : interactive{term->cout_is_live()},
       input_handle{term->cin_handle()},
