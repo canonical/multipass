@@ -4,6 +4,7 @@ vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)
 # Using patchelf on the server tools causes them to crash
 set(VCPKG_FIXUP_ELF_RPATH OFF)
 
+# ubuntu-insights does not create unversioned library symlinks on Linux or macOS.
 if(VCPKG_TARGET_IS_LINUX)
     set(INSIGHTS_LIBRARY libinsights.so.1)
 elseif(VCPKG_TARGET_IS_OSX)
