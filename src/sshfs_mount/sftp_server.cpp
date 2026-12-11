@@ -591,7 +591,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_readlink(msg);
         break;
     case SftpMessageType::symlink:
-        replied = handle_symlink(raw_msg) == SSH_OK;
+        replied = handle_symlink(msg);
         break;
     case SftpMessageType::extended:
         replied = handle_extended(msg);
@@ -1347,19 +1347,27 @@ int mp::SftpServer::handle_stat(sftp_client_message msg, const bool follow)
     return MP_LIBSSH.sftp_reply_attr(msg, &attr);
 }
 
-int mp::SftpServer::handle_symlink(sftp_client_message msg)
+bool mp::SftpServer::handle_symlink(SftpMessage& msg)
 {
     // 9pfs implementation - host only stores and retrieves symlink strings
     //  We do not check target (link can point anywhere), openat is sandboxed
-    const auto symlink_target = MP_LIBSSH.sftp_client_message_get_filename(msg);
-    if (symlink_target == nullptr || *symlink_target == '\0')
+    const auto target = msg.filename();
+    if (!target || target->empty())
     {
         mpl::trace(category, "{}: cannot create an empty symlink", __FUNCTION__);
         return reply_perm_denied(msg);
     }
+    const std::string symlink_target{*target};
+
+    const auto data = msg.data();
+    if (!data)
+    {
+        mpl::trace(category, "{}: no link path for '{}'", __FUNCTION__, symlink_target);
+        return reply_failure(msg);
+    }
 
     // The actual path of the link file must be validated
-    const auto link_path = get_absolute_path(MP_LIBSSH.sftp_client_message_get_data(msg));
+    const auto link_path = get_absolute_path(*data);
 
     // Hardcode false: We are CREATING/EDITING a link, so we must never follow it!
     if (!validate_path(link_path, false))
@@ -1383,9 +1391,9 @@ int mp::SftpServer::handle_symlink(sftp_client_message msg)
         return reply_perm_denied(msg);
     }
 
-    if (!MP_PLATFORM.symlink(symlink_target,
+    if (!MP_PLATFORM.symlink(symlink_target.c_str(),
                              link_path.string().c_str(),
-                             QFileInfo(symlink_target).isDir()))
+                             QFileInfo{QString::fromStdString(symlink_target)}.isDir()))
     {
         mpl::trace(category,
                    "{}: failure creating symlink from \'{}\' to \'{}\'",

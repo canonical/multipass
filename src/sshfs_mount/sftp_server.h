@@ -93,7 +93,7 @@ private:
     bool handle_rename(SftpMessage& msg);
     int handle_setstat(sftp_client_message msg);
     int handle_stat(sftp_client_message msg, bool follow);
-    int handle_symlink(sftp_client_message msg);
+    bool handle_symlink(SftpMessage& msg);
     int handle_write(sftp_client_message msg);
     bool handle_extended(SftpMessage& msg);
 

@@ -1241,9 +1241,8 @@ TEST_F(SftpServer, handlesSymlink)
     msg->attr->uid = 1000;
     msg->attr->gid = 1000;
 
-    auto link_char_array = name_as_char_array(link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data)
-        .WillRepeatedly([&link_char_array](auto...) { return link_char_array.data(); });
+    auto link_data = make_data(link_name.toStdString());
+    msg->data = link_data.get();
 
     int num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
@@ -1270,10 +1269,8 @@ TEST_F(SftpServer, symlinkInInvalidDirFails)
     auto target = name_as_char_array("bar");
     msg->filename = target.data();
 
-    auto invalid_link = name_as_char_array("/foo/baz");
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&invalid_link](auto...) {
-        return invalid_link.data();
-    });
+    auto invalid_link = make_data("/foo/baz");
+    msg->data = invalid_link.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -1287,6 +1284,37 @@ TEST_F(SftpServer, symlinkInInvalidDirFails)
     sftp.run();
 
     EXPECT_THAT(perm_denied_num_calls, Eq(1));
+}
+
+TEST_F(SftpServer, symlinkWithoutLinkPathFails)
+{
+    mpt::TempDir temp_dir;
+    auto file_name = temp_dir.path() + "/test-file";
+    mpt::make_file_with_content(file_name);
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_SYMLINK);
+    auto name = name_as_char_array(file_name.toStdString());
+    msg->filename = name.data();
+
+    int failure_num_calls{0};
+    EXPECT_CALL(mock_libssh, sftp_reply_status)
+        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+
+    const auto [mock_platform, guard] = mpt::MockPlatform::inject();
+    EXPECT_CALL(*mock_platform, symlink).Times(0);
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+
+    screen_logs_trace();
+    EXPECT_CALL(*logger_scope.mock_logger,
+                log(Eq(mpl::Level::trace),
+                    StrEq("sftp server"),
+                    AllOf(HasSubstr("no link path for"), HasSubstr(file_name.toStdString()))));
+
+    sftp.run();
+
+    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, brokenSymlinkDoesNotFail)
@@ -1305,10 +1333,8 @@ TEST_F(SftpServer, brokenSymlinkDoesNotFail)
     msg->attr->uid = 1000;
     msg->attr->gid = 1000;
 
-    auto broken_link = name_as_char_array(broken_link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&broken_link](auto...) {
-        return broken_link.data();
-    });
+    auto broken_link = make_data(broken_link_name.toStdString());
+    msg->data = broken_link.get();
 
     int num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
@@ -1338,10 +1364,8 @@ TEST_F(SftpServer, symlinkFailureFails)
     auto name = name_as_char_array(file_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(link_name.toStdString());
+    msg->data = target_name.get();
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
 
     EXPECT_CALL(*mock_platform, symlink(_, _, _)).WillOnce(Return(false));
@@ -1386,10 +1410,8 @@ TEST_F(SftpServer, symlinkFailsWhenMissingMappedIds)
     msg->attr->uid = 1000;
     msg->attr->gid = 1000;
 
-    auto target_name = name_as_char_array(link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(link_name.toStdString());
+    msg->data = target_name.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -3385,11 +3407,8 @@ TEST_P(WhenInvalidMessageReceived, repliesFailure)
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(params.message_type);
     msg->filename = file_name.data();
-
-    auto data = name_as_char_array("");
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&data](auto...) {
-        return data.data();
-    });
+    auto data = make_data("");
+    msg->data = data.get();
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
