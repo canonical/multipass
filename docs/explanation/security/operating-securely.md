@@ -27,12 +27,4 @@ Multipass logs to the platform's standard logging system: `systemd-journald` on 
 
 ## Decommissioning Multipass
 
-Uninstalling Multipass removes the application. Instances, images, certificates, and keys are removed using best efforts using platform specific solutions and only if you ask it to. Data stored in custom location(s) is likely to remain untouched and needs to be deleted separately.
-
-- **Linux:** run `sudo snap remove --purge multipass`. Without `--purge`, snapd keeps a snapshot of all Multipass data, including instances and keys, for 31 days.
-- **macOS:** run the uninstall script and answer "Yes" when it asks whether to delete your VMs and daemon data.
-- **Windows:** answer "Yes" when the uninstaller asks whether to remove all data.
-
-Uninstalling never touches the host folders you mounted into instances. Files that you copied into an instance are deleted with the instance.
-
-See the Uninstall section of [Install Multipass](how-to-guides-install-multipass) for the full instructions.
+See [Uninstall Multipass](how-to-guides-uninstall-multipass) for instructions on removing Multipass and its data (instances, images, certificates, and keys).
