@@ -191,6 +191,11 @@ mp::VMMountMap mp::BaseVirtualMachine::get_mounts() const
     return mounts.specs();
 }
 
+std::unordered_map<std::string, std::string> mp::BaseVirtualMachine::get_mount_errors() const
+{
+    return mounts.errors();
+}
+
 void mp::BaseVirtualMachine::add_mount(const std::string& target,
                                        const VMMount& mount,
                                        ServerVariant server)
@@ -224,6 +229,11 @@ void mp::BaseVirtualMachine::load_mounts()
     mounts.load(desc.mounts);
     desc.mounts.clear();
     rollback.dismiss();
+}
+
+void mp::BaseVirtualMachine::prepare_mounts()
+{
+    mounts.prepare_all();
 }
 
 void mp::BaseVirtualMachine::unload_mounts()

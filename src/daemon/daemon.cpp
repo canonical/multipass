@@ -1300,7 +1300,8 @@ void populate_snapshot_fundamentals(std::shared_ptr<const mp::Snapshot> snapshot
 
 void populate_mount_info(const std::unordered_map<std::string, mp::VMMount>& mounts,
                          mp::MountInfo* mount_info,
-                         bool& have_mounts)
+                         bool& have_mounts,
+                         const std::unordered_map<std::string, std::string>& mount_errors = {})
 {
     mount_info->set_longest_path_len(0);
 
@@ -1317,6 +1318,9 @@ void populate_mount_info(const std::unordered_map<std::string, mp::VMMount>& mou
             auto entry = mount_info->add_mount_paths();
             entry->set_source_path(mount.second.get_source_path());
             entry->set_target_path(mount.first);
+            if (const auto err_it = mount_errors.find(mount.first);
+                err_it != mount_errors.end() && !err_it->second.empty())
+                entry->set_error(err_it->second);
 
             for (const auto& uid_mapping : mount.second.get_uid_mappings())
             {
@@ -4163,9 +4167,9 @@ QFuture<mp::ReadinessResult> mp::Daemon::async_wait_vm_ready_impl(
             const auto activation = vm->activate_mounts(server);
 
             fmt::memory_buffer warnings;
-            for (const auto& [target, error] : activation.pruned)
+            for (const auto& [target, error] : activation.failed)
             {
-                auto msg = fmt::format("Removing mount \"{}\" from '{}': {}\n",
+                auto msg = fmt::format("Failed to start mount \"{}\" in '{}': {}\n",
                                        target,
                                        name,
                                        error);
@@ -4373,7 +4377,7 @@ void mp::Daemon::populate_instance_info(VirtualMachine& vm,
     auto vm_specs = vm_instance_specs[name];
 
     auto mount_info = info->mutable_mount_info();
-    populate_mount_info(vm_specs.mounts, mount_info, have_mounts);
+    populate_mount_info(vm_specs.mounts, mount_info, have_mounts, vm.get_mount_errors());
 
     const auto created_time = QFileInfo{vm.instance_directory().path()}.birthTime();
     auto timestamp = instance_info->mutable_creation_timestamp();

@@ -277,6 +277,7 @@ mp::QemuVirtualMachine::~QemuVirtualMachine()
 
 void mp::QemuVirtualMachine::start()
 {
+    prepare_mounts();
     initialize_vm_process();
 
     if (fetch_state() == State::suspended)
