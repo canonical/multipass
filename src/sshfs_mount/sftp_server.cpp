@@ -430,6 +430,13 @@ bool mp::SftpServer::validate_path(const fs::path& current_path, bool follows_sy
     if (source_path.empty() || current_path.empty())
         return false;
 
+    // System calls would see the path only up to the NUL, but we would validate all of it
+    if (current_path.native().find(fs::path::value_type{}) != fs::path::string_type::npos)
+    {
+        mpl::trace(category, "Path contains a NUL character: {}", current_path.string());
+        return false;
+    }
+
     fs::path final_path;
     try
     {

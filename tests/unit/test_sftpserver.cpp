@@ -1435,6 +1435,45 @@ TEST_F(SftpServer, handlesRename)
     EXPECT_FALSE(QFile::exists(old_name));
 }
 
+TEST_F(SftpServer, renameTargetWithNulFails)
+{
+    mpt::TempDir temp_dir;
+    auto old_name = temp_dir.path() + "/test-file";
+    auto new_name = temp_dir.path() + "/test-renamed";
+    mpt::make_file_with_content(old_name);
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_RENAME);
+    auto name = name_as_char_array(old_name.toStdString());
+    msg->filename = name.data();
+
+    auto target_name = make_data(new_name.toStdString() + '\0' + "suffix");
+    msg->data = target_name.get();
+
+    int perm_denied_num_calls{0};
+    EXPECT_CALL(mock_libssh, sftp_reply_status)
+        .WillRepeatedly(
+            make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, perm_denied_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+
+    screen_logs_trace();
+    EXPECT_CALL(*logger_scope.mock_logger,
+                log(Eq(mpl::Level::trace),
+                    StrEq("sftp server"),
+                    HasSubstr("Path contains a NUL character")));
+    EXPECT_CALL(
+        *logger_scope.mock_logger,
+        log(Eq(mpl::Level::trace), StrEq("sftp server"), HasSubstr("cannot validate target path")));
+
+    sftp.run();
+
+    EXPECT_EQ(perm_denied_num_calls, 1);
+    EXPECT_TRUE(QFile::exists(old_name));
+    EXPECT_FALSE(QFile::exists(new_name));
+}
+
 TEST_F(SftpServer, renameWithoutTargetFails)
 {
     mpt::TempDir temp_dir;
