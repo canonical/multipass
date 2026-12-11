@@ -1,7 +1,7 @@
 ---
 myst:
   html_meta:
-    description: How to install Multipass on Linux, macOS and Windows, and how to upgrade or uninstall Multipass on each platform.
+    description: How to install and upgrade Multipass on Linux, macOS, and Windows.
 ---
 
 (how-to-guides-install-multipass)=
@@ -242,37 +242,7 @@ You will be asked to uninstall the old version, and then whether to remove all d
 
 ## Uninstall
 
-`````{tab-set}
-
-````{tab-item} Linux
-:sync: Linux
-
-To uninstall Multipass, run the following command:
-
-```{code-block} text
-snap remove multipass
-```
-
-````
-
-````{tab-item} macOS
-:sync: macOS
-
-To uninstall Multipass, run the script:
-```{code-block} text
-sudo sh "/Library/Application Support/com.canonical.multipass/uninstall.sh"
-```
-
-````
-
-````{tab-item} Windows
-:sync: Windows
-
-Uninstall Multipass as you would any other program, following the usual procedure.
-
-````
-
-`````
+See [Uninstall Multipass](how-to-guides-uninstall-multipass) for platform-specific instructions on uninstalling Multipass and removing its data.
 
 <!-- Discourse contributors
 <small>**Contributors:** @saviq , @townsend , @sowasred2012 , @ya-bo-ng , @shuuji3 , @henryschreineriii , @sven , @nick3499 , @undefynd , @sparkiegeek , @nottrobin , @tmihoc , @nhart , @luisp , @sharder996 , @aaryan-porwal , @andreitoterman , @ricab , @gzanchi , @bagustris </small>

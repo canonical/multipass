@@ -11,8 +11,10 @@ The following how-to guides provide step-by-step instructions on the installatio
 
 ## Install and deploy Multipass
 
-Installing Multipass is a straightforward process but may require some prerequisite steps, depending on your host system. You can find specific installation instructions for your operating system in this guide:
+Installing Multipass is a straightforward process but may require some prerequisite steps, depending on your host system. You can find platform-specific instructions for installing and uninstalling Multipass in these guides:
+
 - [How to install Multipass](install-multipass)
+- [How to uninstall Multipass](uninstall-multipass)
 
 ## Manage instances
 
@@ -65,6 +67,7 @@ Use the following how-to guides to troubleshoot issues with your Multipass insta
 :glob:
 
 install-multipass
+uninstall-multipass
 manage-instances/index
 customise-multipass/index
 troubleshoot/index

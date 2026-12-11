@@ -93,9 +93,9 @@ Developers can use Multipass to prototype cloud deployments and to create fresh,
 {doc}`Settings keys and values <explanation/settings-keys-values>`
 ```
 
-```{slice} Deinstallation
+```{slice} Uninstall
 
-{doc}`Uninstall Multipass <how-to-guides/install-multipass>`
+{doc}`Uninstall Multipass <how-to-guides/uninstall-multipass>`
 ```
 
 ````
