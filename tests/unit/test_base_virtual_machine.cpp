@@ -1390,21 +1390,64 @@ TEST_F(BaseVM, rollsBackDescriptionOnFailedRestore)
     EXPECT_EQ(vm.desc.extra_interfaces, orig_interfaces);
 }
 
-TEST_F(BaseVM, waitForCloudInitNoErrorsAndDoneDoesNotThrow)
+std::unique_ptr<mp::SSHProcess> make_cloud_init_status_proc(const std::string& output,
+                                                            int exit_code = 0)
 {
+    auto proc = std::make_unique<NiceMock<mpt::MockSSHProcess>>();
+    ON_CALL(*proc, exit_code(_)).WillByDefault(Return(exit_code));
+    ON_CALL(*proc, read_std_output()).WillByDefault(Return(output));
+    return proc;
+}
+
+using CloudInitStatus = std::tuple<std::string, int>;
+struct TestWaitForCloudInitFinished : public BaseVM, WithParamInterface<CloudInitStatus>
+{
+};
+
+TEST_P(TestWaitForCloudInitFinished, waitForCloudInitNoErrorsAndDoneDoesNotThrow)
+{
+    const auto& [output, exit_code] = GetParam();
+
     vm.simulate_cloud_init();
     EXPECT_CALL(vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
-    EXPECT_CALL(vm, ssh_exec).WillOnce(DoDefault());
+    EXPECT_CALL(vm, ssh_exec_process("cloud-init status", _))
+        .WillOnce(Return(ByMove(make_cloud_init_status_proc(output, exit_code))));
 
     std::chrono::milliseconds timeout(1);
     EXPECT_NO_THROW(vm.wait_for_cloud_init(timeout));
 }
 
-TEST_F(BaseVM, waitForCloudInitErrorTimesOutThrows)
+INSTANTIATE_TEST_SUITE_P(BaseVM,
+                         TestWaitForCloudInitFinished,
+                         Values(CloudInitStatus{"status: done\n", 0},
+                                CloudInitStatus{"status: degraded done\n", 2},
+                                CloudInitStatus{"status: disabled\n", 0}));
+
+TEST_F(BaseVM, waitForCloudInitErrorWarnsAndStopsWaiting)
+{
+    auto logger_scope = mpt::MockLogger::inject(mpl::Level::trace);
+    logger_scope.mock_logger->screen_logs(mpl::Level::error);
+    logger_scope.mock_logger->expect_log(mpl::Level::warning, "cloud-init finished with errors");
+
+    vm.simulate_cloud_init();
+    EXPECT_CALL(vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, ssh_exec_process("cloud-init status", _))
+        .WillOnce(Return(ByMove(make_cloud_init_status_proc("status: error\n", 1))));
+
+    auto [mock_utils_ptr, guard] = mpt::MockUtils::inject();
+    EXPECT_CALL(*mock_utils_ptr, sleep_for).Times(0);
+
+    std::chrono::milliseconds timeout(2000);
+    EXPECT_NO_THROW(vm.wait_for_cloud_init(timeout));
+}
+
+TEST_F(BaseVM, waitForCloudInitStillRunningTimesOutThrows)
 {
     vm.simulate_cloud_init();
     EXPECT_CALL(vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
-    EXPECT_CALL(vm, ssh_exec).WillOnce(Throw(mp::SSHExecFailure{"no worky", 1}));
+    EXPECT_CALL(vm, ssh_exec_process("cloud-init status", _)).WillRepeatedly([](auto&&...) {
+        return make_cloud_init_status_proc("status: running\n");
+    });
 
     std::chrono::milliseconds timeout(1);
     MP_EXPECT_THROW_THAT(
@@ -1423,9 +1466,9 @@ TEST_F(BaseVM, waitForCloudInitVMDownReconnects)
     EXPECT_CALL(vm, ssh_hostname());
     EXPECT_CALL(vm, ssh_port());
     EXPECT_CALL(vm, ssh_username());
-    EXPECT_CALL(vm, ssh_exec)
+    EXPECT_CALL(vm, ssh_exec_process("cloud-init status", _))
         .WillOnce(Throw(mp::SSHVMNotRunning{"VM is touching grass"}))
-        .WillOnce(Return(""));
+        .WillOnce(Return(ByMove(make_cloud_init_status_proc("status: done\n"))));
 
     std::chrono::milliseconds timeout(2000);
     EXPECT_NO_THROW(vm.wait_for_cloud_init(timeout));

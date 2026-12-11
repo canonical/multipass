@@ -425,18 +425,18 @@ void mp::BaseVirtualMachine::wait_for_cloud_init(std::chrono::milliseconds timeo
 {
     auto action = [this] {
         detect_aborted_start();
+
+        std::string status;
         try
         {
-            ssh_exec("[ -e /var/lib/cloud/instance/boot-finished ]");
-            return mpu::TimeoutAction::done;
+            // cloud-init exits non-zero on errors, so the output is read regardless of exit code
+            auto proc = ssh_exec_process("cloud-init status");
+            proc->exit_code();
+            status = mpu::trim(proc->read_std_output());
         }
         catch (const SSHVMNotRunning& e)
         {
             try_to_ssh();
-            return mpu::TimeoutAction::retry;
-        }
-        catch (const SSHExecFailure& e)
-        {
             return mpu::TimeoutAction::retry;
         }
         catch (const std::exception& e) // transitioning away from catching generic runtime errors
@@ -444,6 +444,20 @@ void mp::BaseVirtualMachine::wait_for_cloud_init(std::chrono::milliseconds timeo
             mpl::log_message(mpl::Level::warning, vm_name, e.what());
             return mpu::TimeoutAction::retry;
         }
+
+        if (status == "status: done" || status == "status: degraded done" ||
+            status == "status: disabled")
+            return mpu::TimeoutAction::done;
+
+        if (status == "status: error")
+        {
+            mpl::warn(vm_name,
+                      "cloud-init finished with errors, see /var/log/cloud-init.log in the "
+                      "instance for details");
+            return mpu::TimeoutAction::done;
+        }
+
+        return mpu::TimeoutAction::retry;
     };
 
     auto on_timeout = [] {
