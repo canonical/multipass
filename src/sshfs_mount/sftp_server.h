@@ -87,7 +87,7 @@ private:
     int handle_opendir(sftp_client_message msg);
     int handle_read(sftp_client_message msg);
     int handle_readdir(sftp_client_message msg);
-    int handle_readlink(sftp_client_message msg);
+    bool handle_readlink(SftpMessage& msg);
     bool handle_realpath(SftpMessage& msg);
     bool handle_remove(SftpMessage& msg);
     int handle_rename(sftp_client_message msg);

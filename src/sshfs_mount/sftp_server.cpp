@@ -586,7 +586,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_setstat(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::readlink:
-        replied = handle_readlink(raw_msg) == SSH_OK;
+        replied = handle_readlink(msg);
         break;
     case SftpMessageType::symlink:
         replied = handle_symlink(raw_msg) == SSH_OK;
@@ -1037,7 +1037,7 @@ int mp::SftpServer::handle_readdir(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_names(msg);
 }
 
-int mp::SftpServer::handle_readlink(sftp_client_message msg)
+bool mp::SftpServer::handle_readlink(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
@@ -1049,7 +1049,7 @@ int mp::SftpServer::handle_readlink(sftp_client_message msg)
     if (ec)
     {
         mpl::trace(category, "{}: invalid link for \'{}\'", __FUNCTION__, filename->string());
-        return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "invalid link");
+        return msg.reply_status(SftpStatus::no_such_file, "invalid link");
     }
 
     QFileInfo file_info{*filename};
@@ -1062,12 +1062,9 @@ int mp::SftpServer::handle_readlink(sftp_client_message msg)
         return reply_perm_denied(msg);
     }
 
-    sftp_attributes_struct attr{};
-    MP_LIBSSH.sftp_reply_names_add(msg,
-                                   raw_link.string().c_str(),
-                                   raw_link.string().c_str(),
-                                   &attr);
-    return MP_LIBSSH.sftp_reply_names(msg);
+    const auto link = raw_link.string();
+    msg.reply_names_add(link, link, {});
+    return msg.reply_names();
 }
 
 bool mp::SftpServer::handle_realpath(SftpMessage& msg)
