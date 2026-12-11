@@ -140,11 +140,6 @@ int reply_bad_handle(sftp_client_message msg, const char* type)
                                        fmt::format("{}: invalid handle", type).c_str());
 }
 
-int reply_unsupported(sftp_client_message msg) // TODO@sftp drop once handle_extended is converted
-{
-    return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_OP_UNSUPPORTED, "Unsupported message");
-}
-
 bool reply_unsupported(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::op_unsupported, "Unsupported message");
@@ -576,7 +571,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_write(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::rename:
-        replied = handle_rename(raw_msg) == SSH_OK;
+        replied = handle_rename(msg);
         break;
     case SftpMessageType::remove:
         replied = handle_remove(msg);
@@ -592,7 +587,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_symlink(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::extended:
-        replied = handle_extended(raw_msg) == SSH_OK;
+        replied = handle_extended(msg);
         break;
     default:
         mpl::trace(category, "Unknown message: {}", static_cast<int>(type));
@@ -1120,7 +1115,7 @@ bool mp::SftpServer::handle_remove(SftpMessage& msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_rename(sftp_client_message msg)
+bool mp::SftpServer::handle_rename(SftpMessage& msg)
 {
     const auto source = get_validated_path(msg);
     if (!source.has_value())
@@ -1133,7 +1128,7 @@ int mp::SftpServer::handle_rename(sftp_client_message msg)
                    "{}: cannot rename \'{}\': no such file",
                    __FUNCTION__,
                    source->string());
-        return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "no such file");
+        return msg.reply_status(SftpStatus::no_such_file, "no such file");
     }
 
     if (!has_id_mappings_for(source_info))
@@ -1145,7 +1140,7 @@ int mp::SftpServer::handle_rename(sftp_client_message msg)
         return reply_perm_denied(msg);
     }
 
-    const auto target = get_absolute_path(MP_LIBSSH.sftp_client_message_get_data(msg));
+    const auto target = get_absolute_path(msg.data().value_or(std::string_view{}));
     // Hardcode false: Renaming overwrites a target link, it does not follow it!
     if (!validate_path(target, false))
     {
@@ -1433,24 +1428,24 @@ int mp::SftpServer::handle_write(sftp_client_message msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_extended(sftp_client_message msg)
+bool mp::SftpServer::handle_extended(SftpMessage& msg)
 {
-    const auto submessage = MP_LIBSSH.sftp_client_message_get_submessage(msg);
-    if (submessage == nullptr)
+    const auto submessage = msg.submessage();
+    if (!submessage)
     {
         mpl::trace(category, "{}: invalid submesage requested", __FUNCTION__);
         return reply_failure(msg);
     }
 
-    const std::string method(submessage);
+    const auto method = *submessage;
     if (method == "hardlink@openssh.com")
     {
         const auto old_name = get_validated_path(msg);
         if (!old_name.has_value())
             return reply_perm_denied(msg);
-        const auto new_name = get_absolute_path(MP_LIBSSH.sftp_client_message_get_data(msg));
+        const auto new_name = get_absolute_path(msg.data().value_or(std::string_view{}));
 
-        if (!validate_path(new_name, follows_symlinks(type_of(msg))))
+        if (!validate_path(new_name, follows_symlinks(msg.type())))
         {
             mpl::trace(category,
                        "{}: cannot validate path \'{}\' against source \'{}\'",

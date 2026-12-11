@@ -90,12 +90,12 @@ private:
     bool handle_readlink(SftpMessage& msg);
     bool handle_realpath(SftpMessage& msg);
     bool handle_remove(SftpMessage& msg);
-    int handle_rename(sftp_client_message msg);
+    bool handle_rename(SftpMessage& msg);
     int handle_setstat(sftp_client_message msg);
     int handle_stat(sftp_client_message msg, bool follow);
     int handle_symlink(sftp_client_message msg);
     int handle_write(sftp_client_message msg);
-    int handle_extended(sftp_client_message msg);
+    bool handle_extended(SftpMessage& msg);
 
     template <typename T>
     T* get_handle(sftp_client_message msg);

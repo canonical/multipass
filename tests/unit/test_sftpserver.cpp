@@ -1419,10 +1419,8 @@ TEST_F(SftpServer, handlesRename)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
 
     int num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
@@ -1450,10 +1448,8 @@ TEST_F(SftpServer, renameCannotRemoveTargetFails)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
 
     const auto [mock_platform, pl_guard] = mpt::MockPlatform::inject();
     const auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
@@ -1508,10 +1504,8 @@ TEST_F(SftpServer, renameFailureFails)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
 
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
     const auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
@@ -1559,16 +1553,14 @@ TEST_F(SftpServer, renameInvalidTargetFails)
 {
     mpt::TempDir temp_dir;
     auto old_name = temp_dir.path() + "/test-file";
-    auto invalid_target = name_as_char_array("/foo/bar");
+    auto invalid_target = make_data("/foo/bar");
     mpt::make_file_with_content(old_name);
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_RENAME);
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
-
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data)
-        .WillRepeatedly([&invalid_target](auto...) { return invalid_target.data(); });
+    msg->data = invalid_target.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -1596,11 +1588,9 @@ TEST_F(SftpServer, renameFailsWhenSourceFileIdsAreNotMapped)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -1655,10 +1645,8 @@ TEST_F(SftpServer, renameFailsWhenTargetFileIdsAreNotMapped)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -2963,10 +2951,8 @@ TEST_F(SftpServer, handleExtendedLink)
     auto name = name_as_char_array(file_path.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(link_name.toStdString());
+    msg->data = target_name.get();
 
     int num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
@@ -2996,10 +2982,8 @@ TEST_F(SftpServer, extendedLinkInInvalidDirFails)
     auto invalid_path = name_as_char_array("bar");
     msg->filename = invalid_path.data();
 
-    auto invalid_link = name_as_char_array("/foo/baz");
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&invalid_link](auto...) {
-        return invalid_link.data();
-    });
+    auto invalid_link = make_data("/foo/baz");
+    msg->data = invalid_link.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -3030,10 +3014,8 @@ TEST_F(SftpServer, extendedLinkFailureFails)
     auto name = name_as_char_array(file_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(link_name.toStdString());
+    msg->data = target_name.get();
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
 
@@ -3074,10 +3056,8 @@ TEST_F(SftpServer, extendedLinkFailureFailsWhenSourceFileIdsAreNotMapped)
     auto name = name_as_char_array(file_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(link_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(link_name.toStdString());
+    msg->data = target_name.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
@@ -3110,10 +3090,8 @@ TEST_F(SftpServer, handleExtendedRename)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
 
     int num_calls{0};
     auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
@@ -3142,10 +3120,8 @@ TEST_F(SftpServer, extendedRenameFailsWhenMissingMappedIds)
     auto name = name_as_char_array(old_name.toStdString());
     msg->filename = name.data();
 
-    auto target_name = name_as_char_array(new_name.toStdString());
-    EXPECT_CALL(mock_libssh, sftp_client_message_get_data).WillRepeatedly([&target_name](auto...) {
-        return target_name.data();
-    });
+    auto target_name = make_data(new_name.toStdString());
+    msg->data = target_name.get();
 
     int perm_denied_num_calls{0};
     auto reply_status = make_reply_status(msg.get(),
