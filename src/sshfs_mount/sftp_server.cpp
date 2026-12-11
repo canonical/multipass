@@ -1140,7 +1140,14 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
         return reply_perm_denied(msg);
     }
 
-    const auto target = get_absolute_path(msg.data().value_or(std::string_view{}));
+    const auto data = msg.data();
+    if (!data)
+    {
+        mpl::trace(category, "{}: no target path for '{}'", __FUNCTION__, source->string());
+        return reply_failure(msg);
+    }
+
+    const auto target = get_absolute_path(*data);
     // Hardcode false: Renaming overwrites a target link, it does not follow it!
     if (!validate_path(target, false))
     {
@@ -1443,7 +1450,14 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
         const auto old_name = get_validated_path(msg);
         if (!old_name.has_value())
             return reply_perm_denied(msg);
-        const auto new_name = get_absolute_path(msg.data().value_or(std::string_view{}));
+        const auto data = msg.data();
+        if (!data)
+        {
+            mpl::trace(category, "{}: no link path for '{}'", __FUNCTION__, old_name->string());
+            return reply_failure(msg);
+        }
+
+        const auto new_name = get_absolute_path(*data);
 
         if (!validate_path(new_name, follows_symlinks(msg.type())))
         {

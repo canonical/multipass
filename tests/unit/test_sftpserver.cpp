@@ -1435,6 +1435,36 @@ TEST_F(SftpServer, handlesRename)
     EXPECT_FALSE(QFile::exists(old_name));
 }
 
+TEST_F(SftpServer, renameWithoutTargetFails)
+{
+    mpt::TempDir temp_dir;
+    auto old_name = temp_dir.path() + "/test-file";
+    mpt::make_file_with_content(old_name);
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_RENAME);
+    auto name = name_as_char_array(old_name.toStdString());
+    msg->filename = name.data();
+
+    int failure_num_calls{0};
+    EXPECT_CALL(mock_libssh, sftp_reply_status)
+        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+
+    screen_logs_trace();
+    EXPECT_CALL(*logger_scope.mock_logger,
+                log(Eq(mpl::Level::trace),
+                    StrEq("sftp server"),
+                    AllOf(HasSubstr("no target path for"), HasSubstr(old_name.toStdString()))));
+
+    sftp.run();
+
+    EXPECT_EQ(failure_num_calls, 1);
+    EXPECT_TRUE(QFile::exists(old_name));
+}
+
 TEST_F(SftpServer, renameCannotRemoveTargetFails)
 {
     mpt::TempDir temp_dir;
@@ -2969,6 +2999,39 @@ TEST_F(SftpServer, handleExtendedLink)
     QFileInfo info(link_name);
     EXPECT_TRUE(QFile::exists(link_name));
     EXPECT_TRUE(content_match(link_name, "this is a test file"));
+}
+
+TEST_F(SftpServer, extendedLinkWithoutTargetFails)
+{
+    mpt::TempDir temp_dir;
+    auto file_path = temp_dir.path() + "/test-file";
+    mpt::make_file_with_content(file_path);
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_EXTENDED);
+    auto submessage = name_as_char_array("hardlink@openssh.com");
+    msg->submessage = submessage.data();
+    auto name = name_as_char_array(file_path.toStdString());
+    msg->filename = name.data();
+
+    int failure_num_calls{0};
+    EXPECT_CALL(mock_libssh, sftp_reply_status)
+        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+
+    const auto [mock_platform, guard] = mpt::MockPlatform::inject();
+    EXPECT_CALL(*mock_platform, link).Times(0);
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+
+    screen_logs_trace();
+    EXPECT_CALL(*logger_scope.mock_logger,
+                log(Eq(mpl::Level::trace),
+                    StrEq("sftp server"),
+                    AllOf(HasSubstr("no link path for"), HasSubstr(file_path.toStdString()))));
+
+    sftp.run();
+
+    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, extendedLinkInInvalidDirFails)
