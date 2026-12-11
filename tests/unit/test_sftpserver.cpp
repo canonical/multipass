@@ -2191,6 +2191,52 @@ TEST_F(SftpServer, handlesReaddir)
     EXPECT_THAT(given_entries, ContainerEq(expected_entries));
 }
 
+TEST_F(SftpServer, readdirLongnameEndsWithEntryName)
+{
+    mpt::TempDir temp_dir;
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto readdir_msg = make_msg(SFTP_READDIR);
+    auto readdir_msg_final = make_msg(SFTP_READDIR);
+
+    // A longer entry first leaves its tail behind, should the shorter one's longname overrun
+    const std::vector<mp::fs::path> entries{"we-dont-want-garbage", "this-is-fine"};
+    auto entries_read = 0ul;
+
+    auto directory_entry = mpt::MockDirectoryEntry{};
+    EXPECT_CALL(directory_entry, path).WillRepeatedly([&]() -> const mp::fs::path& {
+        return entries[entries_read - 1];
+    });
+    EXPECT_CALL(directory_entry, is_symlink()).WillRepeatedly(Return(false));
+    auto dir_iterator = mpt::MockDirIterator{};
+    EXPECT_CALL(dir_iterator, hasNext).WillRepeatedly([&] {
+        return entries_read != entries.size();
+    });
+    EXPECT_CALL(dir_iterator, next)
+        .WillRepeatedly(DoAll([&entries_read] { entries_read++; }, ReturnRef(directory_entry)));
+
+    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&dir_iterator](auto...) {
+        return &dir_iterator;
+    });
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(Return(SSH_OK));
+
+    std::vector<std::string> given_longnames;
+    EXPECT_CALL(mock_libssh, sftp_reply_names_add)
+        .WillRepeatedly([&given_longnames](auto, auto, const char* longname, auto) {
+            given_longnames.push_back(longname);
+            return SSH_OK;
+        });
+    EXPECT_CALL(mock_libssh, sftp_reply_names).WillRepeatedly(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+
+    EXPECT_THAT(
+        given_longnames,
+        ElementsAre(EndsWith(" " + entries[0].string()), EndsWith(" " + entries[1].string())));
+}
+
 TEST_F(SftpServer, handlesReaddirAttributesPreserved)
 {
     mpt::TempDir temp_dir;
