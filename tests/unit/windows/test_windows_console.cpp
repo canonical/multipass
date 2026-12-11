@@ -14,15 +14,18 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "../mock_libssh.h"
 #include "../mock_ssh_test_fixture.h"
-#include "platform/console/windows_console.h"
 #include "../stub_ssh_key_provider.h"
+#include "platform/console/windows_console.h"
+#include "platform/console/windows_terminal.h"
 
 #include <gtest/gtest.h>
 
 #include <multipass/ssh/plain_ssh_session.h>
 #include <multipass/ssh/ssh_client.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -30,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 
@@ -42,6 +46,23 @@ HANDLE fail_to_create_event()
 {
     return nullptr;
 }
+
+HANDLE created_event{nullptr};
+
+HANDLE create_and_record_event()
+{
+    created_event = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    return created_event;
+}
+
+class NonInteractiveWindowsTerminal final : public mp::WindowsTerminal
+{
+public:
+    bool cout_is_live() const override
+    {
+        return false;
+    }
+};
 
 class ScopedHandle
 {
@@ -192,6 +213,86 @@ TEST(SSHClientWindowsConsole, completionWakesIdleInputBeforeConsoleTeardown)
     EXPECT_EQ(state->teardown_thread, caller_thread);
 }
 
+TEST(WindowsConsole, idleConsoleInputReturnsWhenSessionFinishes)
+{
+    std::array<wchar_t, MAX_PATH> executable_path{};
+    const auto path_length =
+        GetModuleFileNameW(nullptr, executable_path.data(), static_cast<DWORD>(executable_path.size()));
+    ASSERT_GT(path_length, 0);
+    ASSERT_LT(path_length, executable_path.size());
+
+    std::wstring command_line{L"\""};
+    command_line.append(executable_path.data(), path_length);
+    command_line +=
+        L"\" --gtest_filter=WindowsConsole.DISABLED_nativeConsoleInputReturnsWhenSessionFinishes "
+        L"--gtest_also_run_disabled_tests";
+
+    STARTUPINFOW startup_info{};
+    startup_info.cb = sizeof(startup_info);
+    startup_info.dwFlags = STARTF_USESHOWWINDOW;
+    startup_info.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION process_info{};
+
+    ASSERT_TRUE(CreateProcessW(executable_path.data(),
+                               command_line.data(),
+                               nullptr,
+                               nullptr,
+                               FALSE,
+                               CREATE_NEW_CONSOLE,
+                               nullptr,
+                               nullptr,
+                               &startup_info,
+                               &process_info))
+        << "Could not start isolated Windows console test process: " << GetLastError();
+
+    ScopedHandle child_process{process_info.hProcess};
+    ScopedHandle child_thread{process_info.hThread};
+
+    const auto wait_result = WaitForSingleObject(child_process.get(), 5000);
+    if (wait_result == WAIT_TIMEOUT)
+    {
+        TerminateProcess(child_process.get(), 1);
+        WaitForSingleObject(child_process.get(), INFINITE);
+    }
+
+    ASSERT_EQ(wait_result, WAIT_OBJECT_0) << "Native console regression test timed out";
+
+    DWORD exit_code{};
+    ASSERT_TRUE(GetExitCodeProcess(child_process.get(), &exit_code));
+    EXPECT_EQ(exit_code, 0);
+}
+
+TEST(WindowsConsole, DISABLED_nativeConsoleInputReturnsWhenSessionFinishes)
+{
+    // Run this body in a child process with its own console so a blocked input loop cannot hang
+    // the main unit-test process.
+    DWORD input_mode{};
+    ASSERT_TRUE(GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &input_mode));
+
+    auto [mock_libssh, libssh_guard] = mpt::MockLibssh::inject();
+    ON_CALL(*mock_libssh, ssh_channel_get_session)
+        .WillByDefault([](auto...) { return static_cast<ssh_session>(nullptr); });
+    ON_CALL(*mock_libssh, ssh_get_fd)
+        .WillByDefault([](auto...) { return static_cast<socket_t>(-1); });
+    ON_CALL(*mock_libssh, ssh_channel_write).WillByDefault([](auto...) { return SSH_OK; });
+
+    NonInteractiveWindowsTerminal terminal;
+    mp::WindowsConsole console{nullptr, &terminal};
+    auto input_loop = std::async(std::launch::async, [&] { console.read_console(); });
+
+    const auto idle_status = input_loop.wait_for(std::chrono::milliseconds{50});
+    console.signal_session_finished();
+    const auto completion_status = input_loop.wait_for(std::chrono::seconds{1});
+
+    EXPECT_EQ(idle_status, std::future_status::timeout);
+    EXPECT_EQ(completion_status, std::future_status::ready);
+    if (completion_status != std::future_status::ready)
+        return;
+
+    input_loop.get();
+    console.exit_console();
+}
+
 TEST(WindowsConsoleSessionEvent, throwsWhenEventCreationFails)
 {
     EXPECT_THROW(multipass::WindowsConsoleSessionEvent{fail_to_create_event}, std::runtime_error);
@@ -199,17 +300,16 @@ TEST(WindowsConsoleSessionEvent, throwsWhenEventCreationFails)
 
 TEST(WindowsConsoleSessionEvent, closesEventHandleOnDestruction)
 {
-    DWORD initial_handle_count{};
-    ASSERT_TRUE(GetProcessHandleCount(GetCurrentProcess(), &initial_handle_count));
-
     {
-        multipass::WindowsConsoleSessionEvent session_event;
-        DWORD handle_count{};
-        ASSERT_TRUE(GetProcessHandleCount(GetCurrentProcess(), &handle_count));
-        EXPECT_EQ(handle_count, initial_handle_count + 1);
+        multipass::WindowsConsoleSessionEvent session_event{create_and_record_event};
+        ASSERT_NE(created_event, nullptr);
+
+        DWORD flags{};
+        ASSERT_TRUE(GetHandleInformation(created_event, &flags));
     }
 
-    DWORD final_handle_count{};
-    ASSERT_TRUE(GetProcessHandleCount(GetCurrentProcess(), &final_handle_count));
-    EXPECT_EQ(final_handle_count, initial_handle_count);
+    DWORD flags{};
+    SetLastError(ERROR_SUCCESS);
+    EXPECT_FALSE(GetHandleInformation(created_event, &flags));
+    EXPECT_EQ(GetLastError(), ERROR_INVALID_HANDLE);
 }
