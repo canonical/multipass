@@ -32,7 +32,6 @@
 
 #include <shared/base_virtual_machine.h>
 
-#include <multipass/exceptions/cloud_init_failed_exception.h>
 #include <multipass/exceptions/file_open_failed_exception.h>
 #include <multipass/exceptions/ip_unavailable_exception.h>
 #include <multipass/exceptions/snapshot_exceptions.h>
@@ -1425,17 +1424,19 @@ INSTANTIATE_TEST_SUITE_P(BaseVM,
                                 CloudInitStatus{"status: degraded done\n", 2},
                                 CloudInitStatus{"status: disabled\n", 0}));
 
-TEST_F(BaseVM, waitForCloudInitErrorThrowsWithoutWaitingForTimeout)
+TEST_F(BaseVM, waitForCloudInitErrorWarnsAndStopsWaiting)
 {
+    auto logger_scope = mpt::MockLogger::inject(mpl::Level::trace);
+    logger_scope.mock_logger->screen_logs(mpl::Level::error);
+    logger_scope.mock_logger->expect_log(mpl::Level::warning, "cloud-init finished with errors");
+
     vm.simulate_cloud_init();
     EXPECT_CALL(vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
     EXPECT_CALL(vm, ssh_exec_process("cloud-init status", _))
         .WillOnce(Return(ByMove(make_cloud_init_status_proc("status: error\n", 1))));
 
     std::chrono::milliseconds timeout(std::chrono::minutes(5));
-    MP_EXPECT_THROW_THAT(vm.wait_for_cloud_init(timeout),
-                         mp::CloudInitFailedException,
-                         mpt::match_what(HasSubstr("cloud-init failed")));
+    EXPECT_NO_THROW(vm.wait_for_cloud_init(timeout));
 }
 
 TEST_F(BaseVM, waitForCloudInitStillRunningTimesOutThrows)

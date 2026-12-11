@@ -20,7 +20,6 @@
 #include <multipass/availability_zone.h>
 #include <multipass/cloud_init_iso.h>
 #include <multipass/constants.h>
-#include <multipass/exceptions/cloud_init_failed_exception.h>
 #include <multipass/exceptions/file_open_failed_exception.h>
 #include <multipass/exceptions/ip_unavailable_exception.h>
 #include <multipass/exceptions/snapshot_exceptions.h>
@@ -453,9 +452,12 @@ void mp::BaseVirtualMachine::wait_for_cloud_init(std::chrono::milliseconds timeo
             return mpu::TimeoutAction::done;
 
         if (status == "status: error")
-            throw CloudInitFailedException{
-                "cloud-init failed to initialize the instance, see /var/log/cloud-init.log in the "
-                "instance for details"};
+        {
+            mpl::warn(vm_name,
+                      "cloud-init finished with errors, see /var/log/cloud-init.log in the "
+                      "instance for details");
+            return mpu::TimeoutAction::done;
+        }
 
         return mpu::TimeoutAction::retry;
     };
