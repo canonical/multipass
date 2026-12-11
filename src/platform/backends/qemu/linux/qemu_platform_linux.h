@@ -38,6 +38,8 @@ public:
 
     std::optional<IPAddress> get_ip_for(const std::string& hw_addr) override;
     void remove_resources_for(const std::string& name) override;
+    void release_network_lease(const VirtualMachineDescription& desc) override;
+    void reconcile_network_leases(const std::unordered_set<std::string>& active_macs) override;
     void platform_health_check() override;
     QStringList vm_platform_args(const VirtualMachineDescription& vm_desc) override;
     bool is_network_supported(const std::string& network_type) const override;
@@ -66,7 +68,6 @@ private:
     const Path network_dir;
     const Bridges bridges;
     DNSMasqServer::UPtr dnsmasq_server;
-    std::unordered_map<std::string, std::tuple<QString, std::string, QString>>
-        name_to_net_device_map;
+    std::unordered_map<std::string, QString> name_to_net_device_map;
 };
 } // namespace multipass

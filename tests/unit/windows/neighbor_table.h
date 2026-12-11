@@ -59,4 +59,37 @@ inline hyperv::IpNetTableResult make_neighbor_table(std::initializer_list<Neighb
                                              delete[] reinterpret_cast<std::byte*>(table);
                                          }}};
 }
+
+struct UnicastRow
+{
+    std::array<unsigned char, 4> address;
+    ULONG64 interface_luid;
+};
+
+inline hyperv::UnicastIpAddressTableResult make_unicast_table(
+    std::initializer_list<UnicastRow> rows)
+{
+    const auto row_count = std::max<std::size_t>(rows.size(), 1);
+    const auto size = sizeof(MIB_UNICASTIPADDRESS_TABLE) +
+                      (row_count - 1) * sizeof(MIB_UNICASTIPADDRESS_ROW);
+    auto* table = reinterpret_cast<MIB_UNICASTIPADDRESS_TABLE*>(new std::byte[size]{});
+    table->NumEntries = static_cast<ULONG>(rows.size());
+
+    std::size_t index = 0;
+    for (const auto& [address, interface_luid] : rows)
+    {
+        auto& row = table->Table[index++];
+        row.InterfaceLuid.Value = interface_luid;
+        row.Address.Ipv4.sin_family = AF_INET;
+        row.Address.Ipv4.sin_addr.S_un.S_un_b = {.s_b1 = address[0],
+                                                 .s_b2 = address[1],
+                                                 .s_b3 = address[2],
+                                                 .s_b4 = address[3]};
+    }
+
+    return {NO_ERROR,
+            hyperv::UnicastIpAddressTable{table, [](MIB_UNICASTIPADDRESS_TABLE* table) {
+                                              delete[] reinterpret_cast<std::byte*>(table);
+                                          }}};
+}
 } // namespace multipass::test

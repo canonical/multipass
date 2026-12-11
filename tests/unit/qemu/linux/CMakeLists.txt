@@ -35,16 +35,6 @@ set_target_properties(dnsmasq
 target_link_libraries(dnsmasq
         Qt6::Core)
 
-add_executable(dhcp_release
-  mock_dhcp_release.cpp)
-
-set_target_properties(dhcp_release
-  PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/mocks"
-  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin/mocks"
-  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin/mocks")
-
 add_dependencies(multipass_cpp_tests
   dnsmasq
-  dhcp_release
 )

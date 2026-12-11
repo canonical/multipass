@@ -1745,4 +1745,10 @@ TEST_F(BaseVM, addNetworkInterfaceLeavesDescriptionWhenImplThrows)
     EXPECT_THAT(vm.desc.extra_interfaces, IsEmpty());
 }
 
+TEST_F(BaseVM, defaultLeaseCleanupDoesNotLookUpGuestAddress)
+{
+    EXPECT_CALL(vm, management_ipv4()).Times(0);
+    vm.mp::BaseVirtualMachine::release_network_leases();
+}
+
 } // namespace

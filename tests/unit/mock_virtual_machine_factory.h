@@ -46,6 +46,10 @@ public:
                  VMStatusMonitor&),
                 (override));
     MOCK_METHOD(void, remove_resources_for, (const std::string&), (override));
+    MOCK_METHOD(void,
+                reconcile_network_leases,
+                (const std::unordered_set<std::string>&),
+                (override));
 
     MOCK_METHOD(void, prepare_networking, (std::vector<NetworkInterface>&), (override));
     MOCK_METHOD(VMImage, prepare_source_image, (const VMImage&), (override));

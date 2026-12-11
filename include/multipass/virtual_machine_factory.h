@@ -24,6 +24,8 @@
 #include "vm_image.h"
 
 #include <memory>
+#include <string>
+#include <unordered_set>
 
 namespace multipass
 {
@@ -57,6 +59,10 @@ public:
      * @param name The unique name assigned to the virtual machine
      */
     virtual void remove_resources_for(const std::string& name) = 0;
+
+    virtual void reconcile_network_leases(const std::unordered_set<std::string>& /*active_macs*/)
+    {
+    }
 
     virtual void prepare_networking(
         std::vector<NetworkInterface>& extra_interfaces) = 0; // note the arg may be updated

@@ -38,8 +38,10 @@ target_link_libraries(shared_win
   Advapi32
   Boost::json
   fmt::fmt-header-only
+  ip_address
   Iphlpapi
   logger
+  network
   OpenSSL::Crypto
   sftp_client
   utils)

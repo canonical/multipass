@@ -19,6 +19,7 @@
 #include "daemon_test_fixture.h"
 #include "dummy_ssh_key_provider.h"
 #include "fake_alias_config.h"
+#include "file_operations.h"
 #include "json_test_utils.h"
 #include "mock_availability_zone.h"
 #include "mock_availability_zone_manager.h"
@@ -166,6 +167,28 @@ a few more tests for `false`, since there are different portions of code dependi
     mpt::MockPermissionUtils& mock_permission_utils = *mock_permission_utils_injection.first;
     mpt::StubAvailabilityZone zone{};
 };
+
+TEST_F(Daemon, reconcilesLeasesWithValidEmptyInventory)
+{
+    auto* factory = use_a_mock_vm_factory();
+    mpt::TempDir dir;
+    config_builder.server_address = "127.0.0.1:0";
+    config_builder.data_directory = dir.path();
+    mpt::make_file_with_content(dir.path() + "/multipassd-vm-instances.json", "{}");
+    EXPECT_CALL(*factory, reconcile_network_leases(IsEmpty()));
+    mp::Daemon daemon{config_builder.build()};
+}
+
+TEST_F(Daemon, skipsLeaseReconciliationWithMalformedInventory)
+{
+    auto* factory = use_a_mock_vm_factory();
+    mpt::TempDir dir;
+    config_builder.server_address = "127.0.0.1:0";
+    config_builder.data_directory = dir.path();
+    mpt::make_file_with_content(dir.path() + "/multipassd-vm-instances.json", "{");
+    EXPECT_CALL(*factory, reconcile_network_leases(_)).Times(0);
+    mp::Daemon daemon{config_builder.build()};
+}
 
 TEST_F(Daemon, buildsConfig)
 {

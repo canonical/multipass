@@ -43,6 +43,7 @@
 #include <array>
 #include <cassert>
 #include <cctype>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -287,6 +288,27 @@ bool mp::utils::valid_mac_address(const std::string& mac)
     const auto match = regexp.match(QString::fromStdString(mac));
 
     return match.hasMatch();
+}
+
+std::optional<std::array<std::uint8_t, 6>> mp::utils::parse_mac_address(std::string mac)
+{
+    std::ranges::replace(mac, '-', ':');
+    if (!valid_mac_address(mac))
+        return std::nullopt;
+
+    std::array<std::uint8_t, 6> bytes{};
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+    {
+        unsigned int octet = 0;
+        const auto* begin = mac.data() + i * 3;
+        const auto [end, error] = std::from_chars(begin, begin + 2, octet, 16);
+        if (error != std::errc{} || end != begin + 2)
+            UNREACHABLE("from_chars");
+
+        bytes[i] = static_cast<std::uint8_t>(octet);
+    }
+
+    return bytes;
 }
 
 // Executes a given command on the given session. Returns the output of the command, with spaces and

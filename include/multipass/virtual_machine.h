@@ -112,6 +112,9 @@ public:
     virtual void resize_memory(const MemorySize& new_size) = 0;
     virtual void resize_disk(const MemorySize& new_size, UserMessages& messages) = 0;
     virtual void add_network_interface(const NetworkInterface& extra_interface) = 0;
+    virtual void release_network_leases()
+    {
+    }
     virtual std::unique_ptr<MountHandler> make_native_mount_handler(const std::string& target,
                                                                     const VMMount& mount) = 0;
     [[nodiscard]] virtual VMMountMap get_mounts() const = 0;
