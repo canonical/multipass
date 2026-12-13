@@ -18,6 +18,7 @@
 #include "client.h"
 
 #include <multipass/cli/client_common.h>
+#include <multipass/cli/return_codes.h>
 #include <multipass/console.h>
 #include <multipass/constants.h>
 #include <multipass/ssh/libssh_scope_guard.h>
@@ -44,8 +45,7 @@ int main_impl(int argc, char* argv[])
                             .cert_provider = mp::client::get_cert_provider(),
                             .term = term.get()};
     mp::Client client{config};
-    return std::visit([](auto&& value) -> int { return static_cast<int>(value); },
-                      client.run(QCoreApplication::arguments()));
+    return mp::cli_exit_code_from(client.run(QCoreApplication::arguments()));
 }
 } // namespace
 

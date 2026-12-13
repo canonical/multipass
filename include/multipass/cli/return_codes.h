@@ -55,4 +55,12 @@ inline bool operator==(ReturnCodeVariant rc1, ReturnCode rc2)
         return *rc == rc2;
     return rc2 == ReturnCode::Ok;
 }
+
+inline int cli_exit_code_from(const ReturnCodeVariant& code)
+{
+    if (const auto* return_code = std::get_if<ReturnCode>(&code))
+        return *return_code == ReturnCode::Ok ? Ok : ShellExecFail;
+
+    return std::get<VMReturnCode>(code);
+}
 } // namespace multipass

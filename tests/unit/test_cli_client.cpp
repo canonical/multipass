@@ -44,6 +44,7 @@
 #include <src/daemon/daemon_rpc.h>
 
 #include <multipass/cli/client_platform.h>
+#include <multipass/cli/return_codes.h>
 #include <multipass/constants.h>
 #include <multipass/exceptions/settings_exceptions.h>
 #include <multipass/exceptions/ssh_exception.h>
@@ -6093,3 +6094,29 @@ TEST_F(ClientAliasNameSuite, preferCannotReactivateExistingContext)
             fmt::format("{},{},{},map,{},inactive\n", alias_name, instance, command, context));
 }
 } // namespace
+
+TEST(ReturnCodeConversion, multipassFailuresReturn255)
+{
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::CommandFail), 255);
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::DaemonFail), 255);
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::TimeoutFailure), 255);
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::ShellExecFail), 255);
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::CommandLineError), 255);
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::Retry), 255);
+}
+
+TEST(ReturnCodeConversion, preservesSuccess)
+{
+    EXPECT_EQ(mp::cli_exit_code_from(mp::ReturnCode::Ok), 0);
+}
+
+TEST(ReturnCodeConversion, preservesGuestExitCodes)
+{
+    EXPECT_EQ(mp::cli_exit_code_from(
+                  mp::ReturnCodeVariant{static_cast<mp::VMReturnCode>(7)}),
+              7);
+
+    EXPECT_EQ(mp::cli_exit_code_from(
+                  mp::ReturnCodeVariant{static_cast<mp::VMReturnCode>(255)}),
+              255);
+}
