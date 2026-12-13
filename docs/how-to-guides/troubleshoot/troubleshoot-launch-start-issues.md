@@ -164,7 +164,7 @@ The host firewall may be blocking DHCP requests on the instance's bridge.
 
 On the host, allow DHCP on the bridge you checked with `tcpdump`.
 
-On Fedora and other hosts using **firewalld**, run `sudo firewall-cmd --get-active-zones`. If the bridge is in a zone dedicated to Multipass, use that firewalld zone's name below. For a shared or default zone, ask your administrator for a bridge-specific rule.
+On Fedora and other hosts using `firewalld`, run `sudo firewall-cmd --get-active-zones`. If the bridge is in a zone dedicated to Multipass, use that `firewalld` zone's name below. For a shared or default zone, ask your administrator for a bridge-specific rule.
 
 ```{code-block} text
 sudo firewall-cmd --zone=<firewall-zone> --add-service=dhcp
@@ -176,7 +176,7 @@ With **UFW**, run:
 sudo ufw allow in on <bridge> proto udp from any port 68 to any port 67
 ```
 
-Retry `multipass start <instance>`. If firewalld was blocking DHCP, rerun the `--add-service` command with `--permanent` to save the rule.
+Retry `multipass start <instance>`. If `firewalld` was blocking DHCP, rerun the `--add-service` command with `--permanent` to save the rule.
 
 #### [macOS, QEMU driver] Firewall blocks `bootp`
 
