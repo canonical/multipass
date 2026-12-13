@@ -3,22 +3,22 @@
         "aliases": "debian, trixie",
         "items": {
             "arm64": {
-                "id": "sha512:3d4655799e64ca93f51832da31101188f28e01cb14fec2164ac9a7a5f70f303b80f72e9632498dd9cb0099ad04b12c186bffe4f0cd50c5e739faa3ee85007eb0",
-                "image_location": "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-generic-arm64-20261116-2664.qcow2",
-                "size": 430637056,
-                "version": "20261116"
+                "id": "sha512:926d2b1d837b0ea2fbca66cebf07344f3510762e18f3d0a21c7688cc9992a6f099d0a4e5cd6ad28c8e0a45cc40f6849e5c9f46a61c392199ecade94a27bc92fc",
+                "image_location": "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-arm64-20261209-2687.qcow2",
+                "size": 430899200,
+                "version": "20261209"
             },
             "power64le": {
-                "id": "sha512:a2f26ac0562e0c0d1e983c6779f2436c053eb68f73c1cfd6a0b247103dc66e27dbc203eb06a9f00730500ac6e6408b97e4b05acd0cb25d15c0b063f29c763bbe",
-                "image_location": "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-generic-ppc64el-20261116-2664.qcow2",
-                "size": 396886016,
-                "version": "20261116"
+                "id": "sha512:aab858cbcd513e0d3f8caff836e28567648b5f0136e786dc188376178e240a4f7ced205d6ce4f68401dedb1bef4ed238babf1c590740936da1a48121ed27114f",
+                "image_location": "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-ppc64el-20261209-2687.qcow2",
+                "size": 399179776,
+                "version": "20261209"
             },
             "x86_64": {
-                "id": "sha512:e53a93ef33f828ceed0e7278c2cc2753bdc7d5098fbfae15bd64b6d878db350ea3744247763a1c8ecb6b4019a0f623c38caf6038ad6f9c357fb4e01493ddf1a3",
-                "image_location": "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-generic-amd64-20261116-2664.qcow2",
-                "size": 434831360,
-                "version": "20261116"
+                "id": "sha512:57c43b80ddfa1d097bbc97d4cade1b13e6804bbd292e529354a5abe492e43a4f9b215f38ec6229cd517621caa2970fba7905a3df5b7869de26faa42e5ad77795",
+                "image_location": "https://cloud.debian.org/images/cloud/trixie/20261209-2687/debian-13-generic-amd64-20261209-2687.qcow2",
+                "size": 437321728,
+                "version": "20261209"
             }
         },
         "os": "Debian",
