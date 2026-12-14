@@ -362,3 +362,19 @@ jobs:
       with:
         key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
         path: ~/.ccache
+
+  Publish-Edge:
+    needs: BuildAndTest
+    if: ${{
+      inputs.build-type == 'Release'
+      && github.repository == 'canonical/multipass'
+      && startsWith(needs.BuildAndTest.outputs.channel, 'edge/')
+      && (github.event_name == 'merge_group'
+          || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      }}
+    uses: ./.github/workflows/linux-publish.yml
+    secrets: inherit
+    with:
+      channel: ${{ needs.BuildAndTest.outputs.channel }}
+      artifact: ${{ needs.BuildAndTest.outputs.snap-file }}
+      arch: ${{ inputs.arch }}

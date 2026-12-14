@@ -69,6 +69,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
+      checks: write
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.matrix) }}
       fail-fast: ${{ github.event_name == 'merge_group' }}
@@ -80,66 +82,22 @@ jobs:
       runs-on: ${{ matrix.runs-on }}
       arch: ${{ matrix.arch || '' }}
 
-  # Publish the snap to the store if all is good, a channel was determined, and we have access to secrets.
-  Publish-Snap:
+  # Unlike temporary edge channels, beta must wait for the entire Linux matrix.
+  Publish-Beta:
     needs: BuildAndTest
     if: ${{
-      !cancelled()
-      && success()
-      && github.repository == 'canonical/multipass'
-      && needs.BuildAndTest.outputs.channel != ''
-      && (github.event_name == 'push'
-          || github.event_name == 'merge_group'
-          || github.event.pull_request.head.repo.full_name == github.repository)
+      github.repository == 'canonical/multipass'
+      && github.event_name == 'push'
+      && needs.BuildAndTest.outputs.channel == 'beta'
       }}
-
-    runs-on: ubuntu-latest
-
-    timeout-minutes: 15
-    steps:
-    # Before the download: checkout cleans the workspace.
-    - name: Check out CI actions
-      uses: actions/checkout@v7
-      with:
-        sparse-checkout: .github/actions
-
-    - name: Download the built snaps
-      uses: actions/download-artifact@v8
-      with:
-        pattern: '*.snap'
-        merge-multiple: true
-
-    - name: Install Snapcraft
-      uses: ./.github/actions/snap-install
-      with:
-        name: snapcraft
-        channel: stable
-        classic: true
-
-    - name: Publish the snaps
-      uses: ./.github/actions/retry
-      env:
-        SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
-      with:
-        label: snapcraft upload
-        signatures: store-upload,network
-        # Snaps uploaded by an earlier attempt are skipped.
-        command: |
-          uploaded="$RUNNER_TEMP/uploaded-snaps"
-          touch "$uploaded"
-          for snap in *.snap; do
-            if grep -qxF "$snap" "$uploaded"; then
-              continue
-            fi
-            snapcraft upload "$snap" --release ${{ needs.BuildAndTest.outputs.channel }}
-            echo "$snap" >> "$uploaded"
-          done
-
-    - name: Delete unused artifacts from github
-      uses: geekyeggo/delete-artifact@v6
-      with:
-        name: '*.snap'
-        failOnError: false
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    uses: ./.github/workflows/linux-publish.yml
+    secrets: inherit
+    with:
+      channel: ${{ needs.BuildAndTest.outputs.channel }}
 
   Report-Workflow-Failure:
     needs: BuildAndTest
@@ -158,33 +116,3 @@ jobs:
           Scheduled [Linux](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) workflow exited before completing.
         MATTERMOST_USERNAME: ${{ github.triggering_actor }}
         MATTERMOST_ICON_URL: https://www.flaticon.com/free-icon/github-logo_25231
-
-  Dispatch-CLI-Tests-Workflow:
-    permissions:
-      contents: read
-      actions: read
-      checks:  write
-    secrets: inherit
-    needs:
-      - BuildAndTest
-      - Publish-Snap
-    uses: ./.github/workflows/cli-tests.yml
-    with:
-      snap-channel: ${{ needs.BuildAndTest.outputs.channel }}
-
-  Dispatch-Version-Upgrade-Tests:
-    permissions:
-      contents: read
-      actions: read
-      checks:  write
-    secrets: inherit
-    needs:
-      - BuildAndTest
-      - Publish-Snap
-    uses: ./.github/workflows/version-upgrade-tests.yml
-    with:
-      # X (before): the latest released Multipass. Y (after): this branch's snap,
-      # published to its channel by Publish-Snap (which `needs` gates this on, so
-      # this only runs when a branch channel exists -- PR / merge_group / release).
-      from-snap-channel: stable
-      to-snap-channel: ${{ needs.BuildAndTest.outputs.channel }}
