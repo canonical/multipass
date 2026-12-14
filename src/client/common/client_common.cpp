@@ -18,7 +18,9 @@
 #include <multipass/cli/client_common.h>
 #include <multipass/constants.h>
 #include <multipass/exceptions/autostart_setup_exception.h>
+#include <multipass/exceptions/file_open_failed_exception.h>
 #include <multipass/exceptions/settings_exceptions.h>
+#include <multipass/file_ops.h>
 #include <multipass/format.h>
 #include <multipass/logging/log.h>
 #include <multipass/logging/standard_logger.h>
@@ -74,7 +76,19 @@ std::string message_box(const std::string& message)
 std::shared_ptr<grpc::ChannelCredentials> get_ssl_credentials(const mp::CertProvider& cert_provider)
 {
     const auto root_cert_path = MP_PLATFORM.get_root_cert_path();
-    const auto root_cert = MP_UTILS.contents_of(root_cert_path.u8string().c_str());
+    std::string root_cert;
+
+    try
+    {
+        root_cert = MP_UTILS.contents_of(root_cert_path.u8string().c_str());
+    }
+    catch (const mp::FileOpenFailedException&)
+    {
+        // a missing cert is fine, as some commands (e.g. help) don't need the daemon
+        std::error_code err;
+        if (MP_FILEOPS.status(root_cert_path, err).type() != mp::fs::file_type::not_found)
+            throw;
+    }
 
     // empty roots would make gRPC trust the default CAs; null credentials fail all calls
     if (root_cert.empty())
