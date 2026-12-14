@@ -106,6 +106,16 @@ jobs:
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
 
+    - name: Inspect Python and Homebrew
+      run: |
+        echo "Architecture: $(uname -m)"
+        echo "Homebrew: $(brew --prefix)"
+        echo "Python: $(which python3)"
+        ls -l "$(which python3)"
+        brew list --versions python@3.15 || true
+        ls -l /usr/local/bin/python3.15 2>/dev/null || true
+        ls -l /opt/homebrew/bin/python3.15 2>/dev/null || true
+
     - name: Install dependencies from brew
       run: |
         # Avoid reinstalling cmake
