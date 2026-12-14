@@ -301,6 +301,8 @@ message(STATUS "Version components: ${MULTIPASS_VERSION_MAJOR}.${MULTIPASS_VERSI
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# Multipass doesn't use C++ modules, and GCC's -fmodules-ts prevents PCH reuse.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(MSVC)
   add_definitions(-DMULTIPASS_COMPILER_MSVC)
