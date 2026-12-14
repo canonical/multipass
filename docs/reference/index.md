@@ -21,7 +21,7 @@ Multipass also comes with a user-friendly desktop application to create and mana
 
 ## Instances
 
-To find out more about the naming convention for Multipass VMs (also called instances) and the possible states they can assume, see:
+To find out more about the naming convention for Multipass VMs (also called instances), the possible states they can assume, and the details `multipass info` shows about them, see:
 
 - [Instance name format](instance-name-format)
 - [Instance states](instance-states)

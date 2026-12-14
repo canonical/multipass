@@ -43,6 +43,8 @@ Children:       --
 Comment:        Before restoring snapshot2
 ```
 
+For a description of each field in the output, see {ref}`Instance and snapshot details <reference-instance-and-snapshot-details>`.
+
 To obtain information on all the snapshots of an instance, you can specify the name of the instance and add the `--snapshots` option to the command.
 
 With no positional arguments, `multipass info` displays information on all the instances. If you add the `--snapshots` flag and no positional arguments, the command displays information on all the snapshots of all instances.
@@ -88,8 +90,6 @@ calm-squirrel:
       - 10.97.0.76
     mounts: ~
 ```
-
-For a description of each field in the output, see {ref}`Instance and snapshot details <reference-instance-and-snapshot-details>`.
 
 ---
 
