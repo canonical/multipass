@@ -20,14 +20,17 @@ For more information on the system requirements for a particular image, refer to
 (explanation-image-aliases)=
 ## Image aliases
 
-Launching an image using its name or its alias gives the same result. For example, `multipass launch 23.10` and `multipass launch mantic` will launch the same image.
+You can launch an image using its version number or an alias. For example, `multipass launch 26.04` and `multipass launch resolute` launch the same image.
 
-The aliases `lts` and `devel` are dynamic, that is, they change the image they alias from time to time, depending on the Ubuntu release.
+Some aliases, such as `lts` and `devel`, change as new Ubuntu releases become available.
 
-The available aliases are:
+Common Ubuntu image aliases include:
 - `default` - the default image on that remote
 - `lts` - the latest Long Term Support image
-- `devel` - the latest [development series](https://launchpad.net/ubuntu/devel) image (only on `daily:`)
+- `ubuntu` - the latest Long Term Support image on the default remote
+- `devel` - the latest [development series](https://launchpad.net/ubuntu/devel) image
 - `<codename>` - the code name of a [Ubuntu series](https://launchpad.net/ubuntu/+series)
 - `<c>` - the first letter of the code name
 - `<XX.YY>` - the version number of a series
+
+To see the aliases available on every remote, run `multipass images --all`.
