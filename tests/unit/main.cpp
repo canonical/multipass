@@ -19,6 +19,7 @@
 #include "mock_standard_paths.h"
 
 #include <QCoreApplication>
+#include <google/protobuf/stubs/common.h>
 
 namespace mp = multipass;
 
