@@ -69,14 +69,19 @@ void mp::MountHandler::activate(ServerVariant server, std::chrono::milliseconds 
 void mp::MountHandler::deactivate(bool force)
 {
     std::lock_guard active_lock{active_mutex};
-    if (is_active())
-    {
-        deactivate_impl(force);
-        active = false; // in case record undeployment throws
-        update_record(&GuestMountRecord::undeploy, "undeploy");
-    }
 
-    active = false; // is_active may have returned false even if active was true
+    // FIXME: This logic is a bit confusing and uses `active` and `is_active()` to mean slightly
+    // different things. We should clean this up. See
+    // <https://github.com/canonical/multipass/pull/5699/#discussion_r4861978813>.
+    const auto should_undeploy = active;
+
+    if (is_active())
+        deactivate_impl(force);
+
+    active = false; // in case record undeployment throws
+
+    if (should_undeploy)
+        update_record(&GuestMountRecord::undeploy, "undeploy");
 }
 
 void mp::MountHandler::update_record(void (GuestMountRecord::*update)(VirtualMachine&) const,
