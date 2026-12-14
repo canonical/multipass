@@ -154,9 +154,10 @@ jobs:
         git -c protocol.version=2 fetch --no-tags --prune --progress --no-recurse-submodules origin main
         echo "cache-key=$( git merge-base origin/main ${{ github.sha }} )" >> $GITHUB_OUTPUT
 
-    - name: CCache
+    - name: Restore CCache
+      id: restore-ccache
       if: ${{ steps.setup-ccache.outcome == 'success' }}
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       continue-on-error: true
       with:
         key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.build-type }}-${{ steps.setup-ccache.outputs.cache-key }}
@@ -374,6 +375,18 @@ jobs:
         path: ${{ steps.build-snap.outputs.snap-file }}
         if-no-files-found: error
         retention-days: 30
+
+    - name: Save CCache
+      uses: actions/cache/save@v6
+      if: ${{
+        github.ref == 'refs/heads/main'
+        && steps.restore-ccache.outputs.cache-primary-key != ''
+        && steps.restore-ccache.outputs.cache-hit != 'true'
+        }}
+      continue-on-error: true
+      with:
+        key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
+        path: ~/.ccache
 
   # Publish the snap to the store if all is good, a channel was determined, and we have access to secrets.
   Publish-Snap:
