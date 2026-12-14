@@ -159,6 +159,8 @@ add_executable(multipass_cpp_tests
   test_yaml_node_utils.cpp
 )
 
+target_precompile_headers(multipass_cpp_tests PRIVATE common.h)
+
 # TODO hyperv migration, remove
 if(HCS_ENABLED)
   target_sources(multipass_cpp_tests PRIVATE test_hyperv_migration_records.cpp)
