@@ -22,7 +22,7 @@ add_library(hyperv_backend STATIC
 
 target_link_libraries(hyperv_backend
   Qt6::Core
-  fmt::fmt-header-only
+  fmt::fmt
   ip_address
   logger
   process

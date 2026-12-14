@@ -19,7 +19,7 @@ add_library(client_common STATIC
 
 target_link_libraries(client_common
   cert
-  fmt::fmt-header-only
+  fmt::fmt
   platform
   rpc
   settings

@@ -30,7 +30,7 @@ add_executable(multipass_integration_tests
 target_link_libraries(multipass_integration_tests
   PRIVATE
   GTest::gmock_main
-  Qt6::Core fmt::fmt-header-only
+  Qt6::Core fmt::fmt
   libssh_wrapper
 )
 target_include_directories(multipass_integration_tests

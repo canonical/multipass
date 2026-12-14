@@ -27,7 +27,7 @@ add_library(qemu_backend STATIC
 
 target_link_libraries(qemu_backend
   daemon
-  fmt::fmt-header-only
+  fmt::fmt
   ip_address
   logger
   qemu_platform_impl

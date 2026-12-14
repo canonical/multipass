@@ -37,7 +37,7 @@ target_link_libraries(shared_win
   Qt6::Core
   Advapi32
   Boost::json
-  fmt::fmt-header-only
+  fmt::fmt
   Iphlpapi
   logger
   OpenSSL::Crypto

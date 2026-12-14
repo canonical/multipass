@@ -18,7 +18,7 @@ add_library(qemu_platform_impl
 target_include_directories(qemu_platform_impl PRIVATE ../)
 
 target_link_libraries(qemu_platform_impl
-  fmt::fmt-header-only
+  fmt::fmt
   logger
   utils
   Qt6::Core)

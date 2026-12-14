@@ -40,7 +40,7 @@ find_library(VMNET_FRAMEWORK vmnet REQUIRED)
 target_link_libraries(applevz_backend
   PUBLIC
     Qt6::Core
-    fmt::fmt-header-only
+    fmt::fmt
     logger
   PRIVATE
     daemon
