@@ -457,7 +457,7 @@ _multipass_complete()
                 fi
             ;;
             "mount")
-                if ! _multipass_has_positional_arg "--gid-map -g --uid-map -u"; then
+                if ! _multipass_has_positional_arg "--gid-map -g --uid-map -u --type -t"; then
                     if [[ ${prev} != -* ]] || [[ ${prev} == *=* ]]; then
                         _filedir -d
                         return
