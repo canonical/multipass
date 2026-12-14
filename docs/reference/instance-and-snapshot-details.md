@@ -1,7 +1,7 @@
 (reference-instance-and-snapshot-details)=
 # Instance and snapshot details
 
-Here you can find a comprehensive list of the details that [`multipass info`](reference-command-line-interface-info) provides for instances and snapshots, respectively.
+The [`multipass info`](reference-command-line-interface-info) command shows details about instances and snapshots. This page describes each field in its table output, first for instances and then for snapshots.
 
 ## Instance details
 
