@@ -1631,6 +1631,8 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
 {
     using e_state = VirtualMachine::State;
 
+    connect_rpc(daemon_rpc);
+
     const auto backend_dir = config->factory->get_backend_directory_name();
     auto inventory = load_db(
         mp::utils::backend_directory_path(config->data_directory, backend_dir),
@@ -1652,7 +1654,6 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
                                                  deleted_instances,
                                                  preparing_instances);
 
-    connect_rpc(daemon_rpc);
     std::vector<std::string> invalid_specs;
 
     try
