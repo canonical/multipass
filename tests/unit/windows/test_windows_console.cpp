@@ -115,16 +115,16 @@ public:
             state->input_wait_started = true;
         }
         state->input_wait_started_cv.notify_one();
-        state->input_wait_result =
-            session_finished_event.wait_for_input(input_handle, true, 1000);
+        state->input_wait_result = session_finished_event.wait_for_input(input_handle, true, 1000);
         state->input_loop_returned.store(true);
     }
 
     void write_console() override
     {
         std::unique_lock lock{state->mutex};
-        if (!state->input_wait_started_cv.wait_for(
-                lock, std::chrono::milliseconds{1000}, [this] { return state->input_wait_started; }))
+        if (!state->input_wait_started_cv.wait_for(lock, std::chrono::milliseconds{1000}, [this] {
+                return state->input_wait_started;
+            }))
             state->writer_timed_out.store(true);
 
         state->remote_command_finished.store(true);
@@ -188,9 +188,8 @@ TEST(SSHClientWindowsConsole, completionWakesIdleInputBeforeConsoleTeardown)
     ASSERT_NE(input_event.get(), nullptr);
 
     REPLACE(ssh_channel_is_open, [](auto...) { return 1; });
-    REPLACE(ssh_channel_is_eof, [state](auto...) {
-        return state->remote_command_finished.load() ? 1 : 0;
-    });
+    REPLACE(ssh_channel_is_eof,
+            [state](auto...) { return state->remote_command_finished.load() ? 1 : 0; });
     REPLACE(ssh_channel_get_exit_state,
             [](ssh_channel_struct*, unsigned int* exit_status, char**, int*) {
                 *exit_status = 0;
@@ -198,11 +197,10 @@ TEST(SSHClientWindowsConsole, completionWakesIdleInputBeforeConsoleTeardown)
             });
 
     const auto caller_thread = std::this_thread::get_id();
-    mp::SSHClient client{
-        std::make_unique<mp::PlainSSHSession>("a", 42, "ubuntu", key_provider),
-        [state, input_handle = input_event.get()](auto) {
-            return std::make_unique<SessionShutdownConsole>(state, input_handle);
-        }};
+    mp::SSHClient client{std::make_unique<mp::PlainSSHSession>("a", 42, "ubuntu", key_provider),
+                         [state, input_handle = input_event.get()](auto) {
+                             return std::make_unique<SessionShutdownConsole>(state, input_handle);
+                         }};
 
     EXPECT_EQ(client.exec({{"echo", "done"}}), 0);
     EXPECT_FALSE(state->writer_timed_out.load());
@@ -216,8 +214,9 @@ TEST(SSHClientWindowsConsole, completionWakesIdleInputBeforeConsoleTeardown)
 TEST(WindowsConsole, idleConsoleInputReturnsWhenSessionFinishes)
 {
     std::array<wchar_t, MAX_PATH> executable_path{};
-    const auto path_length =
-        GetModuleFileNameW(nullptr, executable_path.data(), static_cast<DWORD>(executable_path.size()));
+    const auto path_length = GetModuleFileNameW(nullptr,
+                                                executable_path.data(),
+                                                static_cast<DWORD>(executable_path.size()));
     ASSERT_GT(path_length, 0);
     ASSERT_LT(path_length, executable_path.size());
 
@@ -270,10 +269,12 @@ TEST(WindowsConsole, DISABLED_nativeConsoleInputReturnsWhenSessionFinishes)
     ASSERT_TRUE(GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &input_mode));
 
     auto [mock_libssh, libssh_guard] = mpt::MockLibssh::inject();
-    ON_CALL(*mock_libssh, ssh_channel_get_session)
-        .WillByDefault([](auto...) { return static_cast<ssh_session>(nullptr); });
-    ON_CALL(*mock_libssh, ssh_get_fd)
-        .WillByDefault([](auto...) { return static_cast<socket_t>(-1); });
+    ON_CALL(*mock_libssh, ssh_channel_get_session).WillByDefault([](auto...) {
+        return static_cast<ssh_session>(nullptr);
+    });
+    ON_CALL(*mock_libssh, ssh_get_fd).WillByDefault([](auto...) {
+        return static_cast<socket_t>(-1);
+    });
     ON_CALL(*mock_libssh, ssh_channel_write).WillByDefault([](auto...) { return SSH_OK; });
 
     NonInteractiveWindowsTerminal terminal;
