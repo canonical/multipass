@@ -13,7 +13,7 @@ multipass transfer local_file.txt good-prawn:.
 >
 ```
 
-Conversely, to copy a file `instance_file.txt` from the default home folder of the `ample-pigeon` instance to the current working folder, use the command:
+Conversely, to copy a file `remote_file.txt` from the default home folder of the `ample-pigeon` instance to the current working folder, use the command:
 
 ```{terminal}
 :prompt: ">"
@@ -26,6 +26,26 @@ multipass transfer ample-pigeon:remote_file.txt .
 ## Standard input and output
 
 The source file can be the host standard input, in which case the stream will be written on the destination file on the instance. In the same way, the destination can be the standard output of the host and the source a file on the instance. In both cases, the standard input and output are specified with `-`.
+
+For example, to write text from the host to a file on the instance:
+
+```{terminal}
+:prompt: ">"
+
+echo "Hello, world!" | multipass transfer - ample-pigeon:remote_file.txt
+
+>
+```
+
+To print the contents of a file from an instance to the host terminal:
+
+```{terminal}
+:prompt: ">"
+
+multipass transfer ample-pigeon:remote_file.txt -
+
+Hello, world!
+```
 
 ## Parent directories
 
