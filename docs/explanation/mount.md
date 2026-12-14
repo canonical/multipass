@@ -52,7 +52,7 @@ If Multipass is installed via snap package, [snap confinement](https://snapcraft
 ````
 
 ````{tab-item} macOS
-Mounts run as `root` and allow write access to host files. Share only the directories the instance needs. macOS privacy controls can still prevent the Multipass daemon (`multipassd`) from reading protected folders such as Desktop, Documents and Downloads.
+Mounts run as `root` and allow write access to host files. You should only share the directories the instance needs. However, macOS privacy controls can still prevent the Multipass daemon (`multipassd`) from reading protected folders such as Desktop, Documents and Downloads.
 
 If those folders appear empty in the instance, return `Permission denied`, or fail to mount with a `not readable` error, share a dedicated directory outside them instead, such as `~/MultipassShare`. Copy only the files you need into it.
 
