@@ -15,7 +15,6 @@ concurrency:
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
-  HOMEBREW_NO_INSTALL_UPGRADE: 1
   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
   FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
@@ -118,9 +117,28 @@ jobs:
 
     - name: Install dependencies from brew
       run: |
+        # On Intel runners, the last version of python is installed through
+        # Python.org installer, not through Homebrew.
+        # When installing Python through Homebrew, directly or through a dependency,
+        # it will fail because the system already has links for it, pointing to the
+        # Python.org installation.
+        # The following commands will allow Homebrew to install its own version of
+        # Python (if not already installed through Homebrew), and to replace any
+        # existing links.
+        # This will fix the installation of packages depending on Python.
+        if ! brew install python 2>&1; then
+          if brew list --versions python &>/dev/null; then
+            echo "Python installed but not linked. Force-linking..."
+            brew link --overwrite python
+          else
+            echo "Python could not be installed"
+            exit 1
+          fi
+        fi
+
         # Avoid reinstalling cmake
         brew list cmake > /dev/null || brew install cmake
-
+  
         brew install \
           coreutils \
           dylibbundler \
@@ -132,7 +150,6 @@ jobs:
           ninja \
           pixman \
           pkg-config \
-          python \
           wget
 
         # vcpkg-libb2: libb2 currently requires the following programs:
