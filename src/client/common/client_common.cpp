@@ -71,15 +71,22 @@ std::string message_box(const std::string& message)
     return '\n' + divider + '\n' + message + '\n' + divider + '\n';
 }
 
-grpc::SslCredentialsOptions get_ssl_credentials_opts_from(const mp::CertProvider& cert_provider)
+std::shared_ptr<grpc::ChannelCredentials> get_ssl_credentials(const mp::CertProvider& cert_provider)
 {
+    const auto root_cert_path = MP_PLATFORM.get_root_cert_path();
+    const auto root_cert = MP_UTILS.contents_of(root_cert_path.u8string().c_str());
+
+    // empty roots would make gRPC trust the default CAs; null credentials fail all calls
+    if (root_cert.empty())
+        return nullptr;
+
     auto opts = grpc::SslCredentialsOptions();
 
-    opts.pem_root_certs = MP_UTILS.contents_of(MP_PLATFORM.get_root_cert_path().u8string().c_str());
+    opts.pem_root_certs = root_cert;
     opts.pem_cert_chain = cert_provider.PEM_certificate();
     opts.pem_private_key = cert_provider.PEM_signing_key();
 
-    return opts;
+    return grpc::SslCredentials(opts);
 }
 
 } // namespace
@@ -150,10 +157,9 @@ std::shared_ptr<grpc::Channel> mp::client::make_channel(const std::string& serve
 {
     grpc::ChannelArguments channel_args;
     channel_args.SetString(GRPC_ARG_DEFAULT_AUTHORITY, "localhost");
-    return grpc::CreateCustomChannel(
-        server_address,
-        grpc::SslCredentials(get_ssl_credentials_opts_from(cert_provider)),
-        channel_args);
+    return grpc::CreateCustomChannel(server_address,
+                                     get_ssl_credentials(cert_provider),
+                                     channel_args);
 }
 
 std::string mp::client::get_server_address()

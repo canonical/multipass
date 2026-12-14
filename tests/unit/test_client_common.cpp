@@ -34,6 +34,8 @@
 
 #include <grpcpp/support/status.h>
 
+#include <chrono>
+
 namespace mp = multipass;
 namespace mpt = multipass::test;
 
@@ -72,6 +74,20 @@ struct TestClientCommon : public mpt::DaemonTestFixture
         config_builder.cert_provider = std::move(mock_cert_provider);
 
         return mpt::MockDaemon(config_builder.build());
+    }
+
+    // null credentials make every call fail with INVALID_ARGUMENT
+    void expect_channel_without_credentials()
+    {
+        const auto channel = mp::client::make_channel(server_address, *mock_cert_provider);
+        ASSERT_TRUE(channel);
+
+        grpc::ClientContext context;
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{5});
+        const auto stub = mp::Rpc::NewStub(channel);
+
+        EXPECT_EQ(stub->version(&context)->Finish().error_code(),
+                  grpc::StatusCode::INVALID_ARGUMENT);
     }
 
     std::unique_ptr<NiceMock<mpt::MockCertProvider>> mock_cert_provider{
@@ -119,6 +135,13 @@ TEST_F(TestClientCommon, noValidCertsCreatesNewCommonCert)
     EXPECT_TRUE(mp::client::make_channel(server_address, *mp::client::get_cert_provider()));
     EXPECT_TRUE(QFile::exists(common_cert_dir + "/" + mp::client_cert_file));
     EXPECT_TRUE(QFile::exists(common_cert_dir + "/" + mp::client_key_file));
+}
+
+TEST_F(TestClientCommon, emptyRootCertFailsCallsWithoutConnecting)
+{
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(""));
+
+    expect_channel_without_credentials();
 }
 
 TEST(TestClientHandleUserPassword, defaultHasNoPassword)
