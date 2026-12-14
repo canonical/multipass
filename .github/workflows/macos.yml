@@ -15,6 +15,7 @@ concurrency:
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_UPGRADE: 1
   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
   FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
@@ -126,19 +127,12 @@ jobs:
         # Python (if not already installed through Homebrew), and to replace any
         # existing links.
         # This will fix the installation of packages depending on Python.
-        if ! brew install python 2>&1; then
-          if brew list --versions python &>/dev/null; then
-            echo "Python installed but not linked. Force-linking..."
-            brew link --overwrite python
-          else
-            echo "Python could not be installed"
-            exit 1
-          fi
-        fi
+        brew install --skip-link python
+        brew link --overwrite python
 
         # Avoid reinstalling cmake
         brew list cmake > /dev/null || brew install cmake
-  
+
         brew install \
           coreutils \
           dylibbundler \
