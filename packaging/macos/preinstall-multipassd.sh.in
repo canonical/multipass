@@ -14,7 +14,8 @@ min_required=@CMAKE_OSX_DEPLOYMENT_TARGET@
 if [ "$arch" = "arm64" ]; then
   arch_name="Apple Silicon (ARM64)"
 else
-  arch_name="Intel (x86_64)"
+  echo "Intel (x86_64) architecture is no longer supported."
+  exit 1
 fi
 
 # TODO: Create an installer plugin to generate a user-friendly dialog if

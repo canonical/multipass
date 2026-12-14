@@ -41,9 +41,6 @@ jobs:
           matrix.include.push({
             "name": "macOS 26 (Apple Silicon)",
             "runs-on": "macos-26",
-          },{
-            "name": "macOS 26 Sequoia (Intel Silicon)",
-            "runs-on": "macos-26-intel",
           })
 
           core.setOutput('matrix', JSON.stringify(matrix));
@@ -63,10 +60,8 @@ jobs:
 
     outputs:
       build-label: ${{ steps.build-params.outputs.label }}
-      # Use artifacts from macos-26 and macos-26-intel in official package
-      mac-x86-package-artifact-name: ${{ steps.publish-data.outputs.macos-26-intel-package-artifact-name }}
+      # Use artifacts from macos-26 in official package
       mac-arm-package-artifact-name: ${{ steps.publish-data.outputs.macos-26-package-artifact-name }}
-      mac-x86-package-file-name: ${{ steps.publish-data.outputs.macos-26-intel-package-file-name }}
       mac-arm-package-file-name: ${{ steps.publish-data.outputs.macos-26-package-file-name }}
 
     name: Build and Test (${{ matrix.name }})
@@ -360,7 +355,7 @@ jobs:
         path: ${{ env.SCCACHE_DIR }}
         key: "sccache-${{ matrix.runs-on }}-${{ steps.cache-key.outputs.cache-key }}"
 
-  CombineMacOSPackage:
+  PrepareMacOSPackage:
     # Want to run even if one of the builds above failed
     if: ${{ !cancelled() && always() }}
 
@@ -373,8 +368,8 @@ jobs:
 
     outputs:
       build-label: ${{ needs.BuildAndTest.outputs.build-label }}
-      macos-package-artifact-name: ${{ steps.combine-package.outputs.name }}
-      macos-package-file-name: ${{ steps.combine-package.outputs.name }}
+      macos-package-artifact-name: ${{ steps.sign-package.outputs.name }}
+      macos-package-file-name: ${{ steps.sign-package.outputs.name }}
 
     steps:
     - name: Check out code
@@ -386,51 +381,38 @@ jobs:
         mkdir -p ~/.pip
         echo -e "[install]\nbreak-system-packages = true" > ~/.pip/pip.conf
 
-    - name: Retrieve the macOS x86 package
-      id: retrieve-x86
-      uses: actions/download-artifact@v8
-      with:
-        name: ${{ needs.BuildAndTest.outputs.mac-x86-package-artifact-name }}
-
     - name: Retrieve the macOS ARM package
       id: retrieve-arm
       uses: actions/download-artifact@v8
       with:
         name: ${{ needs.BuildAndTest.outputs.mac-arm-package-artifact-name }}
 
-    - name: Combine the macOS package
-      id: combine-package
-      if: ${{ steps.retrieve-x86.outputs.download-path && steps.retrieve-arm.outputs.download-path }}
+    - name: Sign the macOS ARM package
+      id: sign-package
+      if: ${{ steps.retrieve-arm.outputs.download-path }}
       run: |
-        brew install python
         brew install coreutils
-        python3 -m pip install --user --upgrade lxml
 
-        PKG=${{ needs.BuildAndTest.outputs.mac-x86-package-file-name }}
-        PKG=${PKG/.x86_64/}
-        packaging/macos/merge_pkgs.py \
-          ${{ needs.BuildAndTest.outputs.mac-x86-package-file-name }} \
-          ${{ needs.BuildAndTest.outputs.mac-arm-package-file-name }} \
-          ${PKG}
+        PKG=${{ needs.BuildAndTest.outputs.mac-arm-package-file-name }}
 
         packaging/macos/sign-and-notarize.sh \
           --app-signer - \
-          ${PKG}
+          "${PKG}"
 
         echo "name=${PKG}" >> $GITHUB_OUTPUT
         echo "path=$( greadlink -f ${PKG} )" >> $GITHUB_OUTPUT
 
-    - name: Upload combined macOS package
-      if: ${{ steps.combine-package.outputs.path }}
+    - name: Upload signed macOS package
+      if: ${{ steps.sign-package.outputs.path }}
       uses: actions/upload-artifact@v7
       with:
-        name: ${{ steps.combine-package.outputs.name }}
-        path: ${{ steps.combine-package.outputs.path }}
+        name: ${{ steps.sign-package.outputs.name }}
+        path: ${{ steps.sign-package.outputs.path }}
         if-no-files-found: error
         retention-days: 7
 
   PublishMacOSPackage:
-    needs: CombineMacOSPackage
+    needs: PrepareMacOSPackage
     if: ${{ !cancelled() && success() }}
 
     permissions:
@@ -443,10 +425,10 @@ jobs:
       macos-pkg-url: ${{ steps.s3-upload.outputs.url }}
 
     steps:
-    - name: Retrieve the combined macOS package
+    - name: Retrieve the signed macOS package
       uses: actions/download-artifact@v8
       with:
-        name: ${{ needs.CombineMacOSPackage.outputs.macos-package-artifact-name }}
+        name: ${{ needs.PrepareMacOSPackage.outputs.macos-package-artifact-name }}
         path: package
 
     - name: Publish combined macOS package on S3
@@ -454,9 +436,9 @@ jobs:
       id: s3-upload
       uses: canonical/actions/s3-upload@release
       with:
-        path: package/${{ needs.CombineMacOSPackage.outputs.macos-package-file-name }}
+        path: package/${{ needs.PrepareMacOSPackage.outputs.macos-package-file-name }}
         bucket: ${{ env.S3_BUCKET }}
-        prefix: ${{ needs.CombineMacOSPackage.outputs.build-label }}
+        prefix: ${{ needs.PrepareMacOSPackage.outputs.build-label }}
         public: true
         storage-class: ONEZONE_IA
       timeout-minutes: 5
@@ -474,7 +456,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PACKAGE_URL: ${{ steps.s3-upload.outputs.url }}
-        PACKAGE_NAME: ${{ needs.CombineMacOSPackage.outputs.macos-package-file-name }}
+        PACKAGE_NAME: ${{ needs.PrepareMacOSPackage.outputs.macos-package-file-name }}
       run: |
         gh api \
           --method POST \
@@ -501,7 +483,7 @@ jobs:
   DeleteSeparateMacPackages:
     if: ${{ !cancelled() && success() && needs.PublishMacOSPackage.result == 'success' }}
 
-    needs: [BuildAndTest, CombineMacOSPackage, PublishMacOSPackage]
+    needs: [BuildAndTest, PrepareMacOSPackage, PublishMacOSPackage]
 
     runs-on: ubuntu-slim
 
@@ -510,12 +492,11 @@ jobs:
       uses: geekyeggo/delete-artifact@v6
       with:
         name: |
-          ${{ needs.BuildAndTest.outputs.mac-x86-package-artifact-name }}
           ${{ needs.BuildAndTest.outputs.mac-arm-package-artifact-name }}
         failOnError: false
 
   Report-Workflow-Failure:
-    needs: [BuildAndTest, CombineMacOSPackage, PublishMacOSPackage]
+    needs: [BuildAndTest, PrepareMacOSPackage, PublishMacOSPackage]
     if: ${{ !cancelled() && !success() && github.event_name == 'schedule' }}
 
     runs-on: ubuntu-slim

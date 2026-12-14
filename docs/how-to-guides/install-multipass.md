@@ -31,7 +31,7 @@ Multipass for Linux is published as a [snap package](https://snapcraft.io/docs/)
 ````{tab-item} macOS
 :sync: macOS
 
-The default backend on macOS is `qemu`, wrapping Apple's Hypervisor framework. You can use any Mac (M-series or Intel based) with **macOS 14 Sonoma or later** installed.
+The default backend on macOS is `qemu`, wrapping Apple's Hypervisor framework. You can use any Mac from the M-series with **macOS 14 Sonoma or later** installed.
 
 ````
 
