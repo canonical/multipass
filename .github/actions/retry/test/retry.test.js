@@ -243,7 +243,7 @@ test('signature sets', async (t) => {
             const patterns = retry.loadPatterns([ set ]);
             for (const line of lines)
             {
-                assert.notEqual(retry.findMatchInLines([ line ], patterns), undefined, line);
+                assert.notEqual(retry.findMatchInLine(line, patterns), undefined, line);
             }
         });
     }
@@ -252,7 +252,7 @@ test('signature sets', async (t) => {
         const patterns = retry.loadPatterns(sets);
         for (const line of GENUINE_FAILURE_LINES)
         {
-            assert.equal(retry.findMatchInLines([ line ], patterns), undefined, line);
+            assert.equal(retry.findMatchInLine(line, patterns), undefined, line);
         }
     });
 

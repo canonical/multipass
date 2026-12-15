@@ -84,17 +84,14 @@ function loadPatterns(sets, dir = SIGNATURES_DIR)
     return patterns;
 }
 
-function findMatchInLines(lines, patterns)
+function findMatchInLine(line, patterns)
 {
-    for (const line of lines)
+    for (const pattern of patterns)
     {
-        for (const pattern of patterns)
+        const match = pattern.exec(line);
+        if (match)
         {
-            const match = pattern.exec(line);
-            if (match)
-            {
-                return match[0];
-            }
+            return match[0];
         }
     }
     return undefined;
@@ -110,7 +107,7 @@ async function findMatchInFile(file, patterns)
     {
         for await (const line of lines)
         {
-            const match = findMatchInLines([ line ], patterns);
+            const match = findMatchInLine(line, patterns);
             if (match !== undefined)
             {
                 return match;
@@ -390,7 +387,7 @@ module.exports = {
     UsageError,
     parseInputs,
     loadPatterns,
-    findMatchInLines,
+    findMatchInLine,
     findMatchInFile,
     backoffDelay,
     escapeAnnotation,
