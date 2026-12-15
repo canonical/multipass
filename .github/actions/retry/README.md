@@ -25,6 +25,7 @@ step.
 | `command` | (required) | Command to run: bash on Linux and macOS, pwsh on Windows. |
 | `label` | job id | Name shown in retry annotations. |
 | `max-attempts` | `3` | Maximum attempts, including the first one. |
+| `allow-retry-for-scheduled-runs` | `false` | Apply the usual retry policy to scheduled runs. |
 | `backoff` | `30,60` | Base seconds to wait before each retry (±25% jitter); the last value repeats. |
 | `signatures` | empty | Comma-separated signature sets. Empty retries on any failure. |
 | `working-directory` | empty | Directory to run the command in. |
@@ -46,8 +47,9 @@ step.
 - **Visibility**: each retry emits a `CI retry` warning annotation and a line in
   the step summary, naming the attempt and the matched signature. On failure,
   the log says whether attempts ran out or no retry signature matched.
-- **Scheduled runs** (`schedule` event) never retry, so nightly CI keeps
-  surfacing infrastructure flakiness.
+- **Scheduled runs** (`schedule` event) make one attempt by default so nightly
+  CI exposes infrastructure failures. Set `allow-retry-for-scheduled-runs: true`
+  on a step to use its configured attempts, signatures and backoff instead.
 
 ## Choosing a policy
 

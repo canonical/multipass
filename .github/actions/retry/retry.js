@@ -33,8 +33,13 @@ function parseInputs(env)
     {
         throw new UsageError(`invalid max-attempts: ${maxAttemptsText}`);
     }
-    // Scheduled runs keep surfacing infrastructure flakiness instead of hiding it.
-    if (env.GITHUB_EVENT_NAME === 'schedule')
+
+    const allowScheduled = input(env, 'allow-retry-for-scheduled-runs').toLowerCase() || 'false';
+    if (allowScheduled !== 'true' && allowScheduled !== 'false')
+    {
+        throw new UsageError(`invalid allow-retry-for-scheduled-runs: ${allowScheduled}`);
+    }
+    if (env.GITHUB_EVENT_NAME === 'schedule' && allowScheduled !== 'true')
     {
         maxAttempts = 1;
     }

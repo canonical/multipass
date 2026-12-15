@@ -45,7 +45,7 @@ test('parseInputs', async (t) => {
         assert.deepEqual(options.signatures, [ 'network', 'snapd-race' ]);
     });
 
-    await t.test('never retries scheduled runs', () => {
+    await t.test('limits scheduled runs to one attempt by default', () => {
         const options = retry.parseInputs({
             INPUT_COMMAND : 'true',
             'INPUT_MAX-ATTEMPTS' : '5',
@@ -56,6 +56,10 @@ test('parseInputs', async (t) => {
 
     await t.test('rejects invalid values', () => {
         assert.throws(() => retry.parseInputs({}), retry.UsageError);
+        assert.throws(() => retry.parseInputs({
+            INPUT_COMMAND : 'true',
+            'INPUT_ALLOW-RETRY-FOR-SCHEDULED-RUNS' : 'yes',
+        }), retry.UsageError);
         for (const value of ['0', '-1', '1.5', 'x'])
         {
             assert.throws(
@@ -361,10 +365,25 @@ test('action', async (t) => {
         assert.match(result.output, /attempt 3\/3 failed .*attempts exhausted/);
     });
 
-    await t.test('runs once on scheduled runs', (t) => {
-        const result = runAction(t, {command : 'exit 4'}, {GITHUB_EVENT_NAME : 'schedule'});
+    await t.test('runs once when scheduled retries are disabled', (t) => {
+        const result = runAction(t, {
+            command : 'exit 4',
+            'allow-retry-for-scheduled-runs' : 'false',
+        }, {GITHUB_EVENT_NAME : 'schedule'});
         assert.equal(result.status, 4);
         assert.equal(result.warnings, 0);
+    });
+
+    await t.test('uses the configured retry policy when scheduled retries are enabled', (t) => {
+        const result = runAction(t, {
+            command : 'echo "Connection aborted."; exit 4',
+            'allow-retry-for-scheduled-runs' : 'true',
+            'max-attempts' : '2',
+            signatures : 'network',
+        }, {GITHUB_EVENT_NAME : 'schedule'});
+        assert.equal(result.status, 4);
+        assert.equal(result.warnings, 1);
+        assert.match(result.output, /attempt 2\/2 failed .*attempts exhausted/);
     });
 
     await t.test('runs in the working directory', (t) => {
