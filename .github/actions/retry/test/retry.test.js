@@ -59,7 +59,8 @@ test('parseInputs', async (t) => {
         assert.throws(() => retry.parseInputs({
             INPUT_COMMAND : 'true',
             'INPUT_ALLOW-RETRY-FOR-SCHEDULED-RUNS' : 'yes',
-        }), retry.UsageError);
+        }),
+                      retry.UsageError);
         for (const value of ['0', '-1', '1.5', 'x'])
         {
             assert.throws(
@@ -151,7 +152,8 @@ test('retryLoop', async (t) => {
         const {calls, options} = harness({codes : [ 1, 1, 7 ]});
         assert.equal(await retry.retryLoop({...options, matchRequired : false}), 7);
         assert.equal(calls.runs, 3);
-        assert.equal(calls.reports.at(-1), 'step: attempt 3/3 failed (exit code 7); attempts exhausted');
+        assert.equal(calls.reports.at(-1),
+                     'step: attempt 3/3 failed (exit code 7); attempts exhausted');
     });
 
     await t.test('does not retry an unmatched failure', async () => {
@@ -366,21 +368,25 @@ test('action', async (t) => {
     });
 
     await t.test('runs once when scheduled retries are disabled', (t) => {
-        const result = runAction(t, {
-            command : 'exit 4',
-            'allow-retry-for-scheduled-runs' : 'false',
-        }, {GITHUB_EVENT_NAME : 'schedule'});
+        const result = runAction(t,
+                                 {
+                                     command : 'exit 4',
+                                     'allow-retry-for-scheduled-runs' : 'false',
+                                 },
+                                 {GITHUB_EVENT_NAME : 'schedule'});
         assert.equal(result.status, 4);
         assert.equal(result.warnings, 0);
     });
 
     await t.test('uses the configured retry policy when scheduled retries are enabled', (t) => {
-        const result = runAction(t, {
-            command : 'echo "Connection aborted."; exit 4',
-            'allow-retry-for-scheduled-runs' : 'true',
-            'max-attempts' : '2',
-            signatures : 'network',
-        }, {GITHUB_EVENT_NAME : 'schedule'});
+        const result = runAction(t,
+                                 {
+                                     command : 'echo "Connection aborted."; exit 4',
+                                     'allow-retry-for-scheduled-runs' : 'true',
+                                     'max-attempts' : '2',
+                                     signatures : 'network',
+                                 },
+                                 {GITHUB_EVENT_NAME : 'schedule'});
         assert.equal(result.status, 4);
         assert.equal(result.warnings, 1);
         assert.match(result.output, /attempt 2\/2 failed .*attempts exhausted/);
