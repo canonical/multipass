@@ -90,13 +90,6 @@ jobs:
       id: build-params
       uses: ./.github/actions/build-params
 
-    - name: Set preferred tar
-      id: preferred-tar
-      run: |
-        # Prefer the runner's GNU tar over system tar
-        # Needed for cache: https://github.com/actions/cache?tab=readme-ov-file#pre-requisites
-        echo "$( brew --prefix gnu-tar )/libexec/gnubin" >> ${GITHUB_PATH}
-
       # TODO: find a friendlier approach for installing pip packages on GitHub runners
     - name: Force pip to allow break-system-packages via pip.conf
       run: |
