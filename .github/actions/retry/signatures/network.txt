@@ -7,8 +7,14 @@
 Network is unreachable
 connection timed out
 connection reset by peer
+Connection aborted\.
+RemoteDisconnected\(
 Could not connect to
+Failed to connect to \S+ port \d+
 Connection failed \[IP:
+tls handshake eof
+timeout awaiting response headers
+502\s+Bad Gateway
 context deadline exceeded
 Client\.Timeout exceeded
 A network related operation failed in a context of no network access
@@ -22,7 +28,10 @@ Cannot install all requested build packages
 # Snap Store
 unable to contact snap store
 unexpected HTTP status code 5[0-9][0-9]
+unexpected HTTP status code 408\b
+download too slow:
 Error installing snap '
 
 # vcpkg
 Bootstrapping vcpkg failed
+curl operation failed with error code 35\b

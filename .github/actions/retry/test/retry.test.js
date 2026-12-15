@@ -147,13 +147,16 @@ test('retryLoop', async (t) => {
         const {calls, options} = harness({codes : [ 1, 1, 7 ]});
         assert.equal(await retry.retryLoop({...options, matchRequired : false}), 7);
         assert.equal(calls.runs, 3);
+        assert.equal(calls.reports.at(-1), 'step: attempt 3/3 failed (exit code 7); attempts exhausted');
     });
 
     await t.test('does not retry an unmatched failure', async () => {
         const {calls, options} = harness({codes : [ 5 ], match : undefined});
         assert.equal(await retry.retryLoop({...options, matchRequired : true}), 5);
         assert.equal(calls.runs, 1);
-        assert.deepEqual(calls.reports, []);
+        assert.deepEqual(calls.reports, [
+            'step: attempt 1/3 failed (exit code 5); no retry signature matched',
+        ]);
     });
 
     await t.test('retries a matched failure and reports the match', async () => {
@@ -168,6 +171,14 @@ test('retryLoop', async (t) => {
 // Lines copied from failed CI runs. Each must be recognised by its set.
 const INFRASTRUCTURE_LINES = {
     network : [
+        "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
+        ':: error: curl operation failed with error code 35 (SSL connect error).',
+        'could not be fetched: 502  Bad Gateway [IP: 91.189.91.102 80]',
+        "fatal: unable to access 'https://github.com/canonical/xterm.dart/': Failed to connect to github.com port 443 after 158 ms: Couldn't connect to server",
+        'cause: tls handshake eof',
+        'net/http: timeout awaiting response headers',
+        '- Download snap "snapcraft" (19670) from channel "stable" (download too slow: 0.00 bytes/sec)',
+        'cannot fetch assertion: got unexpected HTTP status code 408 via GET',
         "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Could not connect to archive.ubuntu.com:80 (2620:2d:4000:1::102). - connect (101: Network is unreachable)",
         'E: Failed to fetch http://security.ubuntu.com/ubuntu/dists/noble-security/InRelease  Connection failed [IP: 91.189.91.81 80]',
         "E: Failed to fetch http://ports.ubuntu.com/ubuntu-ports/dists/noble-security/main/i18n/Translation-en.xz  File has unexpected size (248684 != 249064). Mirror sync in progress? [IP: 104.18.0.1 80]",
@@ -187,7 +198,10 @@ const INFRASTRUCTURE_LINES = {
         'Failed to wait for snap refreshes',
         'subprocess.TimeoutExpired: Command timed out',
     ],
-    'store-upload' : [ '  - binary_sha3_384: Error checking upload uniqueness.' ],
+    'store-upload' : [
+        '  - binary_sha3_384: Error checking upload uniqueness.',
+        'Issue encountered while processing your request: [500] Internal Server Error.',
+    ],
     'file-lock' :
         [ 'The process cannot access the file because it is being used by another process.' ],
 };
@@ -198,6 +212,10 @@ const GENUINE_FAILURE_LINES = [
     "error: use of undeclared identifier 'cached_state'",
     ':: gmake: *** [Makefile:156: all] Error 2',
     'Failed to run snapcraft in instance',
+    ':: error: curl operation failed with response code 403.',
+    '::   Download failed, halting portfile.',
+    'Could not symlink bin/idle3.15',
+    'Failed to update packages.',
     'ninja: build stopped: subcommand failed.',
     ':: CMake Error: CMAKE_C_COMPILER not set, after EnableLanguage',
     '1 - multipass_gui_tests (Failed)',
@@ -326,6 +344,7 @@ test('action', async (t) => {
         });
         assert.equal(result.status, 7);
         assert.equal(result.warnings, 0);
+        assert.match(result.output, /no retry signature matched/);
     });
 
     await t.test('retries when stderr matches a signature', (t) => {
@@ -339,6 +358,7 @@ test('action', async (t) => {
         assert.equal(result.status, 5);
         assert.equal(result.warnings, 2);
         assert.match(result.output, /matched "Could not connect to"/);
+        assert.match(result.output, /attempt 3\/3 failed .*attempts exhausted/);
     });
 
     await t.test('runs once on scheduled runs', (t) => {

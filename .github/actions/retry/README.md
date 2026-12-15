@@ -44,7 +44,8 @@ step.
 - **Cancellation**: when the job is cancelled, the action signals the whole
   command process group and stops without retrying.
 - **Visibility**: each retry emits a `CI retry` warning annotation and a line in
-  the step summary, naming the attempt and the matched signature.
+  the step summary, naming the attempt and the matched signature. On failure,
+  the log says whether attempts ran out or no retry signature matched.
 - **Scheduled runs** (`schedule` event) never retry, so nightly CI keeps
   surfacing infrastructure flakiness.
 

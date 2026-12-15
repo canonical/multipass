@@ -216,23 +216,29 @@ async function retryLoop({
     for (let attempt = 1;; attempt++)
     {
         const rc = await run(attempt);
-        if (rc === 0 || attempt >= maxAttempts)
+        if (rc === 0)
         {
             return rc;
         }
+        const failure = `${label}: attempt ${attempt}/${maxAttempts} failed`;
         let reason = `exit code ${rc}`;
+        if (attempt >= maxAttempts)
+        {
+            report(`${failure} (${reason}); attempts exhausted`);
+            return rc;
+        }
         if (matchRequired)
         {
             const match = await findMatch();
             if (match === undefined)
             {
+                report(`${failure} (${reason}); no retry signature matched`);
                 return rc;
             }
             reason += `, matched "${match}"`;
         }
         const delay = backoffDelay(backoff, attempt, random);
-        report(`${label}: attempt ${attempt}/${maxAttempts} failed (${reason}); retrying in ${
-            delay}s`);
+        report(`${failure} (${reason}); retrying in ${delay}s`, true);
         await sleep(delay);
     }
 }
@@ -346,7 +352,12 @@ async function main(env = process.env, io = {
                     throw Object.assign(new Error('cancelled'), {rc : cancelled});
                 }
             }),
-            report : (message) => {
+            report : (message, retrying) => {
+                if (!retrying)
+                {
+                    io.stdout.write(`CI retry: ${message}\n`);
+                    return;
+                }
                 io.stdout.write(`::warning title=CI retry::${escapeAnnotation(message)}\n`);
                 if (env.GITHUB_STEP_SUMMARY)
                 {
