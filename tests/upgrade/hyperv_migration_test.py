@@ -59,10 +59,13 @@ EXTERNAL_SWITCH = "mpupg-hcs-external"
 EXTERNAL_MAC = "52:54:00:4d:50:12"
 DEFAULT_SWITCH_HOST_VNIC = "vEthernet (Default Switch)"
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "win32" or getattr(cfg, "driver", None) != "hyperv",
-    reason="Hyper-V migration verification requires Windows and the hyperv driver",
-)
+pytestmark = [
+    pytest.mark.scenario(STOPPED_VM),
+    pytest.mark.skipif(
+        sys.platform != "win32" or getattr(cfg, "driver", None) != "hyperv",
+        reason="Hyper-V migration verification requires Windows and the hyperv driver",
+    ),
+]
 
 
 def seeded_vm(name):
@@ -417,8 +420,7 @@ def assert_stopped_guest(source):
 
 @pytest.mark.seed
 @pytest.mark.snapshot
-@pytest.mark.scenario(STOPPED_VM)
-def test_hyperv_migration_seed(scenario, multipassd_session_scoped):
+def test_hyperv_migration_seed(scenario, seed_manifest, multipassd_session_scoped):
     assert current_driver() == "hyperv"
 
     mount_source = Path(cfg.storage_dir) / "hyperv-migration-mount"
@@ -476,12 +478,11 @@ def test_hyperv_migration_seed(scenario, multipassd_session_scoped):
     assert state(DELETED_VM) == "Deleted"
     record["deleted"] = source_record(DELETED_VM, deleted_layout)
 
+    # All VMs share one driver switch, so pytest-split must seed them as one item.
+    seed_manifest[NETWORK_VM] = seed_network_vm()
 
-@pytest.mark.seed
-@pytest.mark.scenario(NETWORK_VM)
-def test_hyperv_migration_network_seed(scenario):
-    assert current_driver() == "hyperv"
 
+def seed_network_vm():
     networks = [(create_switch(PRIVATE_SWITCH, "-SwitchType", "Private"), PRIVATE_MAC)]
     if adapter := os.environ.get(EXTERNAL_ADAPTER_ENV):
         networks.append(
@@ -505,11 +506,13 @@ def test_hyperv_migration_network_seed(scenario):
     for _, mac in networks:
         assert mac in macs, f"extra interface {mac} missing from the guest: {macs}"
 
-    record = scenario.record
-    record["networks"] = [{"switch": switch, "mac": mac} for switch, mac in networks]
-    record["macs"] = macs
-    record["identity"] = identity(NETWORK_VM)
+    record = {
+        "networks": [{"switch": switch, "mac": mac} for switch, mac in networks],
+        "macs": macs,
+        "identity": identity(NETWORK_VM),
+    }
     assert multipass("stop", NETWORK_VM)
+    return record
 
 
 @dataclass
