@@ -31,7 +31,6 @@ from cli.multipass import (
     state,
     vm_exists,
     requires_feature,
-    skip_if_feature_not_supported,
     assert_resolves_by_name,
 )
 
