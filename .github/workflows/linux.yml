@@ -155,11 +155,20 @@ jobs:
         # Add CI=true environment variable to all parts' build-environment
         yq -i '.parts |= with_entries(.value.build-environment += [{"CI": "true"}])' snap/snapcraft.yaml
 
+    - name: Install CCache
+      id: install-ccache
+      continue-on-error: true
+      uses: ./.github/actions/retry
+      with:
+        label: apt-get install ccache
+        command: sudo apt-get install -y ccache
+        signatures: network
+
     - name: Set up CCache
       id: setup-ccache
+      if: ${{ steps.install-ccache.outcome == 'success' }}
       continue-on-error: true
       run: |
-        sudo apt-get install -y ccache
         ccache --max-size=2G
         mkdir -p ${HOME}/.ccache
         /snap/bin/lxc profile device add default ccache disk source=${HOME}/.ccache/ path=/root/.ccache

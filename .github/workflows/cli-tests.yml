@@ -172,10 +172,17 @@ jobs:
           defaults write dev.biscuit.yeetd killapsd true
           yeetd &
 
-      - name: Install prerequisites (Windows)
+      - name: Install gsudo (Windows)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/retry
+        with:
+          label: choco install gsudo
+          command: choco install gsudo -y
+          signatures: network
+
+      - name: Set up gsudo (Windows)
         if: runner.os == 'Windows'
         run: |
-          choco install gsudo -y
           echo 'C:\ProgramData\chocolatey\bin' >> "$GITHUB_PATH"
           & "C:\tools\gsudo\Current\gsudo.exe" -v
           # Update GITHUB_PATH so gsudo can be invoked directly
