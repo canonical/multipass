@@ -251,6 +251,8 @@ jobs:
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
       run: >
+        cpack --config CPackConfig.cmake
+
         echo "name=$( ( Get-ChildItem .\packages\en-US\multipass-*.msi ).Name )" >>
         $env:GITHUB_OUTPUT
 

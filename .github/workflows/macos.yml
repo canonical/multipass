@@ -276,7 +276,7 @@ jobs:
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
       run: |
-        cmake --build . --target package
+        cpack --config CPackConfig.cmake
 
         PKG=$(basename *.pkg)
         echo "name=${PKG}" >> "$GITHUB_OUTPUT"
