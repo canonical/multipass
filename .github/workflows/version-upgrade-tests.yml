@@ -269,26 +269,10 @@ jobs:
     name: Save upgrade test durations
     needs: upgrade-tests
     # Upgrade regressions are non-blocking, so skip rather than fail on them; the
-    # merge below still rejects missing timings from otherwise passing runs.
+    # shared workflow still rejects missing timings from otherwise passing runs.
     if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && needs.upgrade-tests.outputs.phase-failed != 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download test durations
-        uses: actions/download-artifact@v8
-        with:
-          pattern: ${{ env.DURATIONS_KEY }}-*
-          path: shards
-
-      # Each shard stores only the seed tests it ran, so their union is the full
-      # table. A shard whose seed run failed uploads nothing, which fails this.
-      - name: Merge test durations
-        run: |
-          jq -es --argjson expected "${SPLITS}" \
-            'if length == $expected then add else error("missing shard timings") end' \
-            shards/*/test-durations.json > test-durations.json
-
-      - name: Save test durations
-        uses: actions/cache/save@v6
-        with:
-          path: test-durations.json
-          key: ${{ env.DURATIONS_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+    uses: ./.github/workflows/test-durations.yml
+    with:
+      mode: save
+      durations-key: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
+      splits: ${{ inputs.shards }}
