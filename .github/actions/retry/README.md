@@ -90,5 +90,6 @@ CI failures. Each pattern must match at least one example in
 `GENUINE_FAILURE_LINES`. Add the log line that motivated a new pattern there,
 along with any genuine failure it should not match.
 
-CI runs them on Linux and Windows, together with smoke tests of both actions,
-in `.github/workflows/ci-actions-tests.yml` whenever `.github/actions/` changes.
+Whenever `.github/actions/` changes, `.github/workflows/ci-actions-tests.yml`
+runs the retry tests and smoke test on Linux, Windows and macOS. Only Linux
+also runs the `snap-install` tests.
