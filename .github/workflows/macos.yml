@@ -208,7 +208,7 @@ jobs:
       run: |
         {
           echo 'RUST_EXEC_PATHS<<__EOF__'
-          cargo test --workspace --no-run --message-format=json --target-dir ${{ env.BUILD_DIR }}/rxx --quiet \
+          cargo test --workspace --no-run --message-format=json --target-dir ${{ env.BUILD_DIR }}/rxx-test --quiet \
             | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable'
           echo '__EOF__'
         } >> "$GITHUB_ENV"
