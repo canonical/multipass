@@ -27,7 +27,6 @@
 #include <boost/json.hpp>
 
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include <QMetaType>
@@ -54,7 +53,7 @@ public:
     VirtualMachine::State state;
     int clone_count; // tracks the number of clones made from this VM (regardless of deletes)
     bool deleted;
-    std::unordered_map<std::string, VMMount> mounts;
+    VMMountMap mounts;
 };
 
 void tag_invoke(const boost::json::value_from_tag&,

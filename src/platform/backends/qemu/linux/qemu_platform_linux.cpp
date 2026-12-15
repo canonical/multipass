@@ -27,6 +27,8 @@
 
 #include <QFile>
 
+#include <ranges>
+
 namespace mp = multipass;
 namespace mpl = multipass::logging;
 namespace mpu = multipass::utils;
@@ -150,15 +152,10 @@ mp::QemuPlatformLinux::Bridge::~Bridge()
 
 [[nodiscard]] mp::BridgeSubnetList mp::QemuPlatformLinux::get_bridge_list(const Bridges& subnets)
 {
-    BridgeSubnetList out{};
-    out.reserve(subnets.size());
-
-    for (const auto& [_, subnet] : subnets)
-    {
-        out.emplace_back(subnet.bridge_name, subnet.subnet);
-    }
-
-    return out;
+    return subnets | std::views::values | std::views::transform([](const Bridge& bridge) {
+               return std::pair{bridge.bridge_name, bridge.subnet};
+           }) |
+           std::ranges::to<BridgeSubnetList>();
 }
 
 mp::QemuPlatformLinux::QemuPlatformLinux(const mp::Path& data_dir,
@@ -226,7 +223,7 @@ QStringList mp::QemuPlatformLinux::vm_platform_args(const VirtualMachineDescript
           vm_desc.image.image_path.filename() == "disk1.img"))
     {
         // clang-format off
-#if defined Q_PROCESSOR_X86
+#ifdef Q_PROCESSOR_X86
         // Load the split edk2 firmware (code-only) as a read-only pflash drive,
         // matching the macOS backend. `-drive file=` is not resolved via `-L`,
         // so an explicit path is required. Locking is disabled because the
@@ -237,15 +234,15 @@ QStringList mp::QemuPlatformLinux::vm_platform_args(const VirtualMachineDescript
              << QString("file=%1/edk2-x86_64-code.fd,if=pflash,format=raw,readonly=on,"
                         "file.locking=off")
                     .arg(stable_firmware_path());
-#elif defined Q_PROCESSOR_ARM
+#elifdef Q_PROCESSOR_ARM
         opts << "-bios"
              << "QEMU_EFI.fd"
              << "-machine"
              << "virt";
-#elif defined Q_PROCESSOR_S390
+#elifdef Q_PROCESSOR_S390
         opts << "-machine"
              << "s390-ccw-virtio";
-#elif defined Q_PROCESSOR_POWER
+#elifdef Q_PROCESSOR_POWER
         opts << "-machine"
              << "pseries,cap-large-decr=off";
 #endif
@@ -256,6 +253,14 @@ QStringList mp::QemuPlatformLinux::vm_platform_args(const VirtualMachineDescript
          << "-cpu"
          << "host";
     // clang-format on
+
+    // Let the guest report free pages so the host can reclaim them
+    opts << "-device"
+#if defined Q_PROCESSOR_S390
+         << "virtio-balloon-ccw,id=balloon0,free-page-reporting=on";
+#else
+         << "virtio-balloon-pci,id=balloon0,free-page-reporting=on";
+#endif
 
     // Set up the network related args
     opts << "-nic"

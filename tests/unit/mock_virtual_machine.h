@@ -94,6 +94,7 @@ struct MockVirtualMachineT : public T
             ON_CALL(*this, set_deleted).WillByDefault([this](bool deleted) {
                 T::set_deleted(deleted);
             });
+            ON_CALL(*this, get_mounts).WillByDefault([this] { return T::get_mounts(); });
         }
         ON_CALL(*this, ssh_port).WillByDefault(Return(42));
         ON_CALL(*this, ssh_hostname()).WillByDefault(Return("localhost"));
@@ -140,6 +141,7 @@ struct MockVirtualMachineT : public T
                 make_native_mount_handler,
                 (const std::string&, const VMMount&),
                 (override));
+    MOCK_METHOD(VMMountMap, get_mounts, (), (const, override));
     MOCK_METHOD(VirtualMachine::SnapshotVista,
                 view_snapshots,
                 (VirtualMachine::SnapshotPredicate),

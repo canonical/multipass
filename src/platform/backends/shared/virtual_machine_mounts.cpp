@@ -33,7 +33,7 @@ mp::VirtualMachineMounts::VirtualMachineMounts(std::string vm_name,
 {
 }
 
-void mp::VirtualMachineMounts::load(const MountMap& specs)
+void mp::VirtualMachineMounts::load(const VMMountMap& specs)
 {
     const std::lock_guard op_lock{op_mutex};
     assert(handlers.empty() && "load() is only for initial population");
@@ -43,7 +43,7 @@ void mp::VirtualMachineMounts::load(const MountMap& specs)
     publish(/*notify=*/added != specs.size());
 }
 
-void mp::VirtualMachineMounts::replace(const MountMap& specs)
+void mp::VirtualMachineMounts::replace(const VMMountMap& specs)
 {
     const std::lock_guard op_lock{op_mutex};
 
@@ -56,7 +56,7 @@ void mp::VirtualMachineMounts::replace(const MountMap& specs)
     }
 }
 
-std::size_t mp::VirtualMachineMounts::retire_obsolete_handlers(const MountMap& specs)
+std::size_t mp::VirtualMachineMounts::retire_obsolete_handlers(const VMMountMap& specs)
 {
     return std::erase_if(handlers, [&](const auto& item) {
         const auto& [target, handler] = item;
@@ -220,7 +220,7 @@ void mp::VirtualMachineMounts::stop_all()
         handler->deactivate(/*force=*/true);
 }
 
-auto mp::VirtualMachineMounts::specs() const -> MountMap
+mp::VMMountMap mp::VirtualMachineMounts::specs() const
 {
     const std::lock_guard lock{specs_mutex};
     return published_specs;
@@ -234,17 +234,20 @@ bool mp::VirtualMachineMounts::empty() const
 
 void mp::VirtualMachineMounts::publish(bool notify)
 {
-    MountMap next;
+    VMMountMap next;
     for (const auto& [target, handler] : handlers)
         next.emplace(target, handler->get_mount_spec());
 
-    const std::lock_guard lock{specs_mutex};
-    published_specs = std::move(next);
+    {
+        const std::lock_guard lock{specs_mutex};
+        published_specs = std::move(next);
+    }
+
     if (notify)
         report(published_specs);
 }
 
-std::size_t mp::VirtualMachineMounts::populate(const MountMap& specs)
+std::size_t mp::VirtualMachineMounts::populate(const VMMountMap& specs)
 {
     std::size_t added = 0;
     for (const auto& [target, spec] : specs)

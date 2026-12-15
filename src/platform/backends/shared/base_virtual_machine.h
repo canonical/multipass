@@ -85,6 +85,10 @@ public:
     {
         throw NotImplementedOnThisBackendException("native mounts");
     }
+    [[nodiscard]] VMMountMap get_mounts() const override
+    {
+        return {};
+    }
 
     [[nodiscard]] SnapshotVista view_snapshots(SnapshotPredicate predicate = {}) const override;
     int get_num_snapshots() const override;
@@ -301,7 +305,7 @@ inline void multipass::BaseVirtualMachine::refresh_start()
 
 inline bool multipass::BaseVirtualMachine::is_core() const
 {
-    return desc.image.original_release.find("Core") != std::string::npos;
+    return desc.image.original_release.contains("Core");
 }
 
 inline std::string multipass::BaseVirtualMachine::core_image_disk_resize_message()

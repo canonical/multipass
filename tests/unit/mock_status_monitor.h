@@ -39,6 +39,7 @@ struct MockVMStatusMonitor : public VMStatusMonitor
                 update_metadata_for,
                 (const std::string&, const boost::json::object&),
                 (override));
+    MOCK_METHOD(void, on_mounts_changed, (const std::string&, const VMMountMap&), (override));
 };
 } // namespace test
 } // namespace multipass

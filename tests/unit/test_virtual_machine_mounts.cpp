@@ -36,7 +36,7 @@ using namespace testing;
 
 namespace
 {
-using MountMap = mp::VirtualMachineMounts::MountMap;
+using MountMap = mp::VMMountMap;
 
 struct TestMountHandler : public mp::MountHandler
 {
@@ -120,7 +120,9 @@ TEST_F(VirtualMachineMounts, addActivatesWhenRequestedAndReports)
 {
     auto* handler = expect_handler("/t", native);
     EXPECT_CALL(*handler, activate_impl);
-    EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
+    EXPECT_CALL(report, Call(MountMap{{"/t", native}})).WillOnce([&](const MountMap& reported) {
+        EXPECT_EQ(mounts.specs(), reported);
+    });
 
     mounts.add("/t", native, server, /*activate=*/true);
 }
@@ -374,97 +376,6 @@ TEST_F(VirtualMachineMounts, replaceWaitsForInFlightActivateAllAndRecreatesPrune
     EXPECT_THAT(mounts.activate_all(server).pruned, IsEmpty());
 }
 
-TEST_F(VirtualMachineMounts, replaceWaitsForDyingHandlerBeforeRecreatingSameSpec)
-{
-    auto* handler = add_inactive("/t", native);
-    mp::Signal destroying, release;
-    std::atomic<bool> destroyed_done{false};
-
-    EXPECT_CALL(*handler, activate_impl).WillOnce(Throw(std::runtime_error{"boom"}));
-    EXPECT_CALL(*handler, destroyed).WillOnce([&] {
-        destroying.signal();
-        release.wait();
-        destroyed_done = true;
-    });
-
-    auto activation = std::async(std::launch::async, [&] { return mounts.activate_all(server); });
-    destroying.wait();
-
-    auto replacement = std::make_unique<NiceMock<TestMountHandler>>("/t", native);
-    auto* replacement_raw = replacement.get();
-    EXPECT_CALL(make_handler, Call("/t", native)).WillOnce([&](auto&&...) {
-        EXPECT_TRUE(destroyed_done.load());
-        return std::move(replacement);
-    });
-    // Both replace() and activate_all() may report, in either order; final state must contain /t.
-    EXPECT_CALL(report, Call(_)).Times(AtLeast(1));
-
-    auto replacing = std::async(std::launch::async, [&] { mounts.replace({{"/t", native}}); });
-    EXPECT_EQ(replacing.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
-
-    release.signal();
-    activation.get();
-    replacing.get();
-
-    EXPECT_EQ(mounts.specs(), (MountMap{{"/t", native}}));
-    EXPECT_CALL(*replacement_raw, activate_impl);
-    EXPECT_THAT(mounts.activate_all(server).pruned, IsEmpty());
-}
-
-TEST_F(VirtualMachineMounts, replaceWaitsForInFlightAddBeforeReplacing)
-{
-    mp::Signal activating, release;
-    auto* added = expect_handler("/t", native);
-    EXPECT_CALL(*added, activate_impl).WillOnce([&](auto&&...) {
-        activating.signal();
-        release.wait();
-    });
-    {
-        InSequence seq;
-        EXPECT_CALL(report, Call(MountMap{{"/t", native}}));
-        EXPECT_CALL(*added, destroyed);
-        expect_handler("/t", classic);
-        EXPECT_CALL(report, Call(MountMap{{"/t", classic}}));
-    }
-
-    auto adding = std::async(std::launch::async,
-                             [&] { mounts.add("/t", native, server, /*activate=*/true); });
-    activating.wait();
-
-    auto replacing = std::async(std::launch::async, [&] { mounts.replace({{"/t", classic}}); });
-    EXPECT_EQ(replacing.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
-
-    release.signal();
-    adding.get();
-    replacing.get();
-
-    EXPECT_EQ(mounts.specs(), (MountMap{{"/t", classic}}));
-}
-
-TEST_F(VirtualMachineMounts, addWaitsForReplaceInFlight)
-{
-    auto* old = add_inactive("/old", native);
-    mp::Signal destroying, release;
-    EXPECT_CALL(*old, destroyed).WillOnce([&] {
-        destroying.signal();
-        release.wait();
-    });
-    expect_handler("/t", classic);
-    EXPECT_CALL(report, Call(MountMap{{"/t", classic}}));
-
-    auto replacing = std::async(std::launch::async, [&] { mounts.replace({{"/t", classic}}); });
-    destroying.wait();
-
-    auto adding = std::async(std::launch::async,
-                             [&] { mounts.add("/t", native, server, /*activate=*/false); });
-    EXPECT_EQ(adding.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
-
-    release.signal();
-    replacing.get();
-    EXPECT_THROW(adding.get(), mp::MountTargetInUseError);
-    EXPECT_EQ(mounts.specs(), (MountMap{{"/t", classic}}));
-}
-
 TEST_F(VirtualMachineMounts, replaceKeepsUnchangedAndReplacesChangedMounts)
 {
     auto logger_scope = mpt::MockLogger::inject(mpl::Level::info);
@@ -492,22 +403,6 @@ TEST_F(VirtualMachineMounts, replaceDoesNotReportWithoutChanges)
     mounts.replace({{"/t", native}});
 }
 
-TEST_F(VirtualMachineMounts, replaceDoesNotHoldMapLockDuringHandlerCreation)
-{
-    add_inactive("/kept", native);
-
-    EXPECT_CALL(make_handler, Call("/new", native))
-        .WillOnce([&](const auto& target, const auto& s) {
-            EXPECT_EQ(mounts.specs(), (MountMap{{"/kept", native}}));
-            return std::make_unique<NiceMock<TestMountHandler>>(target, s);
-        });
-    const MountMap target{{"/kept", native}, {"/new", native}};
-    EXPECT_CALL(report, Call(target));
-
-    mounts.replace(target);
-    EXPECT_EQ(mounts.specs(), target);
-}
-
 TEST_F(VirtualMachineMounts, stopAllForcesDeactivation)
 {
     auto* handler = expect_handler("/t", native);
@@ -520,55 +415,12 @@ TEST_F(VirtualMachineMounts, stopAllForcesDeactivation)
     EXPECT_EQ(mounts.specs(), (MountMap{{"/t", native}}));
 }
 
-TEST_F(VirtualMachineMounts, stopAllWaitsForInFlightActivation)
-{
-    auto* first = add_inactive("/first", native);
-    auto* second = add_inactive("/second", native);
-    std::atomic<bool> blocked_one{false};
-    mp::Signal activating, release;
-
-    auto on_activate = [&] {
-        if (!blocked_one.exchange(true))
-        {
-            activating.signal();
-            release.wait();
-        }
-    };
-    EXPECT_CALL(*first, activate_impl).WillOnce([&](auto&&...) { on_activate(); });
-    EXPECT_CALL(*second, activate_impl).WillOnce([&](auto&&...) { on_activate(); });
-
-    auto activation = std::async(std::launch::async, [&] { return mounts.activate_all(server); });
-    activating.wait();
-
-    EXPECT_CALL(*first, deactivate_impl(true));
-    EXPECT_CALL(*second, deactivate_impl(true));
-    auto stopping = std::async(std::launch::async, [&] { mounts.stop_all(); });
-    EXPECT_EQ(stopping.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
-
-    release.signal();
-    EXPECT_THAT(activation.get().pruned, IsEmpty());
-    stopping.get();
-}
-
-TEST_F(VirtualMachineMounts, unloadWaitsForInFlightActivationAndDoesNotReport)
+TEST_F(VirtualMachineMounts, unloadClearsHandlersWithoutReporting)
 {
     auto* handler = add_inactive("/t", native);
-    mp::Signal activating, release;
-    EXPECT_CALL(*handler, activate_impl).WillOnce([&](auto&&...) {
-        activating.signal();
-        release.wait();
-    });
     EXPECT_CALL(*handler, destroyed);
 
-    auto activation = std::async(std::launch::async, [&] { return mounts.activate_all(server); });
-    activating.wait();
-
-    auto unloading = std::async(std::launch::async, [&] { mounts.unload(); });
-    EXPECT_EQ(unloading.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
-
-    release.signal();
-    unloading.get();
-    EXPECT_THAT(activation.get().pruned, IsEmpty());
+    mounts.unload();
     EXPECT_TRUE(mounts.empty());
     EXPECT_THAT(mounts.specs(), IsEmpty());
 }

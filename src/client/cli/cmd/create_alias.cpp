@@ -20,6 +20,8 @@
 #include <multipass/format.h>
 #include <multipass/platform.h>
 
+#include <algorithm>
+
 namespace mp = multipass;
 
 mp::ReturnCodeVariant mp::cmd::create_alias(AliasDict& aliases,
@@ -73,7 +75,7 @@ mp::ReturnCodeVariant mp::cmd::create_alias(AliasDict& aliases,
 
     auto alias_folder = MP_PLATFORM.get_alias_scripts_folder().absolutePath();
 
-    if (empty_before_add && std::find(path.cbegin(), path.cend(), alias_folder) == path.cend())
+    if (empty_before_add && !std::ranges::contains(path, alias_folder))
         cout << MP_PLATFORM.alias_path_message();
 
     return ReturnCode::Ok;

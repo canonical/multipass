@@ -251,26 +251,28 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
 
 #if defined Q_PROCESSOR_S390
     const auto network_interface = "virtio-net-ccw";
+    const auto balloon_device = "virtio-balloon-ccw,id=balloon0,free-page-reporting=on";
 #else
     const auto network_interface = "virtio-net-pci";
+    const auto balloon_device = "virtio-balloon-pci,id=balloon0,free-page-reporting=on";
 #endif
 
     // Tests the order and correctness of the arguments returned
     std::vector<QString> expected_platform_args{
     // clang-format off
-#if defined Q_PROCESSOR_X86
+#ifdef Q_PROCESSOR_X86
         "-drive",
         QString("file=%1/edk2-x86_64-code.fd,if=pflash,format=raw,readonly=on,file.locking=off")
             .arg(mp::QemuPlatform::stable_firmware_path()),
-#elif defined Q_PROCESSOR_ARM
+#elifdef Q_PROCESSOR_ARM
         "-bios",
         "QEMU_EFI.fd",
         "-machine",
         "virt",
-#elif defined Q_PROCESSOR_S390
+#elifdef Q_PROCESSOR_S390
         "-machine",
         "s390-ccw-virtio",
-#elif defined Q_PROCESSOR_POWER
+#elifdef Q_PROCESSOR_POWER
         "-machine",
         "pseries,cap-large-decr=off",
 #endif
@@ -283,6 +285,8 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
         "host",
 #endif
         // clang-format on
+        "-device",
+        balloon_device,
         "-nic",
         QString::fromStdString(fmt::format("tap,ifname={},script=no,downscript=no,model={},mac={}",
                                            saved_opts.last(),

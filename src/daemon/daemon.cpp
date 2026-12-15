@@ -92,6 +92,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -688,10 +689,8 @@ LinearInstanceSelection select_instances_by_zones(InstanceTable& instances, cons
     LinearInstanceSelection selection;
     for (auto it = instances.begin(); it != instances.end(); ++it)
     {
-        // TODO(C++23): Use `std::ranges::contains` instead of `std::ranges::find`.
         const auto& name = it->second->get_zone().get_name();
-        if (std::ranges::find(zones, name, [](const auto& i) { return i.get().get_name(); }) !=
-            zones.end())
+        if (std::ranges::contains(zones, name, [](const auto& i) { return i.get().get_name(); }))
         {
             selection.push_back(it);
         }
@@ -1280,7 +1279,7 @@ mp::SettingsHandler* register_snapshot_mod(
     }
     catch (const mp::NotImplementedOnThisBackendException& e)
     {
-        assert(std::string{e.what()}.find("snapshots") != std::string::npos);
+        assert(std::string_view{e.what()}.contains("snapshots"));
     }
 
     return nullptr;
@@ -1511,6 +1510,45 @@ catch (const std::exception& e)
     return grpc::Status(grpc::StatusCode::INTERNAL, e.what(), "");
 }
 
+// Makes an instance resolvable by name from the host. Never fails the caller: instances work
+// without it.
+void publish_dns_record(mp::DnsProvider& dns, const std::string& name, mp::VirtualMachine& vm)
+try
+{
+    if (const auto address = vm.management_ipv4())
+        dns.set_host(name, {*address});
+    else
+        mpl::debug(category, "{} will not resolve by name: its IP address is unknown", name);
+}
+catch (const std::exception& e)
+{
+    mpl::warn(category, "{} will not resolve by name: {}", name, e.what());
+}
+
+// Stops an instance from resolving by name. Never fails the caller either.
+void unpublish_dns_record(mp::DnsProvider& dns, const std::string& name)
+try
+{
+    dns.remove_host(name);
+}
+catch (const std::exception& e)
+{
+    mpl::warn(category, "{} may still resolve by name: {}", name, e.what());
+}
+
+void start_dns_provider(mp::DnsProvider& dns)
+try
+{
+    dns.start(mp::default_dns_domain);
+}
+catch (const std::exception& e)
+{
+    mpl::warn(category,
+              "Instances will not resolve as <name>.{}: {}",
+              mp::default_dns_domain,
+              e.what());
+}
+
 } // namespace
 
 // TODO hyperv migration, revert: back to the free function connect_rpc(rpc, daemon) with plain
@@ -1618,6 +1656,8 @@ mp::Daemon::Daemon(std::unique_ptr<const DaemonConfig> the_config)
     {
         mpl::warn(category, "Hypervisor health check failed: {}", e.what());
     }
+
+    start_dns_provider(*config->dns_provider);
 
     for (const auto& entry : vm_instance_specs)
     {
@@ -2361,12 +2401,14 @@ try
             "information\n"
             "on how to enable them."));
 
-    mp::id_mappings uid_mappings, gid_mappings;
-    for (const auto& map : request->mount_maps().uid_mappings())
-        uid_mappings.push_back({map.host_id(), map.instance_id()});
-
-    for (const auto& map : request->mount_maps().gid_mappings())
-        gid_mappings.push_back({map.host_id(), map.instance_id()});
+    const auto to_id_mappings = [](const auto& maps) {
+        return maps | std::views::transform([](const auto& map) {
+                   return std::pair{map.host_id(), map.instance_id()};
+               }) |
+               std::ranges::to<mp::id_mappings>();
+    };
+    const auto uid_mappings = to_id_mappings(request->mount_maps().uid_mappings());
+    const auto gid_mappings = to_id_mappings(request->mount_maps().gid_mappings());
 
     fmt::memory_buffer errors;
     for (const auto& path_entry : request->target_paths())
@@ -3648,6 +3690,10 @@ void mp::Daemon::persist_state_for(const std::string& name, const VirtualMachine
 {
     vm_instance_specs[name].state = state;
     persist_instances();
+
+    using enum VirtualMachine::State;
+    if (state == stopped || state == suspended || state == unavailable)
+        unpublish_dns_record(*config->dns_provider, name);
 }
 
 void mp::Daemon::update_metadata_for(const std::string& name, const boost::json::object& metadata)
@@ -3655,6 +3701,56 @@ void mp::Daemon::update_metadata_for(const std::string& name, const boost::json:
     vm_instance_specs[name].metadata = metadata;
 
     persist_instances();
+}
+
+void mp::Daemon::on_mounts_changed(const std::string& name, const VMMountMap& mounts)
+{
+    if (QThread::currentThread() == thread())
+    {
+        apply_mounts_for(name, mounts);
+        return;
+    }
+
+    // Pull the current mounts on the daemon thread instead of applying a potentially stale
+    // snapshot from a worker thread; this guarantees ordering and ignores retired instances.
+    QMetaObject::invokeMethod(
+        this,
+        [this, name] {
+            top_catch_all(category, [this, &name] {
+                if (const auto* vm = find_registered_vm(name))
+                    apply_mounts_for(name, vm->get_mounts());
+                else
+                    mpl::debug(category,
+                               "Ignoring mounts reported for unregistered instance '{}'",
+                               name);
+            });
+        },
+        Qt::QueuedConnection);
+}
+
+void mp::Daemon::apply_mounts_for(const std::string& name, const VMMountMap& mounts)
+{
+    const auto spec_it = vm_instance_specs.find(name);
+    if (spec_it == vm_instance_specs.end())
+    {
+        mpl::debug(category, "Ignoring mounts reported for unknown instance '{}'", name);
+        return;
+    }
+
+    if (spec_it->second.mounts == mounts)
+        return;
+
+    spec_it->second.mounts = mounts;
+    persist_instances();
+}
+
+const mp::VirtualMachine* mp::Daemon::find_registered_vm(const std::string& name) const
+{
+    for (const auto* table : {&operative_instances, &deleted_instances})
+        if (const auto it = table->find(name); it != table->end())
+            return it->second.get();
+
+    return nullptr;
 }
 
 void mp::Daemon::persist_instances()
@@ -3670,6 +3766,7 @@ void mp::Daemon::release_resources(const std::string& instance)
 {
     config->vault->remove(instance);
     config->factory->remove_resources_for(instance);
+    unpublish_dns_record(*config->dns_provider, instance);
 
     auto spec_it = vm_instance_specs.find(instance);
     if (spec_it != cend(vm_instance_specs))
@@ -4220,8 +4317,9 @@ QFuture<mp::ReadinessResult> mp::Daemon::async_wait_vm_ready_impl(
         std::exception_ptr sshfs_missing_error;
     };
 
-    auto wait_op = [=, vm = it->second, vm_mounts = std::move(vm_mounts)]() {
+    auto wait_op = [=, this, vm = it->second, vm_mounts = std::move(vm_mounts)]() {
         vm->wait_until_ssh_up(timeout);
+        publish_dns_record(*config->dns_provider, name, *vm);
 
         if constexpr (std::is_same_v<LogMsgReply, LaunchReply>)
             if (std::is_same<LogMsgReply, LaunchReply>::value)
@@ -4368,13 +4466,9 @@ mp::Daemon::async_wait_multiple_vms_ready(grpc::ServerReaderWriterInterface<Repl
 
     return QtFuture::whenAll(futures.begin(), futures.end())
         .then([](const QList<QFuture<ReadinessResult>>& finished_futures) {
-            std::vector<ReadinessResult> results;
-            results.reserve(finished_futures.size());
-
-            for (const auto& future : finished_futures)
-                results.push_back(future.result());
-
-            return results;
+            return finished_futures |
+                   std::views::transform([](const auto& future) { return future.result(); }) |
+                   std::ranges::to<std::vector<ReadinessResult>>();
         });
 }
 
@@ -4487,7 +4581,7 @@ void mp::Daemon::populate_instance_info(VirtualMachine& vm,
     catch (const NotImplementedOnThisBackendException& e)
     {
         // TODO find a better way to identify the missing feature
-        assert(std::string{e.what()}.find("snapshots") != std::string::npos);
+        assert(std::string_view{e.what()}.contains("snapshots"));
     }
     instance_info->set_image_release(original_release);
     instance_info->set_os(os);

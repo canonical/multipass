@@ -36,7 +36,7 @@ import pytest
 
 from cli.multipass.feature_versions import (
     multipass_version_has_feature,
-    skip_if_feature_not_supported,
+    requires_feature,
 )
 from .helpers import (
     seed_sentinel,
@@ -87,12 +87,8 @@ def test_core24_verify(scenario):
 
 @pytest.mark.seed
 @pytest.mark.scenario("upg-core26")
-def test_core26_seed(request):
-    # Runtime gate (core26 lands in 1.16.3), not a marker: a `@requires_multipass`
-    # marker would spawn `multipass` at collection time. Skipping before resolving
-    # `scenario` keeps the seed manifest clean.
-    skip_if_feature_not_supported("core26_images")
-    scenario = request.getfixturevalue("scenario")
+@requires_feature("core26_images")
+def test_core26_seed(scenario):
     scenario.record.update(_seed_core("upg-core26", "core26"))
 
 

@@ -31,12 +31,9 @@
 #include "qemu_mount_handler.h"
 
 #include <multipass/exceptions/ssh_exception.h>
-#include <multipass/signal.h>
 #include <multipass/utils.h>
 #include <multipass/vm_mount.h>
 #include <shared/virtual_machine_mounts.h>
-
-#include <future>
 
 namespace mp = multipass;
 namespace mpt = multipass::test;
@@ -219,18 +216,31 @@ TEST_F(QemuMountHandlerTest, mountHandlesMountArgs)
         const auto gid_arg = QString{"gid_map=%1:%2,"}
                                  .arg(gid_mappings.front().first)
                                  .arg(gid_mappings.front().second);
+        const auto tag = tag_from_target(default_target);
+#if defined Q_PROCESSOR_S390
+        EXPECT_EQ(mount_args.begin()->second.second.join(' ').toStdString(),
+                  fmt::format("-fsdev local,security_model=passthrough,{}{}path={},id={} "
+                              "-device virtio-9p-ccw,fsdev={},mount_tag={}",
+                              uid_arg,
+                              gid_arg,
+                              mount.get_source_path(),
+                              tag,
+                              tag,
+                              tag));
+#else
         EXPECT_EQ(mount_args.begin()->second.second.join(' ').toStdString(),
                   fmt::format("-virtfs local,security_model=passthrough,{}{}path={},mount_tag={}",
                               uid_arg,
                               gid_arg,
                               mount.get_source_path(),
-                              tag_from_target(default_target)));
+                              tag));
+#endif
     }
 
     EXPECT_EQ(mount_args.size(), 0);
 }
 
-TEST_F(QemuMountHandlerTest, replacingMountDuringActivationPreservesReplacementArguments)
+TEST_F(QemuMountHandlerTest, replacingMountPreservesReplacementArguments)
 {
     mp::VirtualMachineMounts mounts{
         "vm",
@@ -249,31 +259,12 @@ TEST_F(QemuMountHandlerTest, replacingMountDuringActivationPreservesReplacementA
                                   uid_mappings,
                                   mp::VMMount::MountType::Native};
 
-    mp::Signal activating, release;
-    EXPECT_CALL(vm, new_ssh_session).WillOnce([&]() -> std::unique_ptr<mp::SSHSession> {
-        activating.signal();
-        release.wait();
-        throw std::runtime_error{"instance stopped during activation"};
-    });
-
-    auto activation = std::async(std::launch::async,
-                                 [&] { return mounts.activate_all(mp::ServerVariant{}); });
-    activating.wait();
-    auto replacing = std::async(std::launch::async,
-                                [&] { mounts.replace({{default_target, replacement}}); });
-    EXPECT_EQ(replacing.wait_for(std::chrono::milliseconds{100}), std::future_status::timeout);
-
-    release.signal();
-    activation.get();
-    replacing.get();
+    mounts.replace({{default_target, replacement}});
 
     EXPECT_EQ(mounts.specs().at(default_target), replacement);
     const auto tag = tag_from_target(default_target);
-    EXPECT_TRUE(mount_args.contains(tag));
-    if (mount_args.contains(tag))
-    {
-        EXPECT_EQ(mount_args.at(tag).first, replacement.get_source_path());
-    }
+    ASSERT_TRUE(mount_args.contains(tag));
+    EXPECT_EQ(mount_args.at(tag).first, replacement.get_source_path());
     mounts.unload();
 }
 

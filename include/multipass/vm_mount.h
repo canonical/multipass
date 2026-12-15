@@ -22,6 +22,7 @@
 #include <boost/json.hpp>
 
 #include <string>
+#include <unordered_map>
 
 namespace multipass
 {
@@ -59,6 +60,8 @@ private:
     id_mappings uid_mappings;
     MountType mount_type;
 };
+
+using VMMountMap = std::unordered_map<std::string, VMMount>;
 
 inline const std::string& VMMount::get_source_path() const noexcept
 {

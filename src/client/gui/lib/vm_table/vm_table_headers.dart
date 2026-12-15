@@ -56,7 +56,7 @@ final headers = <TableHeader<VmInfo>>[
   ),
   TableHeader(
     name: 'ZONE',
-    childBuilder: _l10nHeader((l10n) => l10n.vmStatZone),
+    childBuilder: _l10nHeader((l10n) => l10n.vmTableColumnZone),
     width: 100,
     minWidth: 70,
     sortKey: (info) => info.zone.name.isEmpty ? '-' : info.zone.name,
