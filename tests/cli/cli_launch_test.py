@@ -31,6 +31,7 @@ from cli.multipass import (
     state,
     vm_exists,
     requires_feature,
+    assert_resolves_by_name,
 )
 
 
@@ -71,6 +72,7 @@ class TestLaunch:
                 "ipv4": is_valid_ipv4_addr,
             },
         )
+        assert_resolves_by_name(instance)
 
         if feat_snapshot:
             assert snapshot_count(instance) == 0

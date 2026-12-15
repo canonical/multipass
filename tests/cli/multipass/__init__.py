@@ -78,3 +78,4 @@ from .feature_versions import (
     requires_feature,
     requires_multipass,
 )
+from .dnsutils import assert_resolves_by_name, assert_does_not_resolve_by_name
