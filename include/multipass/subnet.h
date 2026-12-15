@@ -50,10 +50,10 @@ public:
     class PrefixLength
     {
     public:
-        constexpr PrefixLength(uint8_t value) : value(value)
+        constexpr PrefixLength(long value_) : value(value_)
         {
-            if (value > 32)
-                throw PrefixLengthOutOfRange{value};
+            if (value_ < 0 || value_ > 32)
+                throw PrefixLengthOutOfRange{value_};
         }
 
         constexpr operator uint8_t() const noexcept
