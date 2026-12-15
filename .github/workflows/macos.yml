@@ -119,14 +119,19 @@ jobs:
           # vcpkg-libb2: libb2 currently requires the following programs:
           brew install autoconf autoconf-archive automake libtool
 
-    - name: Install NuGet dependencies from brew
+    - name: Install Mono for NuGet
       continue-on-error: true
       run: |
-        # Force brew nuget & mono
-        brew install nuget || true
-        brew install mono || true
-        brew link --overwrite mono
-        brew link --overwrite nuget
+        if [[ "$RUNNER_ARCH" == "X64" ]]; then
+          # The Mono formula no longer provides Intel macOS bottles.
+          brew install --cask mono-mdk
+          # Expose only Mono, not the SDK's NuGet shell wrapper.
+          mkdir -p "$RUNNER_TEMP/mono-bin"
+          ln -s /Library/Frameworks/Mono.framework/Versions/Current/bin/mono "$RUNNER_TEMP/mono-bin/mono"
+          echo "$RUNNER_TEMP/mono-bin" >> "$GITHUB_PATH"
+        else
+          brew install mono
+        fi
 
     - name: Install dependencies from pip
       run: |
@@ -139,26 +144,13 @@ jobs:
         vcpkgDirectory: '${{ github.workspace }}/3rd-party/vcpkg'
 
     - name: Configure NuGet Source
-      id: setup_nuget
       continue-on-error: true
       shell: 'bash'
       run: |
-        echo "$($VCPKG_ROOT/vcpkg fetch nuget | tail -n 1)"
         # https://learn.microsoft.com/en-us/vcpkg/consume/binary-caching-github-packages
+        NUGET_PATH="$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)"
 
-        # Retrieve vcpkg's nuget.
-        NUGET_PATH="$($VCPKG_ROOT/vcpkg fetch nuget | tail -n 1)"
-        MONO_WRAPPER=""
-
-
-        # Check if we actually need to call NuGet through mono.
-        # That would be the case if NuGet is the real PE32 executable
-        # instead of a shim.
-        if file "$NUGET_PATH" | grep -q "PE32"; then
-            MONO_WRAPPER="mono"
-        fi
-
-        $MONO_WRAPPER "$NUGET_PATH" \
+        mono "$NUGET_PATH" \
           sources add \
           -source "${{ env.FEED_URL }}" \
           -storepasswordincleartext \
@@ -166,23 +158,9 @@ jobs:
           -username "${{ env.USERNAME }}" \
           -password "${{ secrets.GITHUB_TOKEN }}"
 
-        $MONO_WRAPPER "$NUGET_PATH" \
+        mono "$NUGET_PATH" \
           setapikey "${{ secrets.GITHUB_TOKEN }}" \
           -source "${{ env.FEED_URL }}"
-
-    - name: Overwrite Homebrew nuget shim with nuget DLL
-      continue-on-error: true
-      if: ${{ steps.setup_nuget.outcome == 'success' && runner.os == 'macOS' }}
-      run: |
-        # Locate the real NuGet.exe in Homebrew’s Cellar
-        NUGET_EXE="$(brew --prefix nuget)/libexec/NuGet.exe"
-        if file "/opt/homebrew/bin/nuget" | grep -q "text"; then
-          # Remove the old shim and replace it with a symlink
-          echo "/opt/homebrew/bin/nuget is a shim, replacing it with $NUGET_EXE"
-          sudo rm -f /opt/homebrew/bin/nuget
-          sudo ln -s "$NUGET_EXE" /opt/homebrew/bin/nuget
-          sudo chmod +x /opt/homebrew/bin/nuget
-        fi
 
     - name: Determine cache key
       id: cache-key
