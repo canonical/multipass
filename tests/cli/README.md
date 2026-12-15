@@ -310,7 +310,7 @@ The balance comes from a table of per-test durations kept in the GitHub Actions 
 
 1. `PrepareDurations` restores the table once per target and shares it with all four runners as a run artifact. On a cache miss it shares an empty table, so every runner uses the same cold split.
 2. Each shard runs with `--store-durations --clean-durations`, which records only the tests it ran.
-3. Only successful `main` runs with no `pytest-extra-args` publish timings. `SaveDurations` requires all four shard files before replacing the baseline.
+3. Only successful `main` runs with no `pytest-extra-args` publish timings. If KVM setup prevents a shard from running, the timing refresh is skipped. Otherwise, `SaveDurations` requires a timing file from every shard before replacing the baseline.
 
 Filtered runs still use four shards. If fewer than four tests match, empty shards are expected. If no tests match at all, shard 1 fails the run.
 

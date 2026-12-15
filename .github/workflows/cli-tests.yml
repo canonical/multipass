@@ -165,6 +165,9 @@ jobs:
     name: CLI Tests (${{ matrix.label }})
     needs: [GetMatrix, PrepareDurations]
     runs-on: ${{ matrix.os }}
+    # Only skipped shards set this output, so a later success cannot clear it.
+    outputs:
+      shard-skipped: ${{ steps.run-cli-tests.outcome == 'skipped' && 'true' || '' }}
     if: ${{ needs.GetMatrix.outputs.has_targets == 'true' }}
     strategy:
       fail-fast: false
@@ -331,7 +334,7 @@ jobs:
           fail-on-error: false # fail job if there are test failures
 
       - name: Upload test durations
-        if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' }}
+        if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && steps.run-cli-tests.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix['durations-key'] }}-${{ matrix.shard }}
@@ -342,7 +345,9 @@ jobs:
   SaveDurations:
     name: Save test durations (${{ matrix.label }})
     needs: [GetMatrix, run-cli-tests]
-    if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && needs.GetMatrix.outputs.has_targets == 'true' }}
+    if: >-
+      github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' &&
+      needs.GetMatrix.outputs.has_targets == 'true' && needs.run-cli-tests.outputs.shard-skipped != 'true'
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.targets) }}
     uses: ./.github/workflows/test-durations.yml
