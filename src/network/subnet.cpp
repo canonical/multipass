@@ -52,7 +52,7 @@ namespace
         }
     }
     throw std::invalid_argument(
-        fmt::format("CIDR {:?} does not contain '/' seperator", cidr_string));
+        fmt::format("CIDR {:?} does not contain '/' separator", cidr_string));
 }
 
 [[nodiscard]] mp::IPAddress get_subnet_mask(mp::Subnet::PrefixLength prefix_length)
