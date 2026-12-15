@@ -147,9 +147,15 @@ jobs:
       continue-on-error: true
       shell: 'bash'
       run: |
-        # https://learn.microsoft.com/en-us/vcpkg/consume/binary-caching-github-packages
-        NUGET_PATH="$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)"
+        # ARM runners require system tools, so allow the download only for
+        # this fetch and expose the executable to subsequent vcpkg calls.
+        NUGET_PATH="$(env -u VCPKG_FORCE_SYSTEM_BINARIES "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)"
+        chmod +x "$NUGET_PATH"
+        mkdir -p "$RUNNER_TEMP/nuget-bin"
+        ln -s "$NUGET_PATH" "$RUNNER_TEMP/nuget-bin/nuget"
+        echo "$RUNNER_TEMP/nuget-bin" >> "$GITHUB_PATH"
 
+        # https://learn.microsoft.com/en-us/vcpkg/consume/binary-caching-github-packages
         mono "$NUGET_PATH" \
           sources add \
           -source "${{ env.FEED_URL }}" \
