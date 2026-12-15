@@ -235,8 +235,13 @@ jobs:
       run: |
         ctest -V
 
-    # Test both configurations, but publish only the release build and its symbols.
-    - name: Package
+    - name: Check for recompilation and package release builds
+      id: post-test-build
+      working-directory: ${{ env.BUILD_DIR }}
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/check-no-recompile.sh" ${{ matrix.build-type == 'RelWithDebInfo' && 'package' || 'all' }}
+
+    - name: Get package path
       if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       id: cmake-package-build
       uses: ./.github/actions/retry
@@ -251,8 +256,6 @@ jobs:
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
       run: >
-        cpack --config CPackConfig.cmake
-
         echo "name=$( ( Get-ChildItem .\packages\en-US\multipass-*.msi ).Name )" >>
         $env:GITHUB_OUTPUT
 
@@ -260,7 +263,7 @@ jobs:
         $env:GITHUB_OUTPUT
 
     - name: Get package logs
-      if: ${{ failure() && steps.cmake-package-build.outcome == 'failure' }}
+      if: ${{ failure() && matrix.build-type == 'RelWithDebInfo' && steps.post-test-build.outcome == 'failure' }}
       run: >
         ${{ format('cat {0}/_CPack_Packages/{1}', env.BUILD_DIR,
         runner.os == 'Windows' && 'win64/External/WiXOutput.log' || 'Darwin/productbuild/InstallOutput.log') }}
