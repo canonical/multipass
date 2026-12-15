@@ -127,7 +127,8 @@ def _open_seed_document(config, items) -> dict:
 
 def pytest_collection_finish(session):
     config = session.config
-    if config.option.collectonly:
+    # Pytest still calls this hook after the phase guard rejects a mixed run.
+    if config.option.collectonly or any(item.get_closest_marker("verify") for item in session.items):
         return
     if any(item.get_closest_marker("seed") for item in session.items):
         config.stash[SEED_DOCUMENT] = _open_seed_document(config, session.items)

@@ -56,7 +56,11 @@ def make_config():
 @pytest.fixture
 def upgrade_session(pytester, manifest):
     pytester.makeconftest("""
-        from upgrade.conftest import pytest_collection_finish, pytest_sessionfinish
+        from upgrade.conftest import (
+            pytest_collection_finish,
+            pytest_collection_modifyitems,
+            pytest_sessionfinish,
+        )
     """)
     pytester.makepyfile("""
         import pytest
@@ -89,6 +93,16 @@ def test_non_seed_runs_do_not_write_manifest(upgrade_session, manifest, args):
 
     assert result.ret == pytest.ExitCode.OK
     assert not manifest.exists()
+
+
+def test_rejected_mixed_run_preserves_manifest(upgrade_session, manifest):
+    original = json.dumps({"schema": upgrade.SCHEMA, "scenarios": {"upg-old": {"k": "v"}}})
+    manifest.write_text(original)
+
+    result = upgrade_session.runpytest("--cache-clear")
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert manifest.read_text() == original
 
 
 def test_seed_document_records_selected_scenarios(manifest):
