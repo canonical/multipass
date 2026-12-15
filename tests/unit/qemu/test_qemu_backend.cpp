@@ -1501,3 +1501,40 @@ TEST(QemuPlatform, baseQemuPlatformReturnsExpectedValues)
     EXPECT_TRUE(qemu_platform.vmstate_platform_args().isEmpty());
     EXPECT_TRUE(qemu_platform.get_directory_name().isEmpty());
 }
+
+TEST_F(QemuBackend, suspendWorksAfterForceStopOfSuspendedMachine)
+{
+    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
+        return std::move(mock_qemu_platform);
+    });
+
+    NiceMock<mpt::MockVMStatusMonitor> mock_monitor;
+    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
+
+    process_factory->register_callback(handle_qemu_system);
+
+    auto machine = backend.create_virtual_machine(default_description, key_provider, mock_monitor);
+
+    // first cycle: start and suspend
+    EXPECT_CALL(mock_monitor, persist_state_for(_, _)).Times(AnyNumber());
+    machine->start();
+    machine->state = mp::VirtualMachine::State::running;
+    machine->suspend();
+    ASSERT_EQ(machine->current_state(), mp::VirtualMachine::State::suspended);
+
+    // force stop of the suspended machine, then start it again from the off state
+    machine->shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff);
+    ASSERT_EQ(machine->current_state(), mp::VirtualMachine::State::off);
+
+    machine->start();
+    machine->state = mp::VirtualMachine::State::running;
+
+    // second suspend must go through suspending -> suspended again
+    Mock::VerifyAndClearExpectations(&mock_monitor);
+    EXPECT_CALL(mock_monitor, persist_state_for(_, _)).Times(AnyNumber());
+    EXPECT_CALL(mock_monitor, on_suspend());
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::suspending));
+    machine->suspend();
+
+    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::suspended);
+}
