@@ -92,7 +92,7 @@ jobs:
     - name: Set preferred tar
       id: preferred-tar
       run: |
-        # Prepend gnu-tar's (future) location to the path, to prioritize it over system tar
+        # Prefer the runner's GNU tar over system tar
         # Needed for cache: https://github.com/actions/cache?tab=readme-ov-file#pre-requisites
         echo "$( brew --prefix gnu-tar )/libexec/gnubin" >> ${GITHUB_PATH}
 
@@ -114,19 +114,7 @@ jobs:
           # Avoid reinstalling cmake
           brew list cmake > /dev/null || brew install cmake
 
-          brew install \
-            coreutils \
-            dylibbundler \
-            git \
-            glib \
-            gnu-tar \
-            libev \
-            libffi \
-            ninja \
-            pixman \
-            pkg-config \
-            python \
-            wget
+          brew install coreutils dylibbundler
 
           # vcpkg-libb2: libb2 currently requires the following programs:
           brew install autoconf autoconf-archive automake libtool
@@ -410,7 +398,6 @@ jobs:
       id: combine-package
       if: ${{ steps.retrieve-x86.outputs.download-path && steps.retrieve-arm.outputs.download-path }}
       run: |
-        brew install python
         brew install coreutils
         python3 -m pip install --user --upgrade lxml
 
