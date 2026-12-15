@@ -48,3 +48,9 @@ example, `canonical/setup-lxd` refreshes `lxd` from `latest/candidate`:
 - name: Install LXD
   uses: canonical/setup-lxd@<sha>
 ```
+
+**Known limitation:** Pre-installation protects the initial install or refresh,
+but the pinned `setup-lxd` action still runs `snap refresh lxd` without retries.
+That command queries the Snap Store even when LXD is up to date, so a Store
+outage can still fail the job. [canonical/setup-lxd#51](https://github.com/canonical/setup-lxd/pull/51)
+proposes retrying both installation and refresh in the upstream action.

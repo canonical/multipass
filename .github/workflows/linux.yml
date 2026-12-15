@@ -112,8 +112,8 @@ jobs:
         channel: stable
         classic: true
 
-    # setup-lxd always contacts the store; installing its channel first with
-    # retries leaves it only a no-op refresh.
+    # Pre-installation retries the download, but setup-lxd still queries the
+    # Store without retries. Upstream fix: https://github.com/canonical/setup-lxd/pull/51
     - name: Pre-install LXD
       uses: ./.github/actions/snap-install
       with:
