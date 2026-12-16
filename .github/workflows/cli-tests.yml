@@ -54,25 +54,21 @@ jobs:
   GetMatrix:
     runs-on: ubuntu-slim
     outputs:
-      matrix: ${{ steps.neo.outputs.matrix }}
-      targets: ${{ steps.neo.outputs.targets }}
-      has_targets: ${{ steps.neo.outputs.has_targets }}
+      matrix: ${{ steps.shards.outputs.matrix }}
+      targets: ${{ steps.shards.outputs.targets }}
+      has_targets: ${{ steps.shards.outputs.has_targets }}
     steps:
       - id: neo
         uses: actions/github-script@v9
         with:
           script: |
             const crypto = require('crypto');
-            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, PYTEST_EXTRA_ARGS, BACKEND_DRIVER, SHARDS} = process.env
+            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, BACKEND_DRIVER} = process.env
             const matrix = { include: [] };
 
             for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL }))
               if (value === '')
                 throw new Error(`${name.toLowerCase().replaceAll('_', '-')} set but empty!`);
-
-            if (!/^[1-9][0-9]*$/.test(SHARDS))
-              throw new Error(`shards must be a positive integer, got '${SHARDS}'`);
-            const splits = Number(SHARDS);
 
             const shortHash = str => crypto.createHash("sha256").update(str).digest("hex").slice(0, 12);
 
@@ -130,13 +126,25 @@ jobs:
               }
             }
 
-            // Keep the original targets for the per-target timing jobs.
-            const targets = matrix.include;
+            core.setOutput('targets', JSON.stringify(matrix.include));
+
+      - name: Expand targets into shards
+        id: shards
+        uses: actions/github-script@v9
+        env:
+          TARGETS: ${{ steps.neo.outputs.targets }}
+        with:
+          script: |
+            const {SHARDS, TARGETS} = process.env;
+            if (!/^[1-9][0-9]*$/.test(SHARDS))
+              throw new Error(`shards must be a positive integer, got '${SHARDS}'`);
+            const splits = Number(SHARDS);
+            const targets = JSON.parse(TARGETS);
             for (const target of targets) {
               target.splits = splits;
               target['durations-key'] = `cli-durations-${target.os}-${target['daemon-controller']}-${target['backend-driver']}`;
             }
-            matrix.include = targets.flatMap(target =>
+            const shards = targets.flatMap(target =>
               Array.from({ length: target.splits }, (_, i) => ({
                 ...target,
                 shard: i + 1,
@@ -144,18 +152,17 @@ jobs:
                 'concurrency-key': `${target['concurrency-key']}-${i + 1}`
               })));
 
-            core.setOutput('matrix', JSON.stringify(matrix));
+            core.setOutput('matrix', JSON.stringify({ include: shards }));
             core.setOutput('targets', JSON.stringify({ include: targets }));
-            core.setOutput('has_targets', String(matrix.include.length > 0));
+            core.setOutput('has_targets', String(targets.length > 0));
 
   PrepareDurations:
     needs: GetMatrix
     if: ${{ needs.GetMatrix.outputs.has_targets == 'true' }}
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.targets) }}
-    uses: ./.github/workflows/test-durations.yml
+    uses: ./.github/workflows/restore-test-durations.yml
     with:
-      mode: restore
       durations-key: ${{ matrix['durations-key'] }}
 
   run-cli-tests:
@@ -165,7 +172,7 @@ jobs:
     name: CLI Tests (${{ matrix.label }})
     needs: [GetMatrix, PrepareDurations]
     runs-on: ${{ matrix.os }}
-    # Only skipped shards set this output, so a later success cannot clear it.
+    # Shared by all shards, but empty values don't overwrite, so any skip sticks as 'true'.
     outputs:
       shard-skipped: ${{ steps.run-cli-tests.outcome == 'skipped' && 'true' || '' }}
     if: ${{ needs.GetMatrix.outputs.has_targets == 'true' }}
@@ -350,8 +357,7 @@ jobs:
       needs.GetMatrix.outputs.has_targets == 'true' && needs.run-cli-tests.outputs.shard-skipped != 'true'
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.targets) }}
-    uses: ./.github/workflows/test-durations.yml
+    uses: ./.github/workflows/save-test-durations.yml
     with:
-      mode: save
       durations-key: ${{ matrix['durations-key'] }}
       splits: ${{ matrix.splits }}

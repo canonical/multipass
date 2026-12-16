@@ -1,0 +1,31 @@
+name: Restore Test Durations
+
+# Share the same pytest-split timing table with every shard, or an empty table on a cache miss.
+
+on:
+  workflow_call:
+    inputs:
+      durations-key:
+        type: string
+        description: "Cache key prefix of the timing table"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v6
+        with:
+          path: test-durations.json
+          key: ${{ inputs['durations-key'] }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ inputs['durations-key'] }}-
+      - run: test -f test-durations.json || echo '{}' > test-durations.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: baseline-${{ inputs['durations-key'] }}
+          path: test-durations.json
+          if-no-files-found: error
+          overwrite: true

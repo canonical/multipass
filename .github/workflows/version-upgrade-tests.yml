@@ -61,21 +61,14 @@ env:
   PYTEST_EXTRA_ARGS: ${{ inputs['pytest-extra-args'] }}
   MANIFEST: reports/upgrade-manifest.json
   SPLITS: ${{ inputs.shards }}
-  # Also spelled out in the test-durations.yml calls, where `env` is unavailable.
-  DURATIONS_KEY: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
 
 jobs:
-  PrepareDurations:
-    uses: ./.github/workflows/test-durations.yml
-    with:
-      mode: restore
-      durations-key: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
-
-  # `env` is unavailable in `strategy`, so expand SPLITS into the shard list here.
+  # Validate the shard count and build the 1-based range for the matrix.
   GetShards:
     runs-on: ubuntu-slim
     outputs:
       shards: ${{ steps.shards.outputs.shards }}
+      durations-key: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
     steps:
       - id: shards
         run: |
@@ -84,6 +77,12 @@ jobs:
             exit 1
           fi
           echo "shards=[$(seq -s, 1 "${SPLITS}")]" >> "$GITHUB_OUTPUT"
+
+  PrepareDurations:
+    needs: GetShards
+    uses: ./.github/workflows/restore-test-durations.yml
+    with:
+      durations-key: ${{ needs.GetShards.outputs.durations-key }}
 
   upgrade-tests:
     name: Upgrade ${{ inputs['from-snap-channel'] }} -> ${{ inputs['to-snap-channel'] }} (Snap) [${{ matrix.shard }}/${{ strategy.job-total }}]
@@ -101,6 +100,7 @@ jobs:
         shard: ${{ fromJSON(needs.GetShards.outputs.shards) }}
     env:
       SHARD: ${{ matrix.shard }}
+      DURATIONS_KEY: ${{ needs.GetShards.outputs.durations-key }}
     steps:
       - name: Check out cli-tests
         uses: actions/checkout@v7
@@ -232,7 +232,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Report seed results
-        if: (success() || failure()) && steps.seed.outputs.empty != 'true'
+        if: ${{ !cancelled() && steps.seed.outputs.empty != 'true' }}
         uses: dorny/test-reporter@v3
         with:
           name: Upgrade seed results (X=${{ inputs['from-snap-channel'] }}) [${{ matrix.shard }}/${{ env.SPLITS }}]
@@ -241,7 +241,7 @@ jobs:
           fail-on-error: false
 
       - name: Report verify results
-        if: (success() || failure()) && steps.seed.outputs.empty != 'true'
+        if: ${{ !cancelled() && steps.seed.outputs.empty != 'true' }}
         uses: dorny/test-reporter@v3
         with:
           name: Upgrade verify results (Y=${{ inputs['to-snap-channel'] }}) [${{ matrix.shard }}/${{ env.SPLITS }}]
@@ -267,12 +267,11 @@ jobs:
 
   SaveDurations:
     name: Save upgrade test durations
-    needs: upgrade-tests
+    needs: [GetShards, upgrade-tests]
     # Upgrade regressions are non-blocking, so skip rather than fail on them; the
-    # shared workflow still rejects missing timings from otherwise passing runs.
+    # save workflow still rejects missing timings from otherwise passing runs.
     if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && needs.upgrade-tests.outputs.phase-failed != 'true' }}
-    uses: ./.github/workflows/test-durations.yml
+    uses: ./.github/workflows/save-test-durations.yml
     with:
-      mode: save
-      durations-key: upgrade-durations-ubuntu-latest-snap-${{ inputs['backend-driver'] }}
+      durations-key: ${{ needs.GetShards.outputs.durations-key }}
       splits: ${{ inputs.shards }}
