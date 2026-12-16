@@ -48,7 +48,7 @@ HEAD = "legacy-head"
 POST = "hcs-post"
 MOUNT_TARGET = "/home/ubuntu/upgrade-mount"
 
-# Networking scenario: extra interfaces on vSwitches created through Hyper-V, not by Multipass.
+# Network VM: extra interfaces on vSwitches created through Hyper-V, not by Multipass.
 NETWORK_VM = "upg-hcs-phase1-network"
 PRIVATE_SWITCH = "mpupg-hcs-private"
 PRIVATE_MAC = "52:54:00:4d:50:11"
@@ -520,9 +520,8 @@ class Migration:
     """The outcome of the one driver switch every verify test builds on."""
 
     output: object
-    # The main scenario's record, and the network scenario's if it was seeded.
     record: dict
-    network: dict | None
+    network: dict
     # The legacy records as they were right before the switch.
     vm_records: dict
     image_records: dict
@@ -537,14 +536,14 @@ def delete_all(names):
 def clean_up(record, network, governor):
     """Best effort: purge every scenario instance from both drivers and remove the host
     resources. Only switches towards hyperv, since switching to hcs would migrate."""
-    names = [*RECORD_KEY, *([NETWORK_VM] if network else [])]
+    names = [*RECORD_KEY, NETWORK_VM]
     try:
         if current_driver() == "hcs":
             delete_all(names)
             switch_driver("hyperv", governor)
         delete_all(names)
     finally:
-        for switch in (network or {}).get("networks", []):
+        for switch in network["networks"]:
             remove_switch(switch["switch"])
         mount = record["stopped"]["mount"]
         Path(mount["file"]).unlink(missing_ok=True)
@@ -556,14 +555,12 @@ def clean_up(record, network, governor):
 def migration(verify_manifest, multipassd_session_scoped):
     """The upgrade's single driver switch, shared by every verify test.
 
-    A real upgrade switches once and every eligible instance migrates together, so the
-    scenarios are verified against that one migration instead of each switching on its own
-    (which let one scenario's switch migrate another's instance).
+    A real upgrade switches once, so all instances are verified against that one migration.
     """
     if STOPPED_VM not in verify_manifest:
         pytest.skip(f"Scenario `{STOPPED_VM}` was not seeded; nothing to verify.")
     record = verify_manifest[STOPPED_VM]
-    network = verify_manifest.get(NETWORK_VM)
+    network = verify_manifest[NETWORK_VM]
 
     try:
         assert current_driver() == "hyperv"
@@ -573,8 +570,7 @@ def migration(verify_manifest, multipassd_session_scoped):
         assert state(DELETED_VM) == "Deleted"
         for key in RECORD_KEY.values():
             assert legacy_id_exists(record[key]["legacy_id"])
-        if network:
-            assert state(NETWORK_VM) == "Stopped"
+        assert state(NETWORK_VM) == "Stopped"
 
         # Running state is intentionally established after the upgrade. A standalone
         # daemon saves running VMs while it shuts down between seed and verify.
@@ -595,8 +591,7 @@ def migration(verify_manifest, multipassd_session_scoped):
 @pytest.mark.verify
 def test_hyperv_migration_verify_output(migration):
     """Exactly the eligible instances migrate; the others are refused with a reason."""
-    expected = {STOPPED_VM, *([NETWORK_VM] if migration.network else [])}
-    assert migrated_names(migration.output) == expected
+    assert migrated_names(migration.output) == {STOPPED_VM, NETWORK_VM}
     assert_output(
         migration.output,
         f"Cannot migrate {RUNNING_VM}: Hyper-V reports state 'Running'",
@@ -661,8 +656,6 @@ def test_hyperv_migration_verify_network(migration):
     """The network instance migrates with its extra interfaces on vSwitches Multipass
     didn't create."""
     network = migration.network
-    if network is None:
-        pytest.skip(f"Scenario `{NETWORK_VM}` was not seeded; nothing to verify.")
 
     # The extra interfaces stay on their vSwitches (an external switch's adapter can't be
     # bridged again) and keep their MACs.
@@ -703,14 +696,13 @@ def test_hyperv_migration_verify_follow_up(migration, multipassd_session_scoped)
     assert multipass("stop", SUSPENDED_VM)
     assert state(DELETED_VM) == "Deleted"
 
-    if network:
-        # The migration created the AZ networks, which share the Default Switch's vSwitch and
-        # also hand out leases to its instances. The retained original must still resolve its
-        # management IP on the Default Switch, rather than a stray AZ lease for its MAC.
-        assert multipass("start", NETWORK_VM, timeout=900)
-        assert management_ip(NETWORK_VM) in host_subnet(DEFAULT_SWITCH_HOST_VNIC)
-        assert identity(NETWORK_VM) == network["identity"]
-        assert multipass("stop", NETWORK_VM)
+    # The migration created the AZ networks, which share the Default Switch's vSwitch and
+    # also hand out leases to its instances. The retained original must still resolve its
+    # management IP on the Default Switch, rather than a stray AZ lease for its MAC.
+    assert multipass("start", NETWORK_VM, timeout=900)
+    assert management_ip(NETWORK_VM) in host_subnet(DEFAULT_SWITCH_HOST_VNIC)
+    assert identity(NETWORK_VM) == network["identity"]
+    assert multipass("stop", NETWORK_VM)
 
     pre_retry_disks = {
         name: [file_record(path) for path in legacy_layout(name)["disks"]]
@@ -725,7 +717,7 @@ def test_hyperv_migration_verify_follow_up(migration, multipassd_session_scoped)
         retry,
         f"Cannot migrate {STOPPED_VM}: name already taken",
         f"Cannot migrate {DELETED_VM}: instance is deleted",
-        *([f"Cannot migrate {NETWORK_VM}: name already taken"] if network else []),
+        f"Cannot migrate {NETWORK_VM}: name already taken",
     )
 
     for records in pre_retry_disks.values():
