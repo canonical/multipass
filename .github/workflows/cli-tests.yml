@@ -62,6 +62,9 @@ jobs:
           DISABLED_LINUX_RUNNERS: |
             ${{ vars.DISABLED_LINUX_RUNNERS }}
             ${{ vars[format('DISABLED_LINUX_RUNNERS_{0}', github.event_name)] }}
+          DISABLED_MACOS_RUNNERS: |
+            ${{ vars.DISABLED_MACOS_RUNNERS }}
+            ${{ vars[format('DISABLED_MACOS_RUNNERS_{0}', github.event_name)] }}
           DISABLED_WINDOWS_RUNNERS: |
             ${{ vars.DISABLED_WINDOWS_RUNNERS }}
             ${{ vars[format('DISABLED_WINDOWS_RUNNERS_{0}', github.event_name)] }}
@@ -71,6 +74,7 @@ jobs:
           const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
           const matrix = new Matrix({
             linux: process.env.DISABLED_LINUX_RUNNERS,
+            macos: process.env.DISABLED_MACOS_RUNNERS,
             windows: process.env.DISABLED_WINDOWS_RUNNERS
           });
           const { SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, BACKEND_DRIVER } = process.env;
