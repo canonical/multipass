@@ -15,7 +15,7 @@
 #
 #
 
-"""Unit tests for pairing the upgrade suite's verify run with its seed run."""
+"""Unit tests ensuring the upgrade suite's verify run selects the same scenarios as its seed run."""
 
 import json
 from types import SimpleNamespace
@@ -54,7 +54,7 @@ def make_config():
 
 
 @pytest.fixture
-def upgrade_session(pytester, manifest):
+def upgrade_hooks(pytester, manifest):
     pytester.makeconftest("""
         from upgrade.conftest import (
             pytest_collection_finish,
@@ -62,7 +62,12 @@ def upgrade_session(pytester, manifest):
             pytest_sessionfinish,
         )
     """)
-    pytester.makepyfile("""
+    return pytester
+
+
+@pytest.fixture
+def upgrade_session(upgrade_hooks):
+    upgrade_hooks.makepyfile("""
         import pytest
 
         @pytest.mark.seed
@@ -76,7 +81,35 @@ def upgrade_session(pytester, manifest):
         def test_verify():
             pass
     """)
-    return pytester
+    return upgrade_hooks
+
+
+def test_verify_runs_only_scenarios_seeded_by_this_shard(upgrade_hooks):
+    upgrade_hooks.makepyfile("""
+        import pytest
+
+        @pytest.mark.parametrize("name", [
+            pytest.param("a", marks=pytest.mark.scenario("upg-a")),
+            pytest.param("b", marks=pytest.mark.scenario("upg-b")),
+        ])
+        class TestUpgrade:
+            @pytest.mark.seed
+            def test_seed(self, name):
+                pass
+
+            @pytest.mark.verify
+            def test_verify(self, name):
+                pass
+    """)
+    seed = upgrade_hooks.runpytest(
+        "-v", "-m", "seed", "--splits=2", "--group=1", "--splitting-algorithm=least_duration"
+    )
+    seed.assert_outcomes(passed=1)
+    assert "test_seed[a] PASSED" in seed.stdout.str()
+
+    verify = upgrade_hooks.runpytest("-v", "-m", "verify")
+    verify.assert_outcomes(passed=1)
+    assert "test_verify[a] PASSED" in verify.stdout.str()
 
 
 def test_all_skipped_seed_writes_selection(upgrade_session, manifest):
