@@ -61,6 +61,8 @@ jobs:
               - 'docs/**'
             code:
               - ".github/actions/**"
+              - ".github/scripts/matrix/**"
+              - ".github/workflows/get-matrix.yml"
               - ".github/workflows/linux*"
               - ".github/workflows/macos.yml"
               - ".github/workflows/windows.yml"
@@ -89,6 +91,8 @@ jobs:
               - "git-hooks/**"
             ci-actions:
               - ".github/actions/**"
+              - ".github/scripts/matrix/**"
+              - ".github/workflows/get-matrix.yml"
               - ".github/workflows/ci-actions-tests.yml"
 
 

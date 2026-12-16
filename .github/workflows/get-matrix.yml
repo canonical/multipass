@@ -1,0 +1,46 @@
+name: Get CI matrix
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+    outputs:
+      matrix:
+        value: ${{ jobs.generate.outputs.matrix }}
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-slim
+    outputs:
+      matrix: ${{ steps.generate.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts/matrix
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Generate matrix
+        id: generate
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          # One runner label per line. Event-specific exclusions add to the platform list.
+          DISABLED_LINUX_RUNNERS: |
+            ${{ vars.DISABLED_LINUX_RUNNERS }}
+            ${{ vars[format('DISABLED_LINUX_RUNNERS_{0}', github.event_name)] }}
+          DISABLED_MACOS_RUNNERS: |
+            ${{ vars.DISABLED_MACOS_RUNNERS }}
+            ${{ vars[format('DISABLED_MACOS_RUNNERS_{0}', github.event_name)] }}
+          DISABLED_WINDOWS_RUNNERS: |
+            ${{ vars.DISABLED_WINDOWS_RUNNERS }}
+            ${{ vars[format('DISABLED_WINDOWS_RUNNERS_{0}', github.event_name)] }}
+        run: node .github/scripts/matrix
