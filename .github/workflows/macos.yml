@@ -15,6 +15,7 @@ concurrency:
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_UPGRADE: 1
   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
   FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
@@ -89,13 +90,6 @@ jobs:
       id: build-params
       uses: ./.github/actions/build-params
 
-    - name: Set preferred tar
-      id: preferred-tar
-      run: |
-        # Prepend gnu-tar's (future) location to the path, to prioritize it over system tar
-        # Needed for cache: https://github.com/actions/cache?tab=readme-ov-file#pre-requisites
-        echo "$( brew --prefix gnu-tar )/libexec/gnubin" >> ${GITHUB_PATH}
-
       # TODO: find a friendlier approach for installing pip packages on GitHub runners
     - name: Force pip to allow break-system-packages via pip.conf
       run: |
@@ -114,31 +108,24 @@ jobs:
           # Avoid reinstalling cmake
           brew list cmake > /dev/null || brew install cmake
 
-          brew install \
-            coreutils \
-            dylibbundler \
-            git \
-            glib \
-            gnu-tar \
-            libev \
-            libffi \
-            ninja \
-            pixman \
-            pkg-config \
-            python \
-            wget
+          brew install dylibbundler
 
           # vcpkg-libb2: libb2 currently requires the following programs:
           brew install autoconf autoconf-archive automake libtool
 
-    - name: Install NuGet dependencies from brew
+    - name: Install Mono for NuGet
       continue-on-error: true
       run: |
-        # Force brew nuget & mono
-        brew install nuget || true
-        brew install mono || true
-        brew link --overwrite mono
-        brew link --overwrite nuget
+        if [[ "$RUNNER_ARCH" == "X64" ]]; then
+          # The Mono formula no longer provides Intel macOS bottles. Install `mono-mdk` from cask, so we get a pre-compiled .pkg installer with `mono` in it, and escape the need to rebuild it on our side.
+          brew install --cask mono-mdk
+          # Expose only Mono, not the SDK's NuGet shell wrapper.
+          mkdir -p "$RUNNER_TEMP/mono-bin"
+          ln -s /Library/Frameworks/Mono.framework/Versions/Current/bin/mono "$RUNNER_TEMP/mono-bin/mono"
+          echo "$RUNNER_TEMP/mono-bin" >> "$GITHUB_PATH"
+        else
+          brew install mono
+        fi
 
     - name: Install dependencies from pip
       run: |
@@ -151,26 +138,19 @@ jobs:
         vcpkgDirectory: '${{ github.workspace }}/3rd-party/vcpkg'
 
     - name: Configure NuGet Source
-      id: setup_nuget
       continue-on-error: true
       shell: 'bash'
       run: |
-        echo "$($VCPKG_ROOT/vcpkg fetch nuget | tail -n 1)"
+        # ARM runners require system tools, so allow the download only for
+        # this fetch and expose the executable to subsequent vcpkg calls.
+        NUGET_PATH="$(env -u VCPKG_FORCE_SYSTEM_BINARIES "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)"
+        chmod +x "$NUGET_PATH"
+        mkdir -p "$RUNNER_TEMP/nuget-bin"
+        ln -s "$NUGET_PATH" "$RUNNER_TEMP/nuget-bin/nuget"
+        echo "$RUNNER_TEMP/nuget-bin" >> "$GITHUB_PATH"
+
         # https://learn.microsoft.com/en-us/vcpkg/consume/binary-caching-github-packages
-
-        # Retrieve vcpkg's nuget.
-        NUGET_PATH="$($VCPKG_ROOT/vcpkg fetch nuget | tail -n 1)"
-        MONO_WRAPPER=""
-
-
-        # Check if we actually need to call NuGet through mono.
-        # That would be the case if NuGet is the real PE32 executable
-        # instead of a shim.
-        if file "$NUGET_PATH" | grep -q "PE32"; then
-            MONO_WRAPPER="mono"
-        fi
-
-        $MONO_WRAPPER "$NUGET_PATH" \
+        mono "$NUGET_PATH" \
           sources add \
           -source "${{ env.FEED_URL }}" \
           -storepasswordincleartext \
@@ -178,23 +158,9 @@ jobs:
           -username "${{ env.USERNAME }}" \
           -password "${{ secrets.GITHUB_TOKEN }}"
 
-        $MONO_WRAPPER "$NUGET_PATH" \
+        mono "$NUGET_PATH" \
           setapikey "${{ secrets.GITHUB_TOKEN }}" \
           -source "${{ env.FEED_URL }}"
-
-    - name: Overwrite Homebrew nuget shim with nuget DLL
-      continue-on-error: true
-      if: ${{ steps.setup_nuget.outcome == 'success' && runner.os == 'macOS' }}
-      run: |
-        # Locate the real NuGet.exe in Homebrew’s Cellar
-        NUGET_EXE="$(brew --prefix nuget)/libexec/NuGet.exe"
-        if file "/opt/homebrew/bin/nuget" | grep -q "text"; then
-          # Remove the old shim and replace it with a symlink
-          echo "/opt/homebrew/bin/nuget is a shim, replacing it with $NUGET_EXE"
-          sudo rm -f /opt/homebrew/bin/nuget
-          sudo ln -s "$NUGET_EXE" /opt/homebrew/bin/nuget
-          sudo chmod +x /opt/homebrew/bin/nuget
-        fi
 
     - name: Determine cache key
       id: cache-key
@@ -309,12 +275,12 @@ jobs:
     - name: Package
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
-      run: >
+      run: |
         cmake --build . --target package
 
-        echo "name=$( basename *.pkg )" >> $GITHUB_OUTPUT
-
-        echo "path=$( greadlink -f *.pkg )" >> $GITHUB_OUTPUT
+        PKG=$(basename *.pkg)
+        echo "name=${PKG}" >> "$GITHUB_OUTPUT"
+        echo "path=${PWD}/${PKG}" >> "$GITHUB_OUTPUT"
 
     - name: Get package logs
       if: ${{ failure() && steps.cmake-package.outcome == 'failure' }}
@@ -410,8 +376,6 @@ jobs:
       id: combine-package
       if: ${{ steps.retrieve-x86.outputs.download-path && steps.retrieve-arm.outputs.download-path }}
       run: |
-        brew install python
-        brew install coreutils
         python3 -m pip install --user --upgrade lxml
 
         PKG=${{ needs.BuildAndTest.outputs.mac-x86-package-file-name }}
@@ -425,8 +389,8 @@ jobs:
           --app-signer - \
           ${PKG}
 
-        echo "name=${PKG}" >> $GITHUB_OUTPUT
-        echo "path=$( greadlink -f ${PKG} )" >> $GITHUB_OUTPUT
+        echo "name=${PKG}" >> "$GITHUB_OUTPUT"
+        echo "path=${PWD}/${PKG}" >> "$GITHUB_OUTPUT"
 
     - name: Upload combined macOS package
       if: ${{ steps.combine-package.outputs.path }}
