@@ -20,8 +20,11 @@
 
 #include <multipass/cli/command.h>
 
+#include <string>
+
 namespace multipass
 {
+class CertProvider;
 class Formatter;
 
 namespace cmd
@@ -29,7 +32,16 @@ namespace cmd
 class WaitReady final : public Command
 {
 public:
-    using Command::Command;
+    WaitReady(Rpc::StubInterface& stub,
+              Terminal* term,
+              const std::string& server_address,
+              const CertProvider* retry_cert_provider)
+        : Command(stub, term),
+          server_address{server_address},
+          retry_cert_provider{retry_cert_provider}
+    {
+    }
+
     ReturnCodeVariant run(ArgParser* parser) override;
 
     std::string name() const override;
@@ -38,6 +50,9 @@ public:
 
 private:
     WaitReadyRequest request;
+    std::string server_address;
+    // only set when the daemon's root certificate was missing at startup
+    const CertProvider* retry_cert_provider;
 
     ParseCode parse_args(ArgParser* parser);
 };

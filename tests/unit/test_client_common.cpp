@@ -30,9 +30,12 @@
 #include "temp_dir.h"
 
 #include <multipass/cli/client_common.h>
+#include <multipass/exceptions/file_open_failed_exception.h>
 #include <multipass/utils.h>
 
 #include <grpcpp/support/status.h>
+
+#include <chrono>
 
 namespace mp = multipass;
 namespace mpt = multipass::test;
@@ -72,6 +75,20 @@ struct TestClientCommon : public mpt::DaemonTestFixture
         config_builder.cert_provider = std::move(mock_cert_provider);
 
         return mpt::MockDaemon(config_builder.build());
+    }
+
+    // null credentials make every call fail with INVALID_ARGUMENT
+    void expect_channel_without_credentials()
+    {
+        const auto channel = mp::client::make_channel(server_address, *mock_cert_provider);
+        ASSERT_TRUE(channel);
+
+        grpc::ClientContext context;
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{5});
+        const auto stub = mp::Rpc::NewStub(channel);
+
+        EXPECT_EQ(stub->version(&context)->Finish().error_code(),
+                  grpc::StatusCode::INVALID_ARGUMENT);
     }
 
     std::unique_ptr<NiceMock<mpt::MockCertProvider>> mock_cert_provider{
@@ -119,6 +136,36 @@ TEST_F(TestClientCommon, noValidCertsCreatesNewCommonCert)
     EXPECT_TRUE(mp::client::make_channel(server_address, *mp::client::get_cert_provider()));
     EXPECT_TRUE(QFile::exists(common_cert_dir + "/" + mp::client_cert_file));
     EXPECT_TRUE(QFile::exists(common_cert_dir + "/" + mp::client_key_file));
+}
+
+TEST_F(TestClientCommon, emptyRootCertFailsCallsWithoutConnecting)
+{
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(""));
+
+    expect_channel_without_credentials();
+}
+
+TEST_F(TestClientCommon, missingRootCertFailsCallsWithoutConnecting)
+{
+    const auto [mock_platform, _] = mpt::MockPlatform::inject<NiceMock>();
+    EXPECT_CALL(*mock_platform, get_root_cert_dir())
+        .WillRepeatedly(Return(std::filesystem::path{temp_dir.path().toStdU16String()}));
+    // use the original implementation, so that it fails to open the missing file
+    EXPECT_CALL(*mock_utils, contents_of).WillOnce(&mp::utils::contents_of);
+
+    expect_channel_without_credentials();
+}
+
+TEST_F(TestClientCommon, throwsWhenExistingRootCertCannotBeOpened)
+{
+    const auto [mock_platform, _] = mpt::MockPlatform::inject<NiceMock>();
+    EXPECT_CALL(*mock_platform, get_root_cert_dir())
+        .WillRepeatedly(Return(std::filesystem::path{temp_dir.path().toStdU16String()}));
+    mpt::make_file_with_content(temp_dir.filePath("multipass_root_cert.pem"), mpt::root_cert);
+    EXPECT_CALL(*mock_utils, contents_of).WillOnce(Throw(mp::FileOpenFailedException{"root cert"}));
+
+    EXPECT_THROW(mp::client::make_channel(server_address, *mock_cert_provider),
+                 mp::FileOpenFailedException);
 }
 
 TEST(TestClientHandleUserPassword, defaultHasNoPassword)

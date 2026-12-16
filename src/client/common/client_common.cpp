@@ -18,7 +18,9 @@
 #include <multipass/cli/client_common.h>
 #include <multipass/constants.h>
 #include <multipass/exceptions/autostart_setup_exception.h>
+#include <multipass/exceptions/file_open_failed_exception.h>
 #include <multipass/exceptions/settings_exceptions.h>
+#include <multipass/file_ops.h>
 #include <multipass/format.h>
 #include <multipass/logging/log.h>
 #include <multipass/logging/standard_logger.h>
@@ -71,18 +73,38 @@ std::string message_box(const std::string& message)
     return '\n' + divider + '\n' + message + '\n' + divider + '\n';
 }
 
-grpc::SslCredentialsOptions get_ssl_credentials_opts_from(const mp::CertProvider& cert_provider)
+} // namespace
+
+std::shared_ptr<grpc::ChannelCredentials> mp::client::get_ssl_credentials(
+    const mp::CertProvider& cert_provider)
 {
+    const auto root_cert_path = MP_PLATFORM.get_root_cert_path();
+    std::string root_cert;
+
+    try
+    {
+        root_cert = MP_UTILS.contents_of(root_cert_path.u8string().c_str());
+    }
+    catch (const mp::FileOpenFailedException&)
+    {
+        // a missing cert is fine, as some commands (e.g. help) don't need the daemon
+        std::error_code err;
+        if (MP_FILEOPS.status(root_cert_path, err).type() != mp::fs::file_type::not_found)
+            throw;
+    }
+
+    // empty roots would make gRPC trust the default CAs; null credentials fail all calls
+    if (root_cert.empty())
+        return nullptr;
+
     auto opts = grpc::SslCredentialsOptions();
 
-    opts.pem_root_certs = MP_UTILS.contents_of(MP_PLATFORM.get_root_cert_path().u8string().c_str());
+    opts.pem_root_certs = root_cert;
     opts.pem_cert_chain = cert_provider.PEM_certificate();
     opts.pem_private_key = cert_provider.PEM_signing_key();
 
-    return opts;
+    return grpc::SslCredentials(opts);
 }
-
-} // namespace
 
 mp::ReturnCode mp::cmd::standard_failure_handler_for(const std::string& command,
                                                      std::ostream& cerr,
@@ -148,12 +170,16 @@ void mp::client::register_global_settings_handlers()
 std::shared_ptr<grpc::Channel> mp::client::make_channel(const std::string& server_address,
                                                         const mp::CertProvider& cert_provider)
 {
+    return make_channel(server_address, get_ssl_credentials(cert_provider));
+}
+
+std::shared_ptr<grpc::Channel> mp::client::make_channel(
+    const std::string& server_address,
+    const std::shared_ptr<grpc::ChannelCredentials>& credentials)
+{
     grpc::ChannelArguments channel_args;
     channel_args.SetString(GRPC_ARG_DEFAULT_AUTHORITY, "localhost");
-    return grpc::CreateCustomChannel(
-        server_address,
-        grpc::SslCredentials(get_ssl_credentials_opts_from(cert_provider)),
-        channel_args);
+    return grpc::CreateCustomChannel(server_address, credentials, channel_args);
 }
 
 std::string mp::client::get_server_address()

@@ -20,10 +20,12 @@
 #include "common_cli.h"
 
 #include <multipass/cli/argparser.h>
+#include <multipass/cli/client_common.h>
 #include <multipass/exceptions/cmd_exceptions.h>
 #include <multipass/timer.h>
 
 #include <chrono>
+#include <memory>
 
 namespace mp = multipass;
 namespace cmd = multipass::cmd;
@@ -77,13 +79,35 @@ mp::ReturnCodeVariant cmd::WaitReady::run(mp::ArgParser* parser)
 
     request.set_verbosity_level(parser->verbosityLevel());
 
-    ReturnCodeVariant return_code;
+    while (true)
+    {
+        // a fresh connection on each attempt picks up the certificate once the daemon writes it
+        std::unique_ptr<Rpc::Stub> fresh_stub;
 
-    while ((return_code = dispatch(&RpcMethod::wait_ready, request, on_success, on_failure)) ==
-           ReturnCode::Retry)
-        ;
+        if (retry_cert_provider)
+        {
+            const auto credentials = mp::client::get_ssl_credentials(*retry_cert_provider);
+            if (!credentials)
+            {
+                // the daemon has not created its root certificate yet
+                MP_UTILS.sleep_for(std::chrono::milliseconds(500));
+                continue;
+            }
 
-    return return_code;
+            fresh_stub = Rpc::NewStub(mp::client::make_channel(server_address, credentials));
+        }
+
+        auto* stub_to_use = fresh_stub ? fresh_stub.get() : stub;
+        const auto return_code = dispatch_rpc(stub_to_use,
+                                              &RpcMethod::wait_ready,
+                                              request,
+                                              on_success,
+                                              on_failure,
+                                              cerr);
+
+        if (return_code != ReturnCode::Retry)
+            return return_code;
+    }
 }
 
 std::string cmd::WaitReady::name() const

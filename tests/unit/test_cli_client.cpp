@@ -56,7 +56,9 @@
 #include <QtCore/QTemporaryDir>
 
 #include <chrono>
+#include <future>
 #include <initializer_list>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -3498,6 +3500,9 @@ TEST_F(Client, waitReadyCmdPollsDaemonOk)
     grpc::Status daemon_not_ready(grpc::StatusCode::NOT_FOUND,
                                   "cannot connect to the multipass socket");
 
+    // with the root certificate present, it is only read once, at startup
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(mpt::root_cert));
+
     InSequence seq;
     EXPECT_CALL(mock_daemon, wait_ready(_, _)).WillOnce(Return(daemon_not_ready));
     EXPECT_CALL(*mock_utils, sleep_for).Times(1);
@@ -3541,6 +3546,102 @@ TEST_F(Client, waitReadyCmdWithTimeoutFailsWhenDaemonFails)
     EXPECT_CALL(mock_daemon, wait_ready(_, _)).WillOnce(Return(daemon_failure));
 
     EXPECT_THAT(send_command({"wait-ready", "--timeout", "10"}), Eq(mp::ReturnCode::CommandFail));
+}
+
+TEST_F(Client, waitReadyCmdFailsOnDaemonInvalidArgument)
+{
+    ON_CALL(*mock_utils, sleep_for(_)).WillByDefault(Throw(std::runtime_error{"unexpected retry"}));
+
+    // with the root certificate present, an invalid argument error comes from the daemon
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(mpt::root_cert));
+    EXPECT_CALL(*mock_utils, sleep_for(_)).Times(0);
+    EXPECT_CALL(mock_daemon, wait_ready(_, _))
+        .WillOnce(Return(grpc::Status{grpc::StatusCode::INVALID_ARGUMENT, "Invalid credentials."}));
+
+    EXPECT_THAT(send_command({"wait-ready"}), Eq(mp::ReturnCode::CommandFail));
+}
+
+// The first read of the root certificate always happens at startup, in the Client constructor.
+// An empty certificate stands in for a missing one; both give null credentials.
+
+TEST_F(Client, waitReadyCmdWaitsForRootCertificate)
+{
+    // fail instead of looping forever if wait-ready retries more than expected
+    ON_CALL(*mock_utils, sleep_for(_)).WillByDefault(Throw(std::runtime_error{"unexpected retry"}));
+
+    InSequence seq;
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return("")).WillOnce(Return(""));
+    EXPECT_CALL(*mock_utils, sleep_for(std::chrono::milliseconds(500))).WillOnce(Return());
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(mpt::root_cert));
+    EXPECT_CALL(mock_daemon, wait_ready(_, _)).WillOnce(Return(grpc::Status::OK));
+
+    EXPECT_THAT(send_command({"wait-ready"}), Eq(mp::ReturnCode::Ok));
+}
+
+TEST_F(Client, waitReadyCmdReloadsRootCertificateWhenDaemonIsNotReady)
+{
+    ON_CALL(*mock_utils, sleep_for(_)).WillByDefault(Throw(std::runtime_error{"unexpected retry"}));
+    const grpc::Status daemon_not_ready{grpc::StatusCode::NOT_FOUND, "not ready"};
+
+    InSequence seq;
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return("")).WillOnce(Return(mpt::root_cert));
+    EXPECT_CALL(mock_daemon, wait_ready(_, _)).WillOnce(Return(daemon_not_ready));
+    EXPECT_CALL(*mock_utils, sleep_for(std::chrono::milliseconds(500))).WillOnce(Return());
+    // the certificate disappears again, e.g. while the daemon regenerates it
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(""));
+    EXPECT_CALL(*mock_utils, sleep_for(std::chrono::milliseconds(500))).WillOnce(Return());
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(mpt::root_cert));
+    EXPECT_CALL(mock_daemon, wait_ready(_, _)).WillOnce(Return(grpc::Status::OK));
+
+    EXPECT_THAT(send_command({"wait-ready"}), Eq(mp::ReturnCode::Ok));
+}
+
+TEST_F(Client, waitReadyCmdFailsOnDaemonErrorAfterRootCertificateAppears)
+{
+    ON_CALL(*mock_utils, sleep_for(_)).WillByDefault(Throw(std::runtime_error{"unexpected retry"}));
+
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return("")).WillOnce(Return(mpt::root_cert));
+    EXPECT_CALL(*mock_utils, sleep_for(_)).Times(0);
+    EXPECT_CALL(mock_daemon, wait_ready(_, _))
+        .WillOnce(Return(grpc::Status{grpc::StatusCode::INVALID_ARGUMENT, "invalid request"}));
+
+    EXPECT_THAT(send_command({"wait-ready"}), Eq(mp::ReturnCode::CommandFail));
+}
+
+TEST_F(Client, waitReadyCmdHelpDoesNotWaitForRootCertificate)
+{
+    ON_CALL(*mock_utils, sleep_for(_)).WillByDefault(Throw(std::runtime_error{"unexpected retry"}));
+
+    EXPECT_CALL(*mock_utils, contents_of(_)).WillOnce(Return(""));
+    EXPECT_CALL(*mock_utils, sleep_for(_)).Times(0);
+    EXPECT_CALL(mock_daemon, wait_ready(_, _)).Times(0);
+
+    EXPECT_THAT(send_command({"wait-ready", "-h"}), Eq(mp::ReturnCode::Ok));
+}
+
+TEST_F(Client, waitReadyCmdTimesOutWhileWaitingForRootCertificate)
+{
+    ON_CALL(*mock_utils, sleep_for(_)).WillByDefault(Throw(std::runtime_error{"unexpected retry"}));
+
+    std::promise<void> timed_out;
+    auto exit_called = timed_out.get_future();
+
+    // the mocked exit returns, so the certificate must appear afterwards for the command to end
+    EXPECT_CALL(*mock_utils, contents_of(_))
+        .WillOnce(Return(""))
+        .WillOnce(Return(""))
+        .WillOnce(Return(mpt::root_cert));
+    EXPECT_CALL(*mock_utils, exit(mp::timeout_exit_code)).WillOnce([&timed_out](int) {
+        timed_out.set_value();
+    });
+    EXPECT_CALL(*mock_utils, sleep_for(std::chrono::milliseconds(500)))
+        .WillOnce([&exit_called](const std::chrono::milliseconds&) {
+            // wait for the timer to fire, but never hang the test
+            EXPECT_EQ(exit_called.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+        });
+    EXPECT_CALL(mock_daemon, wait_ready(_, _)).WillOnce(Return(grpc::Status::OK));
+
+    send_command({"wait-ready", "--timeout", "1"});
 }
 
 // get/set cli tests
