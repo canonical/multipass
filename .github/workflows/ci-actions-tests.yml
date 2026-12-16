@@ -27,12 +27,6 @@ jobs:
             .github/scripts/matrix
             .github/workflows
 
-      # Matches the runtime the retry action declares (node24).
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
       - name: Run retry action tests
         working-directory: .github/actions/retry
         run: node --test
