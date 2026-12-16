@@ -21,9 +21,35 @@ env:
 jobs:
   GetMatrix:
     if: ${{ !cancelled() }}
-    uses: ./.github/workflows/get-matrix.yml
-    with:
-      platform: windows
+    runs-on: ubuntu-slim
+    outputs:
+      matrix: ${{ steps.generate.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts/matrix
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Generate matrix
+        id: generate
+        env:
+          DISABLED_WINDOWS_RUNNERS: |
+            ${{ vars.DISABLED_WINDOWS_RUNNERS }}
+            ${{ vars[format('DISABLED_WINDOWS_RUNNERS_{0}', github.event_name)] }}
+        shell: node {0}
+        run: |
+          const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
+          const matrix = new Matrix();
+
+          for (const buildType of ['Debug', 'RelWithDebInfo'])
+            matrix.add('windows', 'windows-2025', { name: 'Windows Server 2025', 'build-type': buildType });
+
+          matrix.write();
 
   BuildAndTest:
     needs: GetMatrix

@@ -16,8 +16,6 @@ concurrency:
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_UPGRADE: 1
-  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
   FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
   S3_BUCKET: multipass-ci
   USERNAME: ${{ github.repository_owner }}
@@ -26,9 +24,35 @@ env:
 jobs:
   GetMatrix:
     if: ${{ !cancelled() }}
-    uses: ./.github/workflows/get-matrix.yml
-    with:
-      platform: macos
+    runs-on: ubuntu-slim
+    outputs:
+      matrix: ${{ steps.generate.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts/matrix
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Generate matrix
+        id: generate
+        env:
+          DISABLED_MACOS_RUNNERS: |
+            ${{ vars.DISABLED_MACOS_RUNNERS }}
+            ${{ vars[format('DISABLED_MACOS_RUNNERS_{0}', github.event_name)] }}
+        shell: node {0}
+        run: |
+          const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
+          const matrix = new Matrix();
+
+          matrix.add('macos', 'macos-26', { name: 'macOS 26 (Apple Silicon)' });
+          matrix.add('macos', 'macos-26-intel', { name: 'macOS 26 Sequoia (Intel Silicon)' });
+
+          matrix.write();
 
   BuildAndTest:
     needs: GetMatrix
@@ -54,6 +78,8 @@ jobs:
     runs-on: ${{ matrix.runs-on }}
 
     env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       BUILD_DIR: ${{ github.workspace }}/build
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       RUST_DIR: ${{ github.workspace }}/rxx
@@ -383,6 +409,9 @@ jobs:
         retention-days: 7
 
   PublishMacOSPackage:
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
     needs: CombineMacOSPackage
     if: ${{ !cancelled() && success() }}
 

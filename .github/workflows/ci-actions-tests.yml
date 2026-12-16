@@ -25,6 +25,7 @@ jobs:
           sparse-checkout: |
             .github/actions
             .github/scripts/matrix
+            .github/workflows
 
       # Matches the runtime the retry action declares (node24).
       - name: Set up Node.js

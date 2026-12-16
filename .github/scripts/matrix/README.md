@@ -15,9 +15,14 @@ self-hosted-linux-s390x-resolute-medium
 
 Use one exact label per line. The workflow combines both lists, so remove
 or comment out the label in both lists to re-enable it. With no variables
-set, the build matrices in [index.js](index.js) and the CLI matrix in
-[cli-tests.yml](../../workflows/cli-tests.yml) use their defaults. Jobs with fixed
-`runs-on` labels are outside these lists.
+set, each workflow uses its default targets. Jobs with fixed runner labels
+are outside these lists.
+
+The `GetMatrix` jobs in [Linux](../../workflows/linux.yml),
+[macOS](../../workflows/macos.yml), [Windows](../../workflows/windows.yml)
+and [CLI tests](../../workflows/cli-tests.yml) define their own targets.
+The shared [Matrix class](index.js) filters those targets and writes the
+result to `GITHUB_OUTPUT`.
 
 An empty matrix skips its jobs. Version upgrade tests run only after the
 AMD64 snap is published. The macOS package job requires successful

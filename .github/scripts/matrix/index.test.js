@@ -4,13 +4,43 @@ const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { Matrix, generate } = require('./index');
+const { Matrix } = require('./index');
 
 const context = {
   GITHUB_EVENT_NAME: 'pull_request',
   GITHUB_REF: 'refs/pull/1/merge',
   GITHUB_REPOSITORY: 'canonical/multipass'
 };
+
+// Exercise the actual inline Node step so the tests follow workflow-owned build policy.
+function generate(workflow, overrides = {}) {
+  const root = join(__dirname, '../../..');
+  const path = join(root, '.github/workflows', workflow + '.yml');
+  const yaml = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
+  const script = yaml.match(/shell: node \{0\}\n( +)run: \|\n((?:\1 +.*\n|\n)+)/);
+  assert.ok(script, 'Missing matrix script in ' + workflow);
+
+  const dir = mkdtempSync(join(tmpdir(), 'matrix-'));
+  const output = join(dir, 'outputs');
+  try {
+    const env = {
+      ...process.env,
+      DISABLED_LINUX_RUNNERS: '',
+      DISABLED_MACOS_RUNNERS: '',
+      DISABLED_WINDOWS_RUNNERS: '',
+      ...overrides,
+      GITHUB_WORKSPACE: root,
+      GITHUB_OUTPUT: output
+    };
+    execFileSync(process.execPath, ['-'], { env, input: script[2] });
+    const line = readFileSync(output, 'utf8');
+    assert.match(line, /^matrix=.*\n$/);
+    const value = line.slice('matrix='.length).trim();
+    return value ? JSON.parse(value) : { include: [] };
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
 
 test('default Linux PR builds use the expected runners and CMake presets', () => {
   const release = { 'build-type': 'Release', 'cmake-preset': 'ci-snap' };
@@ -38,8 +68,16 @@ test('default macOS builds pair each runner with its display name', () => {
   ]);
 });
 
-test('unknown platforms are rejected', () => {
-  assert.throws(() => generate('unknown', {}), /Unknown matrix platform: unknown/);
+test('CLI tests filter snap runners independently of Windows packages', () => {
+  const result = generate('cli-tests', {
+    SNAP_CHANNEL: 'edge',
+    WINDOWS_PKG_URL: 'example.msi',
+    MACOS_PKG_URL: '<undefined>',
+    BACKEND_DRIVER: 'virtualbox',
+    DISABLED_LINUX_RUNNERS: 'ubuntu-latest'
+  });
+  assert.deepEqual(result.include.map(entry => entry['runs-on']),
+    ['self-hosted-linux-s390x-resolute-medium', 'windows-latest']);
 });
 
 test('duplicate and unknown exclusions do not affect other runners', () => {
@@ -115,29 +153,24 @@ function outputFile(t) {
   return join(dir, 'outputs');
 }
 
-test('the Node entry point writes a populated matrix after filtering', t => {
+test('no enabled targets produce an empty workflow output', t => {
   const output = outputFile(t);
-  const env = {
-    ...process.env,
-    PLATFORM: 'macos',
-    GITHUB_OUTPUT: output,
-    DISABLED_MACOS_RUNNERS: 'macos-26-intel'
-  };
-  execFileSync(process.execPath, [__dirname], { env });
-  const expected = { include: [{ 'runs-on': 'macos-26', name: 'macOS 26 (Apple Silicon)' }] };
-  assert.equal(readFileSync(output, 'utf8'), 'matrix=' + JSON.stringify(expected) + '\n');
+  const matrix = new Matrix({ GITHUB_OUTPUT: output, DISABLED_WINDOWS_RUNNERS: 'windows-2025' });
+  matrix.add('windows', 'windows-2025', {});
+  matrix.write();
+  assert.equal(readFileSync(output, 'utf8'), 'matrix=\n');
 });
 
-test('the Node entry point writes an empty value when there are no targets', t => {
-  const output = outputFile(t);
-  const env = {
-    ...process.env,
-    PLATFORM: 'windows',
-    GITHUB_OUTPUT: output,
-    DISABLED_WINDOWS_RUNNERS: 'windows-2025'
-  };
-  execFileSync(process.execPath, [__dirname], { env });
-  assert.equal(readFileSync(output, 'utf8'), 'matrix=\n');
+test('CLI tests skip unsupported Windows drivers', () => {
+  for (const driver of ['auto', 'hyperv']) {
+    const result = generate('cli-tests', {
+      SNAP_CHANNEL: '<undefined>',
+      WINDOWS_PKG_URL: 'example.msi',
+      MACOS_PKG_URL: '<undefined>',
+      BACKEND_DRIVER: driver
+    });
+    assert.deepEqual(result.include, []);
+  }
 });
 
 test('a populated matrix writes only its entries as a single JSON line', t => {
