@@ -73,7 +73,10 @@ std::string message_box(const std::string& message)
     return '\n' + divider + '\n' + message + '\n' + divider + '\n';
 }
 
-std::shared_ptr<grpc::ChannelCredentials> get_ssl_credentials(const mp::CertProvider& cert_provider)
+} // namespace
+
+std::shared_ptr<grpc::ChannelCredentials> mp::client::get_ssl_credentials(
+    const mp::CertProvider& cert_provider)
 {
     const auto root_cert_path = MP_PLATFORM.get_root_cert_path();
     std::string root_cert;
@@ -102,8 +105,6 @@ std::shared_ptr<grpc::ChannelCredentials> get_ssl_credentials(const mp::CertProv
 
     return grpc::SslCredentials(opts);
 }
-
-} // namespace
 
 mp::ReturnCode mp::cmd::standard_failure_handler_for(const std::string& command,
                                                      std::ostream& cerr,
@@ -169,11 +170,16 @@ void mp::client::register_global_settings_handlers()
 std::shared_ptr<grpc::Channel> mp::client::make_channel(const std::string& server_address,
                                                         const mp::CertProvider& cert_provider)
 {
+    return make_channel(server_address, get_ssl_credentials(cert_provider));
+}
+
+std::shared_ptr<grpc::Channel> mp::client::make_channel(
+    const std::string& server_address,
+    const std::shared_ptr<grpc::ChannelCredentials>& credentials)
+{
     grpc::ChannelArguments channel_args;
     channel_args.SetString(GRPC_ARG_DEFAULT_AUTHORITY, "localhost");
-    return grpc::CreateCustomChannel(server_address,
-                                     get_ssl_credentials(cert_provider),
-                                     channel_args);
+    return grpc::CreateCustomChannel(server_address, credentials, channel_args);
 }
 
 std::string mp::client::get_server_address()

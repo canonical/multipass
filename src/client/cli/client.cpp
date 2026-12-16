@@ -81,11 +81,12 @@ auto make_handler_unregisterer(mp::SettingsHandler* handler)
 } // namespace
 
 mp::Client::Client(ClientConfig& config)
-    : stub{mp::Rpc::NewStub(
-          mp::client::make_channel(config.server_address, *config.cert_provider))},
-      term{config.term},
-      aliases{AliasDict::load_file(config.term)}
+    : term{config.term}, aliases{AliasDict::load_file(config.term)}
 {
+    // keep the credentials, so wait-ready knows whether the root certificate was missing
+    const auto credentials = mp::client::get_ssl_credentials(*config.cert_provider);
+    stub = mp::Rpc::NewStub(mp::client::make_channel(config.server_address, credentials));
+
     add_command<cmd::Alias>(aliases);
     add_command<cmd::Aliases>(aliases);
     add_command<cmd::Authenticate>();
@@ -115,7 +116,9 @@ mp::Client::Client(ClientConfig& config)
     add_command<cmd::Umount>();
     add_command<cmd::Version>();
     add_command<cmd::Clone>();
-    add_command<cmd::WaitReady>();
+    // without credentials, wait-ready waits for the daemon to create its root certificate
+    add_command<cmd::WaitReady>(config.server_address,
+                                credentials ? nullptr : config.cert_provider.get());
     add_command<cmd::DisableZones>();
     add_command<cmd::EnableZones>();
     add_command<cmd::Zones>();
