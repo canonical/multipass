@@ -48,79 +48,73 @@ jobs:
   GetMatrix:
     runs-on: ubuntu-slim
     outputs:
-      matrix: ${{ steps.neo.outputs.matrix }}
-      has_targets: ${{ steps.neo.outputs.has_targets }}
+      matrix: ${{ steps.generate.outputs.matrix }}
     steps:
-      - id: neo
-        uses: actions/github-script@v9
+      - uses: actions/checkout@v7
         with:
-          script: |
-            const crypto = require('crypto');
-            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, PYTEST_EXTRA_ARGS, BACKEND_DRIVER} = process.env
-            const matrix = { include: [] };
+          sparse-checkout: .github/scripts/matrix
+          persist-credentials: false
 
-            for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL }))
-              if (value === '')
-                throw new Error(`${name.toLowerCase().replaceAll('_', '-')} set but empty!`);
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
 
-            const shortHash = str => crypto.createHash("sha256").update(str).digest("hex").slice(0, 12);
+      - name: Generate matrix
+        id: generate
+        env:
+          # One runner label per line. Event-specific exclusions add to the platform list.
+          DISABLED_LINUX_RUNNERS: |
+            ${{ vars.DISABLED_LINUX_RUNNERS }}
+            ${{ vars[format('DISABLED_LINUX_RUNNERS_{0}', github.event_name)] }}
+          DISABLED_WINDOWS_RUNNERS: |
+            ${{ vars.DISABLED_WINDOWS_RUNNERS }}
+            ${{ vars[format('DISABLED_WINDOWS_RUNNERS_{0}', github.event_name)] }}
+        shell: node {0}
+        run: |
+          const { createHash } = require('node:crypto');
+          const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
+          const matrix = new Matrix();
+          const { SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, BACKEND_DRIVER } = process.env;
 
-            if (SNAP_CHANNEL !== '<undefined>') {
-              for (const runner of [
-                'ubuntu-latest',
-                // 'self-hosted-linux-arm64-noble-edge',
-                'self-hosted-linux-s390x-resolute-medium'
-                ]) {
-                matrix.include.push({
-                  os: runner,
-                  label: `Snap (${runner})`,
-                  'daemon-controller': 'snap',
-                  'backend-driver': BACKEND_DRIVER,
-                  'sudo-cmd': 'sudo',
-                  'pkg-url': '',
-                  'cmd-prologue': '',
-                  'snap-channel': SNAP_CHANNEL,
-                  'concurrency-key': shortHash(SNAP_CHANNEL + runner)
-                });
-              }
-            }
+          for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL })) {
+            if (value === '')
+              throw new Error(`${name.toLowerCase().replaceAll('_', '-')} set but empty!`);
+          }
 
-            // macOS runs are disabled since GH macOS intel runners halt during execution
-            // and ARM ones simply not capable of nested virtualization.
-            if (false && MACOS_PKG_URL !== '<undefined>') {
-              matrix.include.push({
-                os: 'macos-15-intel',
-                label: 'macOS',
-                'daemon-controller': 'launchd',
+          const shortHash = str => createHash('sha256').update(str).digest('hex').slice(0, 12);
+
+          if (SNAP_CHANNEL && SNAP_CHANNEL !== '<undefined>') {
+            for (const runner of ['ubuntu-latest', 'self-hosted-linux-s390x-resolute-medium']) {
+              matrix.add('linux', runner, {
+                label: `Snap (${runner})`,
+                'daemon-controller': 'snap',
                 'backend-driver': BACKEND_DRIVER,
                 'sudo-cmd': 'sudo',
-                'pkg-url': MACOS_PKG_URL,
-                'pkg-download-destination': '$RUNNER_TEMP/multipass.pkg',
-                'cmd-prologue': 'arch -arch x86_64',
-                'concurrency-key': shortHash(MACOS_PKG_URL)
+                'pkg-url': '',
+                'cmd-prologue': '',
+                'snap-channel': SNAP_CHANNEL,
+                'concurrency-key': shortHash(SNAP_CHANNEL + runner)
               });
             }
+          }
 
-            // Hyper-V is not supported because Windows runners does not have
-            // the full Hyper-V feature enabled.
-            if(!['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
-              if (WINDOWS_PKG_URL !== '<undefined>') {
-                matrix.include.push({
-                  os: 'windows-latest',
-                  label: 'Windows',
-                  'daemon-controller': 'winsvc',
-                  'backend-driver': BACKEND_DRIVER,
-                  'sudo-cmd': 'gsudo',
-                  'pkg-url': WINDOWS_PKG_URL,
-                  'pkg-download-destination': '$env:RUNNER_TEMP\\multipass.msi',
-                  'cmd-prologue': '',
-                  'concurrency-key': shortHash(WINDOWS_PKG_URL)
-                });
-              }
-            }
+          // macOS CLI tests remain disabled: Intel runners hang and ARM lacks nested virtualization.
+          // Windows runners lack full Hyper-V support.
+          if (WINDOWS_PKG_URL && WINDOWS_PKG_URL !== '<undefined>' && !['auto', 'hyperv'].includes(BACKEND_DRIVER)) {
+            matrix.add('windows', 'windows-latest', {
+              label: 'Windows',
+              'daemon-controller': 'winsvc',
+              'backend-driver': BACKEND_DRIVER,
+              'sudo-cmd': 'gsudo',
+              'pkg-url': WINDOWS_PKG_URL,
+              'pkg-download-destination': '$env:RUNNER_TEMP\\multipass.msi',
+              'cmd-prologue': '',
+              'concurrency-key': shortHash(WINDOWS_PKG_URL)
+            });
+          }
 
-            core.setOutput('matrix', JSON.stringify(matrix));
-            core.setOutput('has_targets', String(matrix.include.length > 0));
+          matrix.write();
 
   run-cli-tests:
     concurrency:
@@ -128,8 +122,8 @@ jobs:
       cancel-in-progress: true
     name: CLI Tests (${{ matrix.label }})
     needs: GetMatrix
-    runs-on: ${{ matrix.os }}
-    if: ${{ needs.GetMatrix.outputs.has_targets == 'true' }}
+    runs-on: ${{ matrix.runs-on }}
+    if: ${{ needs.GetMatrix.outputs.matrix != '' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.matrix) }}
@@ -191,7 +185,7 @@ jobs:
       # KVM is not autoloaded on s390x; load it before the daemon starts.
       - name: Load KVM module (s390x)
         id: load-kvm
-        if: runner.os == 'Linux' && contains(matrix.os, 'self-hosted-linux-s390x')
+        if: runner.os == 'Linux' && contains(matrix.runs-on, 'self-hosted-linux-s390x')
         continue-on-error: true
         run: |
           sudo modprobe kvm
