@@ -37,11 +37,13 @@ STOPPED_VM = "upg-hcs-phase1-stopped"
 RUNNING_VM = "upg-hcs-phase1-running"
 SUSPENDED_VM = "upg-hcs-phase1-suspended"
 DELETED_VM = "upg-hcs-phase1-deleted"
+NETWORK_VM = "upg-hcs-phase1-network"
 RECORD_KEY = {
     STOPPED_VM: "stopped",
     RUNNING_VM: "running",
     SUSPENDED_VM: "suspended",
     DELETED_VM: "deleted",
+    NETWORK_VM: "network",
 }
 BASE = "legacy-base"
 HEAD = "legacy-head"
@@ -49,7 +51,6 @@ POST = "hcs-post"
 MOUNT_TARGET = "/home/ubuntu/upgrade-mount"
 
 # Network VM: extra interfaces on vSwitches created through Hyper-V, not by Multipass.
-NETWORK_VM = "upg-hcs-phase1-network"
 PRIVATE_SWITCH = "mpupg-hcs-private"
 PRIVATE_MAC = "52:54:00:4d:50:11"
 # An external switch rebinds a physical adapter, so it's only covered when an adapter that
@@ -420,7 +421,7 @@ def assert_stopped_guest(source):
 
 @pytest.mark.seed
 @pytest.mark.snapshot
-def test_hyperv_migration_seed(scenario, seed_manifest, multipassd_session_scoped):
+def test_hyperv_migration_seed(scenario, multipassd_session_scoped):
     assert current_driver() == "hyperv"
 
     mount_source = Path(cfg.storage_dir) / "hyperv-migration-mount"
@@ -479,7 +480,7 @@ def test_hyperv_migration_seed(scenario, seed_manifest, multipassd_session_scope
     record["deleted"] = source_record(DELETED_VM, deleted_layout)
 
     # All VMs share one driver switch, so pytest-split must seed them as one item.
-    seed_manifest[NETWORK_VM] = seed_network_vm()
+    record["network"] = seed_network_vm()
 
 
 def seed_network_vm():
@@ -507,6 +508,7 @@ def seed_network_vm():
         assert mac in macs, f"extra interface {mac} missing from the guest: {macs}"
 
     record = {
+        "legacy_id": legacy_layout(NETWORK_VM, include_disks=False)["id"],
         "networks": [{"switch": switch, "mac": mac} for switch, mac in networks],
         "macs": macs,
         "identity": identity(NETWORK_VM),
@@ -521,7 +523,6 @@ class Migration:
 
     output: object
     record: dict
-    network: dict
     # The legacy records as they were right before the switch.
     vm_records: dict
     image_records: dict
@@ -533,17 +534,16 @@ def delete_all(names):
             multipass("delete", name, "--force", timeout=300)
 
 
-def clean_up(record, network, governor):
+def clean_up(record, governor):
     """Best effort: purge every scenario instance from both drivers and remove the host
     resources. Only switches towards hyperv, since switching to hcs would migrate."""
-    names = [*RECORD_KEY, NETWORK_VM]
     try:
         if current_driver() == "hcs":
-            delete_all(names)
+            delete_all(RECORD_KEY)
             switch_driver("hyperv", governor)
-        delete_all(names)
+        delete_all(RECORD_KEY)
     finally:
-        for switch in network["networks"]:
+        for switch in record["network"]["networks"]:
             remove_switch(switch["switch"])
         mount = record["stopped"]["mount"]
         Path(mount["file"]).unlink(missing_ok=True)
@@ -560,7 +560,6 @@ def migration(verify_manifest, multipassd_session_scoped):
     if STOPPED_VM not in verify_manifest:
         pytest.skip(f"Scenario `{STOPPED_VM}` was not seeded; nothing to verify.")
     record = verify_manifest[STOPPED_VM]
-    network = verify_manifest[NETWORK_VM]
 
     try:
         assert current_driver() == "hyperv"
@@ -568,9 +567,9 @@ def migration(verify_manifest, multipassd_session_scoped):
         assert state(RUNNING_VM) == "Stopped"
         assert state(SUSPENDED_VM) == "Suspended"
         assert state(DELETED_VM) == "Deleted"
+        assert state(NETWORK_VM) == "Stopped"
         for key in RECORD_KEY.values():
             assert legacy_id_exists(record[key]["legacy_id"])
-        assert state(NETWORK_VM) == "Stopped"
 
         # Running state is intentionally established after the upgrade. A standalone
         # daemon saves running VMs while it shuts down between seed and verify.
@@ -583,9 +582,9 @@ def migration(verify_manifest, multipassd_session_scoped):
         pre_image_records = image_records()
         output = switch_driver("hcs", multipassd_session_scoped)
 
-        yield Migration(output, record, network, pre_vm_records, pre_image_records)
+        yield Migration(output, record, pre_vm_records, pre_image_records)
     finally:
-        clean_up(record, network, multipassd_session_scoped)
+        clean_up(record, multipassd_session_scoped)
 
 
 @pytest.mark.verify
@@ -655,7 +654,7 @@ def test_hyperv_migration_verify_stopped(migration):
 def test_hyperv_migration_verify_network(migration):
     """The network instance migrates with its extra interfaces on vSwitches Multipass
     didn't create."""
-    network = migration.network
+    network = migration.record["network"]
 
     # The extra interfaces stay on their vSwitches (an external switch's adapter can't be
     # bridged again) and keep their MACs.
@@ -676,7 +675,6 @@ def test_hyperv_migration_verify_follow_up(migration, multipassd_session_scoped)
     """What needs further driver switches, on top of the one migration. Runs last, as it
     moves the instances the other verify tests check."""
     record = migration.record
-    network = migration.network
     governor = multipassd_session_scoped
 
     # Switching back reveals the untouched originals. Stop the skipped instances and retry.
@@ -701,7 +699,7 @@ def test_hyperv_migration_verify_follow_up(migration, multipassd_session_scoped)
     # management IP on the Default Switch, rather than a stray AZ lease for its MAC.
     assert multipass("start", NETWORK_VM, timeout=900)
     assert management_ip(NETWORK_VM) in host_subnet(DEFAULT_SWITCH_HOST_VNIC)
-    assert identity(NETWORK_VM) == network["identity"]
+    assert identity(NETWORK_VM) == record["network"]["identity"]
     assert multipass("stop", NETWORK_VM)
 
     pre_retry_disks = {
