@@ -133,10 +133,17 @@ test('disabling the only Windows runner skips both builds', () => {
   assert.deepEqual(result.include, []);
 });
 
+test('missing and unset exclusions leave runners enabled', () => {
+  const matrix = new Matrix({ linux: undefined });
+  matrix.add('linux', 'ubuntu-latest');
+  matrix.add('windows', 'windows-2025');
+  assert.deepEqual(matrix.include.map(entry => entry['runs-on']), ['ubuntu-latest', 'windows-2025']);
+});
+
 test('a mixed matrix filters each platform independently and preserves job properties', () => {
   const matrix = new Matrix({
-    DISABLED_LINUX_RUNNERS: 'windows-latest\nubuntu-latest',
-    DISABLED_WINDOWS_RUNNERS: 'ubuntu-24.04-arm'
+    linux: 'windows-latest\nubuntu-latest',
+    windows: 'ubuntu-24.04-arm'
   });
   matrix.add('linux', 'ubuntu-latest', { label: 'AMD64' });
   matrix.add('linux', 'ubuntu-24.04-arm', { label: 'ARM' });
@@ -155,9 +162,9 @@ function outputFile(t) {
 
 test('no enabled targets produce an empty workflow output', t => {
   const output = outputFile(t);
-  const matrix = new Matrix({ GITHUB_OUTPUT: output, DISABLED_WINDOWS_RUNNERS: 'windows-2025' });
+  const matrix = new Matrix({ windows: 'windows-2025' });
   matrix.add('windows', 'windows-2025', {});
-  matrix.write();
+  matrix.write(output);
   assert.equal(readFileSync(output, 'utf8'), 'matrix=\n');
 });
 
@@ -175,8 +182,8 @@ test('CLI tests skip unsupported Windows drivers', () => {
 
 test('a populated matrix writes only its entries as a single JSON line', t => {
   const output = outputFile(t);
-  const matrix = new Matrix({ GITHUB_OUTPUT: output });
+  const matrix = new Matrix();
   matrix.add('linux', 'ubuntu-latest', { label: 'a=b\nc' });
-  matrix.write();
+  matrix.write(output);
   assert.equal(readFileSync(output, 'utf8'), 'matrix=' + JSON.stringify({ include: matrix.include }) + '\n');
 });

@@ -42,7 +42,7 @@ jobs:
         shell: node {0}
         run: |
           const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
-          const matrix = new Matrix();
+          const matrix = new Matrix({ macos: process.env.DISABLED_MACOS_RUNNERS });
 
           matrix.add('macos', 'macos-26', { name: 'macOS 26 (Apple Silicon)' });
           matrix.add('macos', 'macos-26-intel', { name: 'macOS 26 Sequoia (Intel Silicon)' });

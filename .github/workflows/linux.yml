@@ -33,7 +33,7 @@ jobs:
         shell: node {0}
         run: |
           const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
-          const matrix = new Matrix();
+          const matrix = new Matrix({ linux: process.env.DISABLED_LINUX_RUNNERS });
 
           function shouldRunCoverage() {
             const isUpstream = process.env.GITHUB_REPOSITORY === 'canonical/multipass';

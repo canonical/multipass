@@ -69,7 +69,10 @@ jobs:
         run: |
           const { createHash } = require('node:crypto');
           const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
-          const matrix = new Matrix();
+          const matrix = new Matrix({
+            linux: process.env.DISABLED_LINUX_RUNNERS,
+            windows: process.env.DISABLED_WINDOWS_RUNNERS
+          });
           const { SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, BACKEND_DRIVER } = process.env;
 
           for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL })) {

@@ -39,7 +39,7 @@ jobs:
         shell: node {0}
         run: |
           const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
-          const matrix = new Matrix();
+          const matrix = new Matrix({ windows: process.env.DISABLED_WINDOWS_RUNNERS });
 
           for (const buildType of ['Debug', 'RelWithDebInfo'])
             matrix.add('windows', 'windows-2025', { name: 'Windows Server 2025', 'build-type': buildType });
