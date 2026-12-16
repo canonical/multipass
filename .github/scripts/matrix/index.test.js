@@ -12,6 +12,43 @@ const context = {
   GITHUB_REPOSITORY: 'canonical/multipass'
 };
 
+test('default Linux PR builds use the expected runners and CMake presets', () => {
+  const release = { 'build-type': 'Release', 'cmake-preset': 'ci-snap' };
+  assert.deepEqual(generate('linux', context).include, [
+    { 'runs-on': 'ubuntu-latest', 'build-type': 'Debug', 'cmake-preset': 'ci-snap-debug' },
+    { 'runs-on': 'ubuntu-latest', ...release },
+    { 'runs-on': 'ubuntu-24.04-arm', ...release },
+    { 'runs-on': 'self-hosted-linux-ppc64el-resolute-medium', ...release },
+    { 'runs-on': 'self-hosted-linux-s390x-resolute-medium', ...release },
+    { 'runs-on': 'ubuntu-latest', 'build-type': 'Coverage', 'cmake-preset': 'ci-snap-coverage' }
+  ]);
+});
+
+test('default Windows builds include Debug and RelWithDebInfo', () => {
+  assert.deepEqual(generate('windows', {}).include, [
+    { 'runs-on': 'windows-2025', name: 'Windows Server 2025', 'build-type': 'Debug' },
+    { 'runs-on': 'windows-2025', name: 'Windows Server 2025', 'build-type': 'RelWithDebInfo' }
+  ]);
+});
+
+test('default macOS builds pair each runner with its display name', () => {
+  assert.deepEqual(generate('macos', {}).include, [
+    { 'runs-on': 'macos-26', name: 'macOS 26 (Apple Silicon)' },
+    { 'runs-on': 'macos-26-intel', name: 'macOS 26 Sequoia (Intel Silicon)' }
+  ]);
+});
+
+test('unknown platforms are rejected', () => {
+  assert.throws(() => generate('unknown', {}), /Unknown matrix platform: unknown/);
+});
+
+test('duplicate and unknown exclusions do not affect other runners', () => {
+  const result = generate('macos', {
+    DISABLED_MACOS_RUNNERS: 'macos-26\nmacos-26\nunknown-runner'
+  });
+  assert.deepEqual(result.include.map(entry => entry['runs-on']), ['macos-26-intel']);
+});
+
 test('Linux exclusions remove all matching build types and ignore commented labels', () => {
   const result = generate('linux', {
     ...context,
@@ -77,6 +114,19 @@ function outputFile(t) {
   t.after(() => rmSync(dir, { recursive: true }));
   return join(dir, 'outputs');
 }
+
+test('the Node entry point writes a populated matrix after filtering', t => {
+  const output = outputFile(t);
+  const env = {
+    ...process.env,
+    PLATFORM: 'macos',
+    GITHUB_OUTPUT: output,
+    DISABLED_MACOS_RUNNERS: 'macos-26-intel'
+  };
+  execFileSync(process.execPath, [__dirname], { env });
+  const expected = { include: [{ 'runs-on': 'macos-26', name: 'macOS 26 (Apple Silicon)' }] };
+  assert.equal(readFileSync(output, 'utf8'), 'matrix=' + JSON.stringify(expected) + '\n');
+});
 
 test('the Node entry point writes an empty value when there are no targets', t => {
   const output = outputFile(t);
