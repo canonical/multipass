@@ -106,26 +106,30 @@ jobs:
       uses: dtolnay/rust-toolchain@stable
 
     - name: Install dependencies from brew
-      run: |
-        # Avoid reinstalling cmake
-        brew list cmake > /dev/null || brew install cmake
+      uses: ./.github/actions/retry
+      with:
+        label: brew install
+        signatures: network
+        command: |
+          # Avoid reinstalling cmake
+          brew list cmake > /dev/null || brew install cmake
 
-        brew install \
-          coreutils \
-          dylibbundler \
-          git \
-          glib \
-          gnu-tar \
-          libev \
-          libffi \
-          ninja \
-          pixman \
-          pkg-config \
-          python \
-          wget
+          brew install \
+            coreutils \
+            dylibbundler \
+            git \
+            glib \
+            gnu-tar \
+            libev \
+            libffi \
+            ninja \
+            pixman \
+            pkg-config \
+            python \
+            wget
 
-        # vcpkg-libb2: libb2 currently requires the following programs:
-        brew install autoconf autoconf-archive automake libtool
+          # vcpkg-libb2: libb2 currently requires the following programs:
+          brew install autoconf autoconf-archive automake libtool
 
     - name: Install NuGet dependencies from brew
       continue-on-error: true
@@ -227,7 +231,11 @@ jobs:
         ${{ github.workspace }}
 
     - name: Build
-      run: cmake --build ${{ env.BUILD_DIR }}
+      uses: ./.github/actions/retry
+      with:
+        label: cmake --build
+        command: cmake --build "$BUILD_DIR"
+        signatures: network
 
     - name: Collect rust binary paths
       working-directory: ${{ env.RUST_DIR }}

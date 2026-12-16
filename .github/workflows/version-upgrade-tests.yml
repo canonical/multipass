@@ -65,6 +65,7 @@ jobs:
           sparse-checkout: |
             tests/cli
             tests/upgrade
+            .github/actions
 
       - uses: actions/setup-python@v7
         with:
@@ -84,7 +85,10 @@ jobs:
       #     wipe the very VMs the verify phase relies on.
       ##################################################################
       - name: Install Multipass (from / version X)
-        run: sudo snap install multipass --channel="${FROM_SNAP_CHANNEL}"
+        uses: ./.github/actions/snap-install
+        with:
+          name: multipass
+          channel: ${{ env.FROM_SNAP_CHANNEL }}
 
       - name: Record installed 'from' version
         shell: bash
@@ -118,9 +122,16 @@ jobs:
       ##################################################################
       - name: Upgrade Multipass (to / version Y)
         if: steps.seed.outputs.seed-exit == '' # only upgrade if seeding passed
+        uses: ./.github/actions/snap-install
+        with:
+          name: multipass
+          channel: ${{ env.TO_SNAP_CHANNEL }}
+          operation: refresh
+
+      - name: Wait for the upgraded daemon
+        if: steps.seed.outputs.seed-exit == ''
         shell: bash
         run: |
-          sudo snap refresh multipass --channel="${TO_SNAP_CHANNEL}"
           # As with the install above, wait for the refreshed daemon to finish
           # initializing (and rewrite its root cert) before the first client call.
           for _ in $(seq 1 60); do
