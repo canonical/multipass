@@ -117,7 +117,7 @@ jobs:
       continue-on-error: true
       run: |
         if [[ "$RUNNER_ARCH" == "X64" ]]; then
-          # The Mono formula no longer provides Intel macOS bottles.
+          # The Mono formula no longer provides Intel macOS bottles. Install `mono-mdk` from cask, so we get a pre-compiled .pkg installer with `mono` in it, and escape the need to rebuild it on our side.
           brew install --cask mono-mdk
           # Expose only Mono, not the SDK's NuGet shell wrapper.
           mkdir -p "$RUNNER_TEMP/mono-bin"
