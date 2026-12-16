@@ -20,33 +20,10 @@ env:
 
 jobs:
   GetMatrix:
-    runs-on: ubuntu-slim
     if: ${{ !cancelled() }}
-
-    outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-
-    steps:
-    - name: Determine build matrix
-      id: set-matrix
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const matrix = { include: [] };
-
-          matrix.include.push({
-              "name": "Windows Server 2025",
-              "runs-on": "windows-2025",
-              "build-type": "Debug",
-          });
-
-          matrix.include.push({
-              "name": "Windows Server 2025",
-              "runs-on": "windows-2025",
-              "build-type": "RelWithDebInfo",
-          });
-
-          core.setOutput('matrix', JSON.stringify(matrix));
+    uses: ./.github/workflows/get-matrix.yml
+    with:
+      platform: windows
 
   BuildAndTest:
     needs: GetMatrix
@@ -55,7 +32,7 @@ jobs:
       contents: read
       packages: write
 
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.GetMatrix.outputs.matrix != '' }}
 
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.matrix) }}
@@ -429,7 +406,7 @@ jobs:
 
   Report-Workflow-Failure:
     needs: [BuildAndTest, PublishWindowsPackage]
-    if: ${{ !cancelled() && !success() && github.event_name == 'schedule' }}
+    if: ${{ !cancelled() && failure() && github.event_name == 'schedule' }}
 
     runs-on: ubuntu-slim
 

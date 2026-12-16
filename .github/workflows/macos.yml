@@ -25,29 +25,10 @@ env:
 
 jobs:
   GetMatrix:
-    runs-on: ubuntu-slim
     if: ${{ !cancelled() }}
-
-    outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-
-    steps:
-    - name: Determine build matrix
-      id: set-matrix
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const matrix = { include: [] };
-
-          matrix.include.push({
-            "name": "macOS 26 (Apple Silicon)",
-            "runs-on": "macos-26",
-          },{
-            "name": "macOS 26 Sequoia (Intel Silicon)",
-            "runs-on": "macos-26-intel",
-          })
-
-          core.setOutput('matrix', JSON.stringify(matrix));
+    uses: ./.github/workflows/get-matrix.yml
+    with:
+      platform: macos
 
   BuildAndTest:
     needs: GetMatrix
@@ -56,7 +37,7 @@ jobs:
       contents: read
       packages: write
 
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.GetMatrix.outputs.matrix != '' }}
 
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.matrix) }}
@@ -64,11 +45,10 @@ jobs:
 
     outputs:
       build-label: ${{ steps.build-params.outputs.label }}
-      # Use artifacts from macos-26 and macos-26-intel in official package
-      mac-x86-package-artifact-name: ${{ steps.publish-data.outputs.macos-26-intel-package-artifact-name }}
-      mac-arm-package-artifact-name: ${{ steps.publish-data.outputs.macos-26-package-artifact-name }}
-      mac-x86-package-file-name: ${{ steps.publish-data.outputs.macos-26-intel-package-file-name }}
-      mac-arm-package-file-name: ${{ steps.publish-data.outputs.macos-26-package-file-name }}
+      mac-x86-package-artifact-name: ${{ steps.publish-data.outputs.X64-package-artifact-name }}
+      mac-arm-package-artifact-name: ${{ steps.publish-data.outputs.ARM64-package-artifact-name }}
+      mac-x86-package-file-name: ${{ steps.publish-data.outputs.X64-package-file-name }}
+      mac-arm-package-file-name: ${{ steps.publish-data.outputs.ARM64-package-file-name }}
 
     name: Build and Test (${{ matrix.name }})
     runs-on: ${{ matrix.runs-on }}
@@ -287,6 +267,7 @@ jobs:
       run: cat ${{ env.BUILD_DIR }}/_CPack_Packages/Darwin/productbuild/InstallOutput.log
 
     - name: Upload package
+      id: upload-package
       uses: actions/upload-artifact@v7
       with:
         name: ${{ matrix.runs-on }}-${{ steps.cmake-package.outputs.name }}
@@ -313,16 +294,13 @@ jobs:
         echo "##[warning] Public URL: ${{ steps.s3-upload.outputs.url }}"
 
     - name: Store publishing outputs
-      if: always()
+      if: ${{ !cancelled() && steps.upload-package.outcome == 'success' }}
       id: publish-data
       shell: bash
       run: |
         NAME="${{ steps.cmake-package.outputs.name }}"
-        ARTIFACT_NAME="${{ matrix.runs-on }}-package-artifact-name=${{ matrix.runs-on }}-${NAME}"
-        FILE_NAME="${{ matrix.runs-on }}-package-file-name=${NAME}"
-
-        echo "$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
-        echo "$FILE_NAME" >> "$GITHUB_OUTPUT"
+        echo "${RUNNER_ARCH}-package-artifact-name=${{ matrix.runs-on }}-${NAME}" >> "$GITHUB_OUTPUT"
+        echo "${RUNNER_ARCH}-package-file-name=${NAME}" >> "$GITHUB_OUTPUT"
 
         echo "${{ matrix.runs-on }}-s3-url=${{ steps.s3-upload.outputs.url }}" >> "$GITHUB_OUTPUT"
 
@@ -335,10 +313,13 @@ jobs:
         key: "sccache-${{ matrix.runs-on }}-${{ steps.cache-key.outputs.cache-key }}"
 
   CombineMacOSPackage:
-    # Want to run even if one of the builds above failed
-    if: ${{ !cancelled() && always() }}
-
-    needs: [BuildAndTest]
+    # Both artifacts can be available even if a later step failed.
+    if: ${{
+      !cancelled()
+      && needs.BuildAndTest.outputs.mac-x86-package-artifact-name != ''
+      && needs.BuildAndTest.outputs.mac-arm-package-artifact-name != ''
+      }}
+    needs: BuildAndTest
 
     permissions:
       contents: read
@@ -488,7 +469,7 @@ jobs:
 
   Report-Workflow-Failure:
     needs: [BuildAndTest, CombineMacOSPackage, PublishMacOSPackage]
-    if: ${{ !cancelled() && !success() && github.event_name == 'schedule' }}
+    if: ${{ !cancelled() && failure() && github.event_name == 'schedule' }}
 
     runs-on: ubuntu-slim
 
