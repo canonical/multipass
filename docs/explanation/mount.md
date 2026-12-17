@@ -52,7 +52,13 @@ If Multipass is installed via snap package, [snap confinement](https://snapcraft
 ````
 
 ````{tab-item} macOS
-Because mounts are performed as `root`, they allow write access to the whole host operating system. But since only privileged users (members of `sudo`, `wheel`, `admin` groups) can use Multipass, this isn't a concern on macOS.
+Mounts run as `root` and allow write access to host files. You should only share the directories the instance needs. However, macOS privacy controls can still prevent the Multipass daemon (`multipassd`) from reading protected folders such as Desktop, Documents and Downloads.
+
+If those folders appear empty in the instance, return `Permission denied`, or fail to mount with a `not readable` error, share a dedicated directory outside them instead, such as `~/MultipassShare`. Copy only the files you need into it.
+
+To share a protected folder, turn on `multipassd` in **System Settings > Privacy & Security > Full Disk Access**. If it is not listed, select **+** and add `/Library/Application Support/com.canonical.multipass/bin/multipassd` (for a standard package installation). If the change does not take effect immediately, restart `multipassd` or your Mac. [Full Disk Access](https://support.apple.com/en-us/149699) gives the daemon access to sensitive data well beyond the directory you mount.
+
+If the source is readable but a particular user in the instance cannot access files, see {ref}`explanation-id-mapping` instead.
 ````
 
 ````{tab-item} Windows
