@@ -148,15 +148,9 @@ TEST(PlatformWin, testInterpretationOfUnknownSettingsNotSupported)
             EXPECT_THROW(mp::platform::interpret_setting(k, v), mp::InvalidSettingException);
 }
 
-TEST(PlatformWin, wintermInExtraClientSettings)
+TEST(PlatformWin, noExtraClientSettings)
 {
-    auto extras = MP_PLATFORM.extra_client_settings();
-    ASSERT_EQ(extras.size(), 1);
-
-    auto& spec = **extras.begin();
-    MP_EXPECT_THROW_THAT(spec.interpret("wrong"),
-                         mp::InvalidSettingException,
-                         mpt::match_what(HasSubstr(mp::winterm_key)));
+    EXPECT_THAT(MP_PLATFORM.extra_client_settings(), IsEmpty());
 }
 
 TEST(PlatformWin, noExtraDaemonSettings)
@@ -272,33 +266,6 @@ TEST(PlatformWin, testDefaultDriver)
 TEST(PlatformWin, testDefaultPrivilegedMounts)
 {
     EXPECT_EQ(MP_PLATFORM.default_privileged_mounts(), "false");
-}
-
-TEST(PlatformWin, validWintermSettingValues)
-{
-    for (const auto x : {"none", "primary"})
-        EXPECT_EQ(mp::platform::interpret_setting(mp::winterm_key, x), x);
-}
-
-TEST(PlatformWin, wintermSettingValuesCaseInsensitive)
-{
-    for (const auto x : {"NoNe", "NONE", "nonE", "NonE"})
-        EXPECT_EQ(mp::platform::interpret_setting(mp::winterm_key, x), "none");
-
-    for (const auto x : {"pRIMARY", "Primary", "pRimarY"})
-        EXPECT_EQ(mp::platform::interpret_setting(mp::winterm_key, x), "primary");
-}
-
-TEST(PlatformWin, unsupportedWintermSettingValuesCauseException)
-{
-    for (const auto x : {"Unsupported", "values", "1", "000", "false", "True", "", "  "})
-        MP_EXPECT_THROW_THAT(mp::platform::interpret_setting(mp::winterm_key, x),
-                             mp::InvalidSettingException,
-                             Property(&mp::InvalidSettingException::what,
-                                      AllOf(HasSubstr(mp::winterm_key),
-                                            HasSubstr(x),
-                                            HasSubstr("none"),
-                                            HasSubstr("primary"))));
 }
 
 TEST(TestLegacyWinTermSyncLogging, loggingOnNoFile)

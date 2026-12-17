@@ -87,7 +87,6 @@ WiX is only one way to build msi files and they are independent technologies. Wi
     - [ ] Windows April 2018 Update required
   - [ ] Hypervisors
     - [ ] Installer enables HyperV
-  - [ ] Multipass icon present in Windows Terminal
   - [ ] Silent install (see Installation)
     - [ ] Specifying custom install directory works `INSTALLFOLDER=path\to\folder`
     - [ ] Specifying driver works `DRIVER=hcs|hyperv`

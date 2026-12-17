@@ -135,20 +135,6 @@ sftp_attributes_struct stat_to_attr(const WIN32_FILE_ATTRIBUTE_DATA* data)
     return attr;
 }
 
-QString interpret_winterm_setting(const QString& val)
-{
-    static const auto acceptable = QStringList{none, mp::petenv_default};
-
-    auto ret = val.toLower();
-    if (!acceptable.contains(ret))
-        throw mp::InvalidSettingException{
-            mp::winterm_key,
-            val,
-            QStringLiteral("Unknown value. Try one of these: %1.").arg(acceptable.join(", "))};
-
-    return ret;
-}
-
 QString locate_profiles_path()
 {
     // The profiles file is expected in
@@ -722,9 +708,6 @@ void mp::platform::Platform::set_server_socket_restrictions(const std::string& /
 
 QString mp::platform::interpret_setting(const QString& key, const QString& val)
 {
-    if (key == mp::winterm_key)
-        return interpret_winterm_setting(val);
-
     // this should not happen (settings should have found it to be an invalid key)
     throw InvalidSettingException(key, val, "Setting unavailable on Windows");
 }
@@ -1142,13 +1125,7 @@ auto mp::platform::Platform::extra_daemon_settings() const -> SettingSpec::Set
 
 auto mp::platform::Platform::extra_client_settings() const -> SettingSpec::Set
 {
-    SettingSpec::Set ret;
-    ret.insert(
-        std::make_unique<CustomSettingSpec>(winterm_key, petenv_default, [](const QString& val) {
-            return interpret_setting(winterm_key, val);
-        }));
-
-    return ret;
+    return {};
 }
 
 std::string mp::platform::Platform::alias_path_message() const

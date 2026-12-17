@@ -28,11 +28,6 @@ from cli.multipass import multipass, default_driver_name
 class TestSettings:
     def test_get_all_keys(self):
         expected_keys = [
-            *(
-                ["client.apps.windows-terminal.profiles"]
-                if sys.platform == "win32"
-                else []
-            ),
             "client.primary-name",
             "local.bridged-network",
             "local.driver",
