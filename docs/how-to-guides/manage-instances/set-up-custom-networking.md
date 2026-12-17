@@ -131,16 +131,16 @@ Another option is to install `NetworkManager`, but other network handlers need t
 (configure-networking-with-cloud-init)=
 ## Configure an extra interface on first boot
 
-Multipass generates the cloud-init `network-config` file for the default interface and any extra interfaces in `auto` mode.
-With `mode=manual`, Multipass attaches the extra interface and leaves it for you to configure inside the instance.
+Multipass configures the default interface and any extra interfaces in `auto` mode for you. If you add an interface with `mode=manual`, you need to configure it yourself inside the instance.
 
-You can use cloud-init user data to assign a static IP address to that interface.
-The `write_files` module creates a Netplan file and `runcmd` runs `netplan apply` later in the boot process.
-By then, cloud-init has already set up the initial network, so you cannot use this method to test a `network-config` file for that stage.
+You can do this on first boot with cloud-init user data. The example below gives the extra interface a static IP address. `write_files` creates a Netplan file and `runcmd` applies it.
+
+```{note}
+These commands run after cloud-init has set up the initial network, so you cannot use them to test your own `network-config` file.
+```
 
 This example uses the `localbr` host bridge from [step 1 of Configure static IPs](how-to-guides-manage-instances-configure-static-ips).
-Choose an unused IP address on the bridge's subnet and a unique MAC address.
-Save the following user data as `custom-network.yaml`. The `network` key belongs inside the Netplan file under `content`.
+Save the following user data as `custom-network.yaml`, replacing the IP address with an unused one on the bridge's subnet and the MAC address with a unique one.
 
 ```{code-block} yaml
 #cloud-config
@@ -162,7 +162,9 @@ runcmd:
   - [netplan, apply]
 ```
 
-Launch the instance using the same MAC address as in the Netplan file:
+The `network` key in this example belongs to the Netplan file under `content`. It is not a top-level cloud-init key.
+
+Launch the instance with the same MAC address:
 
 ```{code-block} text
 multipass launch --name test1 \
@@ -170,14 +172,14 @@ multipass launch --name test1 \
   --cloud-init custom-network.yaml
 ```
 
-Once cloud-init finishes, check that `extra0` has the address `10.13.31.13/24`:
+When the launch completes, check that `extra0` has the IP address you chose:
 
 ```{code-block} text
 multipass exec test1 -- ip -br -4 address show dev extra0
 ```
 
 ```{caution}
-Leave the default interface unchanged. Multipass uses it to connect to the instance over SSH.
+Do not change the configuration of the default interface. Multipass uses it to connect to the instance over SSH.
 ```
 
 ## Create an instance with a custom DNS
