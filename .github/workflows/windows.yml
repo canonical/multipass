@@ -238,26 +238,7 @@ jobs:
     - name: Check that tests did not invalidate the build
       shell: bash
       working-directory: ${{ env.BUILD_DIR }}
-      run: |
-        cmake --build . | tee post-test-build.log
-        if grep -q 'Building CXX' post-test-build.log; then
-          echo "::error::Running the tests caused C++ code to be recompiled. See this step's log for how to fix it."
-          cat <<'EOF'
-        A test step modified files that C++ objects depend on (e.g. generated headers),
-        so the build was no longer up to date after the tests.
-
-        To find the cause, reproduce it locally:
-          1. cmake --build <build-dir>
-          2. Run the tests as this job does (start with ctest)
-          3. ninja -C <build-dir> -d explain
-             The "ninja explain:" lines name the files that triggered the rebuild.
-
-        To fix it, make the tests write their outputs outside the files used by the C++
-        build. For example, Cargo tests use a separate CARGO_TARGET_DIR; see
-        CARGO_TEST_ENV in rxx/CMakeLists.txt.
-        EOF
-          exit 1
-        fi
+      run: cmake --build . | bash "$GITHUB_WORKSPACE/.github/scripts/check-build-invalidation.sh"
 
     # Test both configurations, but publish only the release build and its symbols.
     - name: Package
