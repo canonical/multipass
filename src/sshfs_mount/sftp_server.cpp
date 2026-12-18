@@ -599,6 +599,9 @@ void mp::SftpServer::run()
 
             if (status != 0)
             {
+                // TODO: Fix recovery when guest sshfs dies abruptly (e.g. SIGKILL): lazy-unmount
+                // (`umount -l`) and wait for completion so busy mountpoints do not fail with EBUSY
+                // and leave a stale ENOTCONN mount that breaks `create_sshfs_process`.
                 mpl::error(category,
                            "sshfs in the instance appears to have exited unexpectedly.  Trying to "
                            "recover.");

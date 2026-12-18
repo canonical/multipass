@@ -12,7 +12,8 @@ final _l10n = AppLocalizationsEn();
 
 final _zoneA = Zone(name: 'zone-a', available: true);
 final _zoneB = Zone(name: 'zone-b', available: true);
-final _unavailableZone = Zone(name: 'zone-c', available: false);
+final _unavailableZoneC = Zone(name: 'zone-c', available: false);
+final _unavailableZoneD = Zone(name: 'zone-d', available: false);
 
 Widget _buildDropdown(
   List<Zone> zones, {
@@ -39,7 +40,7 @@ void main() {
     testWidgets('lists every zone and marks the unavailable ones',
         (tester) async {
       await tester.pumpWidget(
-        _buildDropdown([_zoneA, _unavailableZone], value: 'zone-a'),
+        _buildDropdown([_zoneA, _unavailableZoneC], value: 'zone-a'),
       );
 
       expect(_dropdown(tester).items, {
@@ -52,7 +53,7 @@ void main() {
         (tester) async {
       final selections = <String?>[];
       await tester.pumpWidget(_buildDropdown(
-        [_unavailableZone, _zoneB, _zoneA],
+        [_unavailableZoneC, _zoneB, _zoneA],
         onChanged: selections.add,
       ));
 
@@ -82,7 +83,7 @@ void main() {
     testWidgets('shows an error when the selected zone is unavailable',
         (tester) async {
       await tester.pumpWidget(
-        _buildDropdown([_zoneA, _unavailableZone], value: 'zone-c'),
+        _buildDropdown([_zoneA, _unavailableZoneC], value: 'zone-c'),
       );
 
       expect(
@@ -92,11 +93,26 @@ void main() {
     });
 
     testWidgets(
-        'shows an error and selects nothing when all zones are '
+        'shows an error and selects the first zone when all zones are '
         'unavailable', (tester) async {
       final selections = <String?>[];
       await tester.pumpWidget(
-        _buildDropdown([_unavailableZone], onChanged: selections.add),
+        _buildDropdown([_unavailableZoneC, _unavailableZoneD],
+            onChanged: selections.add),
+      );
+
+      expect(selections, [_unavailableZoneC.name]);
+      expect(
+        find.text(_l10n.zoneDropdownAllZonesUnavailableError),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows an error and selects nothing when there are no zones',
+        (tester) async {
+      final selections = <String?>[];
+      await tester.pumpWidget(
+        _buildDropdown([], onChanged: selections.add),
       );
 
       expect(selections, isEmpty);

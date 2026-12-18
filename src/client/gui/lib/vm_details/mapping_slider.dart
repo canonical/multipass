@@ -26,14 +26,15 @@ class MappingSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     final scaledMin = mapping(min);
     final scaledMax = mapping(max);
-    // in case the max cannot be reached because of the mapping, add extra step
-    // this will cause the value to actually fall outside of max, but the caller can clamp it
-    final extraMaxStep = inverseMapping(scaledMax) < max ? 1 : 0;
+    // Add a step when the maximum is not reachable through the mapping.
+    // The caller can clamp the resulting value to max.
+    final extraMaxStep = min != max && inverseMapping(scaledMax) < max ? 1 : 0;
+    final divisions = math.max(1, scaledMax - scaledMin + extraMaxStep);
 
     return Slider(
       min: scaledMin.toDouble(),
       max: (scaledMax + extraMaxStep).toDouble(),
-      divisions: enabled ? scaledMax - scaledMin + extraMaxStep : null,
+      divisions: enabled ? divisions : null,
       value: mapping(value).toDouble(),
       onChanged: enabled
           ? (mappedValue) => onChanged(inverseMapping(mappedValue.toInt()))
