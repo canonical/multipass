@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <multipass/ip_address.h>
 #include <multipass/path.h>
 #include <multipass/singleton.h>
 
@@ -35,12 +36,10 @@ class ProcessFactory;
 
 namespace backend
 {
-class CreateBridgeException : public std::runtime_error
+class DBusException : public std::runtime_error
 {
 public:
-    CreateBridgeException(const std::string& detail,
-                          const QDBusError& dbus_error,
-                          bool rollback = false);
+    DBusException(const std::string& detail, const QDBusError& dbus_error);
 };
 } // namespace backend
 
@@ -50,6 +49,7 @@ public:
     using Singleton<Backend>::Singleton;
 
     virtual std::string create_bridge_with(const std::string& interface);
+    virtual void set_bridge_dns(const QString& bridge_name, const IPAddress& addr);
 
     // For detecting KVM
     virtual void check_for_kvm_support();
