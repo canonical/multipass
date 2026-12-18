@@ -779,9 +779,9 @@ bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
         mpl::trace(category,
                    "{}: cannot create path \'{}\' with permissions \'{}:{}\': permission denied",
                    __FUNCTION__,
+                   filename->string(),
                    parent_dir.ownerId(),
-                   parent_dir.groupId(),
-                   filename->string());
+                   parent_dir.groupId());
         return reply_perm_denied(msg);
     }
 
