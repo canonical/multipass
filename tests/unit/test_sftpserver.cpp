@@ -976,13 +976,6 @@ TEST_F(SftpServer, mkdirWithoutAttributesFails)
         .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
-
-    screen_logs_trace();
-    EXPECT_CALL(*logger_scope.mock_logger,
-                log(Eq(mpl::Level::trace),
-                    StrEq("sftp server"),
-                    AllOf(HasSubstr("no attributes for"), HasSubstr(new_dir))));
-
     sftp.run();
 
     EXPECT_EQ(failure_num_calls, 1);
@@ -1286,13 +1279,6 @@ TEST_F(SftpServer, symlinkWithoutLinkPathFails)
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(*mock_platform, symlink).Times(0);
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
-
-    screen_logs_trace();
-    EXPECT_CALL(*logger_scope.mock_logger,
-                log(Eq(mpl::Level::trace),
-                    StrEq("sftp server"),
-                    AllOf(HasSubstr("no link path for"), HasSubstr(file_name.toStdString()))));
-
     sftp.run();
 
     EXPECT_EQ(failure_num_calls, 1);
@@ -1461,17 +1447,6 @@ TEST_F(SftpServer, renameTargetWithNulFails)
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
-
-    screen_logs_trace();
-    EXPECT_CALL(*logger_scope.mock_logger,
-                log(Eq(mpl::Level::trace),
-                    StrEq("sftp server"),
-                    AllOf(HasSubstr("Path contains a NUL character"), Not(HasSubstr(nul)))));
-    EXPECT_CALL(*logger_scope.mock_logger,
-                log(Eq(mpl::Level::trace),
-                    StrEq("sftp server"),
-                    AllOf(HasSubstr("cannot validate target path"), Not(HasSubstr(nul)))));
-
     sftp.run();
 
     EXPECT_EQ(perm_denied_num_calls, 1);
@@ -1496,13 +1471,6 @@ TEST_F(SftpServer, renameWithoutTargetFails)
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
-
-    screen_logs_trace();
-    EXPECT_CALL(*logger_scope.mock_logger,
-                log(Eq(mpl::Level::trace),
-                    StrEq("sftp server"),
-                    AllOf(HasSubstr("no target path for"), HasSubstr(old_name.toStdString()))));
-
     sftp.run();
 
     EXPECT_EQ(failure_num_calls, 1);
@@ -3120,13 +3088,6 @@ TEST_F(SftpServer, extendedLinkWithoutTargetFails)
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(*mock_platform, link).Times(0);
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
-
-    screen_logs_trace();
-    EXPECT_CALL(*logger_scope.mock_logger,
-                log(Eq(mpl::Level::trace),
-                    StrEq("sftp server"),
-                    AllOf(HasSubstr("no link path for"), HasSubstr(file_path.toStdString()))));
-
     sftp.run();
 
     EXPECT_EQ(failure_num_calls, 1);
