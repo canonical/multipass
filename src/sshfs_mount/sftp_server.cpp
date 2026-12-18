@@ -491,7 +491,7 @@ bool mp::SftpServer::validate_path(const fs::path& current_path, bool follows_sy
     }
     catch (const fs::filesystem_error& e)
     {
-        mpl::trace(category, "Could not resolve path {} : {}", current_path.string(), e.what());
+        mpl::trace(category, "Could not resolve path {:?} : {}", current_path.string(), e.what());
         return false;
     }
 
@@ -531,7 +531,7 @@ std::optional<fs::path> mp::SftpServer::get_validated_path(fs::path path, bool f
     if (!validate_path(path, follows))
     {
         mpl::trace(category,
-                   "{}: cannot validate path '{}' against source '{}'",
+                   "{}: cannot validate path {:?} against source {:?}",
                    __FUNCTION__,
                    path.string(),
                    source_path.string());
@@ -742,10 +742,10 @@ bool mp::SftpServer::handle_fstat(SftpMessage& msg)
     if (!validate_path(path, follows_symlinks(msg.type())))
     {
         mpl::trace(category,
-                   "{}: cannot validate target path \'{}\' against source \'{}\'",
+                   "{}: cannot validate target path {:?} against source {:?}",
                    __FUNCTION__,
-                   path,
-                   source_path);
+                   path.string(),
+                   source_path.string());
         return reply_perm_denied(msg);
     }
 
@@ -766,7 +766,7 @@ bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
     const auto attributes = msg.attributes();
     if (!attributes)
     {
-        mpl::trace(category, "{}: no attributes for '{}'", __FUNCTION__, filename->string());
+        mpl::trace(category, "{}: no attributes for {:?}", __FUNCTION__, filename->string());
         return reply_failure(msg);
     }
 
@@ -777,7 +777,7 @@ bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
     if (!has_id_mappings_for(parent_dir))
     {
         mpl::trace(category,
-                   "{}: cannot create path \'{}\' with permissions \'{}:{}\': permission denied",
+                   "{}: cannot create path {:?} with permissions \'{}:{}\': permission denied",
                    __FUNCTION__,
                    filename->string(),
                    parent_dir.ownerId(),
@@ -787,14 +787,14 @@ bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
 
     if (!dir.mkdir(QString::fromStdString(filename->string())))
     {
-        mpl::trace(category, "{}: mkdir failed for '{}'", __FUNCTION__, filename->string());
+        mpl::trace(category, "{}: mkdir failed for {:?}", __FUNCTION__, filename->string());
         return reply_failure(msg);
     }
 
     if (!MP_PLATFORM.set_permissions(*filename, static_cast<fs::perms>(attributes->permissions)))
     {
         mpl::trace(category,
-                   "{}: set permissions failed for '{}'",
+                   "{}: set permissions failed for {:?}",
                    __FUNCTION__,
                    filename->string());
         return reply_failure(msg);
@@ -806,7 +806,7 @@ bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
     if (MP_PLATFORM.chown(filename->string().c_str(), rev_uid, rev_gid) < 0)
     {
         mpl::trace(category,
-                   "failed to chown '{}' to owner:{} and group:{}",
+                   "failed to chown {:?} to owner:{} and group:{}",
                    filename->string(),
                    rev_uid,
                    rev_gid);
@@ -826,7 +826,7 @@ bool mp::SftpServer::handle_rmdir(SftpMessage& msg)
     if (MP_FILEOPS.exists(current_dir) && !has_id_mappings_for(current_dir))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename->string());
         return reply_perm_denied(msg);
@@ -839,7 +839,7 @@ bool mp::SftpServer::handle_rmdir(SftpMessage& msg)
     if (err)
     {
         mpl::trace(category,
-                   "{}: rmdir failed for '{}': {}",
+                   "{}: rmdir failed for {:?}: {}",
                    __FUNCTION__,
                    filename->string(),
                    err.message());
@@ -859,7 +859,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
     const auto status = MP_FILEOPS.symlink_status(*filename, err);
     if (err && status.type() != fs::file_type::not_found)
     {
-        mpl::trace(category, "Cannot get status of '{}': {}", filename->string(), err.message());
+        mpl::trace(category, "Cannot get status of {:?}: {}", filename->string(), err.message());
         return reply_perm_denied(msg);
     }
     const auto exists = fs::is_symlink(status) || fs::is_regular_file(status);
@@ -870,7 +870,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
         (!exists && !has_id_mappings_for(current_dir)))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename->string());
         return reply_perm_denied(msg);
@@ -901,7 +901,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
     auto named_fd = MP_FILEOPS.open_fd(*filename, mode, msg->attr ? msg->attr->permissions : 0);
     if (named_fd->fd == -1)
     {
-        mpl::trace(category, "Cannot open '{}': {}", filename->string(), std::strerror(errno));
+        mpl::trace(category, "Cannot open {:?}: {}", filename->string(), std::strerror(errno));
         return reply_failure(msg);
     }
 
@@ -913,7 +913,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
         if (MP_PLATFORM.chown(filename->string().c_str(), new_uid, new_gid) < 0)
         {
             mpl::trace(category,
-                       "failed to chown '{}' to owner:{} and group:{}",
+                       "failed to chown {:?} to owner:{} and group:{}",
                        filename->string(),
                        new_uid,
                        new_gid);
@@ -946,13 +946,13 @@ int mp::SftpServer::handle_opendir(sftp_client_message msg)
     if (err.value() == int(std::errc::no_such_file_or_directory) ||
         err.value() == int(std::errc::no_such_process))
     {
-        mpl::trace(category, "Cannot open directory '{}': {}", filename->string(), err.message());
+        mpl::trace(category, "Cannot open directory {:?}: {}", filename->string(), err.message());
         return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "no such directory");
     }
 
     if (err.value() == int(std::errc::permission_denied))
     {
-        mpl::trace(category, "Cannot read directory '{}': {}", filename->string(), err.message());
+        mpl::trace(category, "Cannot read directory {:?}: {}", filename->string(), err.message());
         return reply_perm_denied(msg);
     }
 
@@ -960,7 +960,7 @@ int mp::SftpServer::handle_opendir(sftp_client_message msg)
     if (!has_id_mappings_for(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename->string());
         return reply_perm_denied(msg);
@@ -994,7 +994,7 @@ int mp::SftpServer::handle_read(sftp_client_message msg)
     if (MP_FILEOPS.lseek(file, msg->offset, SEEK_SET) == -1)
     {
         mpl::trace(category,
-                   "{}: cannot seek to position {} in '{}'",
+                   "{}: cannot seek to position {} in {:?}",
                    __FUNCTION__,
                    msg->offset,
                    path.string());
@@ -1011,7 +1011,7 @@ int mp::SftpServer::handle_read(sftp_client_message msg)
         return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_EOF, "End of file");
 
     mpl::trace(category,
-               "{}: read failed for '{}': {}",
+               "{}: read failed for {:?}: {}",
                __FUNCTION__,
                path.string(),
                std::strerror(errno));
@@ -1077,7 +1077,7 @@ bool mp::SftpServer::handle_readlink(SftpMessage& msg)
     auto raw_link = MP_FILEOPS.read_symlink(*filename, ec);
     if (ec)
     {
-        mpl::trace(category, "{}: invalid link for \'{}\'", __FUNCTION__, filename->string());
+        mpl::trace(category, "{}: invalid link for {:?}", __FUNCTION__, filename->string());
         return msg.reply_status(SftpStatus::no_such_file, "invalid link");
     }
 
@@ -1085,7 +1085,7 @@ bool mp::SftpServer::handle_readlink(SftpMessage& msg)
     if (!has_id_mappings_for(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename->string());
         return reply_perm_denied(msg);
@@ -1106,7 +1106,7 @@ bool mp::SftpServer::handle_realpath(SftpMessage& msg)
     if (!has_id_mappings_for(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename->string());
         return reply_perm_denied(msg);
@@ -1126,7 +1126,7 @@ bool mp::SftpServer::handle_remove(SftpMessage& msg)
     if (MP_FILEOPS.exists(file_info) && !has_id_mappings_for(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename->string());
         return reply_perm_denied(msg);
@@ -1139,7 +1139,7 @@ bool mp::SftpServer::handle_remove(SftpMessage& msg)
     if (err)
     {
         mpl::trace(category,
-                   "{}: cannot remove '{}': {}",
+                   "{}: cannot remove {:?}: {}",
                    __FUNCTION__,
                    filename->string(),
                    err.message());
@@ -1159,7 +1159,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     if (!source_info.isSymLink() && !MP_FILEOPS.exists(source_info))
     {
         mpl::trace(category,
-                   "{}: cannot rename \'{}\': no such file",
+                   "{}: cannot rename {:?}: no such file",
                    __FUNCTION__,
                    source->string());
         return msg.reply_status(SftpStatus::no_such_file, "no such file");
@@ -1168,7 +1168,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     if (!has_id_mappings_for(source_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    source->string());
         return reply_perm_denied(msg);
@@ -1177,7 +1177,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     const auto data = msg.data();
     if (!data)
     {
-        mpl::trace(category, "{}: no target path for '{}'", __FUNCTION__, source->string());
+        mpl::trace(category, "{}: no target path for {:?}", __FUNCTION__, source->string());
         return reply_failure(msg);
     }
 
@@ -1186,7 +1186,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     if (!validate_path(target, false))
     {
         mpl::trace(category,
-                   "{}: cannot validate target path {:?} against source \'{}\'",
+                   "{}: cannot validate target path {:?} against source {:?}",
                    __FUNCTION__,
                    target.string(),
                    source_path.string());
@@ -1197,7 +1197,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     if (MP_FILEOPS.exists(target_info) && !has_id_mappings_for(target_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    target.string());
         return reply_perm_denied(msg);
@@ -1209,7 +1209,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
         if (!MP_FILEOPS.remove(target_file))
         {
             mpl::trace(category,
-                       "{}: cannot remove \'{}\' for renaming",
+                       "{}: cannot remove {:?} for renaming",
                        __FUNCTION__,
                        target.string());
             return reply_failure(msg);
@@ -1220,7 +1220,7 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     if (!MP_FILEOPS.rename(source_file, target.string().c_str()))
     {
         mpl::trace(category,
-                   "{}: failed renaming \'{}\' to \'{}\'",
+                   "{}: failed renaming {:?} to {:?}",
                    __FUNCTION__,
                    source->string(),
                    target.string());
@@ -1258,7 +1258,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         if (!file_info.isSymLink() && !MP_FILEOPS.exists(file_info))
         {
             mpl::trace(category,
-                       "{}: cannot setstat '{}': no such file",
+                       "{}: cannot setstat {:?}: no such file",
                        __FUNCTION__,
                        filename.string());
             return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "no such file");
@@ -1269,7 +1269,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
     if (!has_id_mappings_for(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
                    filename.string());
         return reply_perm_denied(msg);
@@ -1280,7 +1280,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         QFile file{filename};
         if (!MP_FILEOPS.resize(file, msg->attr->size))
         {
-            mpl::trace(category, "{}: cannot resize '{}'", __FUNCTION__, filename.string());
+            mpl::trace(category, "{}: cannot resize {:?}", __FUNCTION__, filename.string());
             return reply_failure(msg);
         }
     }
@@ -1290,7 +1290,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         if (!MP_PLATFORM.set_permissions(filename, static_cast<fs::perms>(msg->attr->permissions)))
         {
             mpl::trace(category,
-                       "{}: set permissions failed for '{}'",
+                       "{}: set permissions failed for {:?}",
                        __FUNCTION__,
                        filename.string());
             return reply_failure(msg);
@@ -1302,7 +1302,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         if (MP_PLATFORM.utime(filename.string().c_str(), msg->attr->atime, msg->attr->mtime) < 0)
         {
             mpl::trace(category,
-                       "{}: cannot set modification date for '{}'",
+                       "{}: cannot set modification date for {:?}",
                        __FUNCTION__,
                        filename.string());
             return reply_failure(msg);
@@ -1320,7 +1320,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         if (!rev_mapped_uid || !rev_mapped_gid)
         {
             mpl::trace(category,
-                       "{}: cannot set ownership for \'{}\' without id mapping",
+                       "{}: cannot set ownership for {:?} without id mapping",
                        __FUNCTION__,
                        filename.string());
             return reply_perm_denied(msg);
@@ -1329,7 +1329,7 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         if (MP_PLATFORM.chown(filename.string().c_str(), *rev_mapped_uid, *rev_mapped_gid) < 0)
         {
             mpl::trace(category,
-                       "{}: cannot set ownership for '{}'",
+                       "{}: cannot set ownership for {:?}",
                        __FUNCTION__,
                        filename.string());
             return reply_failure(msg);
@@ -1349,7 +1349,7 @@ bool mp::SftpServer::handle_stat(SftpMessage& msg, const bool follow)
     if (!file_info.isSymLink() && !MP_FILEOPS.exists(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot stat \'{}\': no such file",
+                   "{}: cannot stat {:?}: no such file",
                    __FUNCTION__,
                    filename->string());
         return msg.reply_status(SftpStatus::no_such_file, "no such file");
@@ -1390,7 +1390,7 @@ bool mp::SftpServer::handle_symlink(SftpMessage& msg)
     const auto data = msg.data();
     if (!data)
     {
-        mpl::trace(category, "{}: no link path for '{}'", __FUNCTION__, symlink_target);
+        mpl::trace(category, "{}: no link path for {:?}", __FUNCTION__, symlink_target);
         return reply_failure(msg);
     }
 
@@ -1401,10 +1401,10 @@ bool mp::SftpServer::handle_symlink(SftpMessage& msg)
     if (!validate_path(link_path, false))
     {
         mpl::trace(category,
-                   "{}: cannot validate path {:?} against source \'{}\'",
+                   "{}: cannot validate path {:?} against source {:?}",
                    __FUNCTION__,
                    link_path.string(),
-                   source_path);
+                   source_path.string());
         return reply_perm_denied(msg);
     }
 
@@ -1413,9 +1413,9 @@ bool mp::SftpServer::handle_symlink(SftpMessage& msg)
     if (MP_FILEOPS.exists(file_info) && !has_id_mappings_for(file_info))
     {
         mpl::trace(category,
-                   "{}: cannot access path \'{}\' without id mapping: permission denied",
+                   "{}: cannot access path {:?} without id mapping: permission denied",
                    __FUNCTION__,
-                   link_path);
+                   link_path.string());
         return reply_perm_denied(msg);
     }
 
@@ -1424,10 +1424,10 @@ bool mp::SftpServer::handle_symlink(SftpMessage& msg)
                              QFileInfo{QString::fromStdString(symlink_target)}.isDir()))
     {
         mpl::trace(category,
-                   "{}: failure creating symlink from \'{}\' to \'{}\'",
+                   "{}: failure creating symlink from {:?} to {:?}",
                    __FUNCTION__,
                    symlink_target,
-                   link_path);
+                   link_path.string());
         return reply_failure(msg);
     }
 
@@ -1448,7 +1448,7 @@ int mp::SftpServer::handle_write(sftp_client_message msg)
     if (MP_FILEOPS.lseek(file, msg->offset, SEEK_SET) == -1)
     {
         mpl::trace(category,
-                   "{}: cannot seek to position {} in '{}'",
+                   "{}: cannot seek to position {} in {:?}",
                    __FUNCTION__,
                    msg->offset,
                    path.string());
@@ -1464,7 +1464,7 @@ int mp::SftpServer::handle_write(sftp_client_message msg)
         if (r == -1)
         {
             mpl::trace(category,
-                       "{}: write failed for '{}': {}",
+                       "{}: write failed for {:?}: {}",
                        __FUNCTION__,
                        path.string(),
                        std::strerror(errno));
@@ -1496,7 +1496,7 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
         const auto data = msg.data();
         if (!data)
         {
-            mpl::trace(category, "{}: no link path for '{}'", __FUNCTION__, old_name->string());
+            mpl::trace(category, "{}: no link path for {:?}", __FUNCTION__, old_name->string());
             return reply_failure(msg);
         }
 
@@ -1505,10 +1505,10 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
         if (!validate_path(new_name, follows_symlinks(msg.type())))
         {
             mpl::trace(category,
-                       "{}: cannot validate path {:?} against source \'{}\'",
+                       "{}: cannot validate path {:?} against source {:?}",
                        __FUNCTION__,
                        new_name.string(),
-                       source_path);
+                       source_path.string());
             return reply_perm_denied(msg);
         }
 
@@ -1516,19 +1516,19 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
         if (!has_id_mappings_for(file_info))
         {
             mpl::trace(category,
-                       "{}: cannot access path \'{}\' without id mapping: permission denied",
+                       "{}: cannot access path {:?} without id mapping: permission denied",
                        __FUNCTION__,
-                       old_name);
+                       old_name->string());
             return reply_perm_denied(msg);
         }
 
         if (!MP_PLATFORM.link(old_name->string().c_str(), new_name.string().c_str()))
         {
             mpl::trace(category,
-                       "{}: failed creating link from \'{}\' to \'{}\'",
+                       "{}: failed creating link from {:?} to {:?}",
                        __FUNCTION__,
-                       old_name,
-                       new_name);
+                       old_name->string(),
+                       new_name.string());
             return reply_failure(msg);
         }
     }
