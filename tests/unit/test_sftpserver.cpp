@@ -2161,6 +2161,7 @@ struct SftpServerReaddir : public SftpServer
 
     std::vector<mp::fs::path> entries;  // what the directory iterator lists
     std::vector<mp::fs::path> symlinks; // which of those it reports as symlinks
+    const mp::fs::path vanished_link{temp_path / "vanished-link"}; // a symlink not on disk
 
     std::size_t entries_read{0};
     mpt::MockDirectoryEntry directory_entry;
@@ -2206,6 +2207,41 @@ TEST_F(SftpServerReaddir, handlesReaddir)
 
     EXPECT_EQ(eof_num_calls, 1);
     EXPECT_THAT(given_names, ContainerEq(expected_entries));
+}
+
+TEST_F(SftpServerReaddir, readdirSkipsUnreadableSymlinks)
+{
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto readdir_msg = make_msg(SFTP_READDIR);
+
+    const auto kept_file = temp_path / "kept-file";
+    entries = {vanished_link, kept_file};
+    symlinks = {vanished_link};
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
+
+    EXPECT_THAT(given_names, ElementsAre(kept_file.filename()));
+}
+
+TEST_F(SftpServerReaddir, readdirOfOnlyUnreadableSymlinksRepliesEof)
+{
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto readdir_msg = make_msg(SFTP_READDIR);
+
+    entries = {vanished_link};
+    symlinks = {vanished_link};
+
+    int eof_num_calls{0};
+    EXPECT_CALL(mock_libssh, sftp_reply_status)
+        .WillRepeatedly(make_reply_status(readdir_msg.get(), SSH_FX_EOF, eof_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_names).Times(0);
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
+
+    EXPECT_EQ(eof_num_calls, 1);
+    EXPECT_THAT(given_names, IsEmpty());
 }
 
 TEST_F(SftpServerReaddir, readdirLongnameEndsWithEntryName)
