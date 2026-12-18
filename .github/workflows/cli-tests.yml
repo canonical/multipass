@@ -144,7 +144,7 @@ jobs:
             .github/actions
 
       - name: Set up Python virtual environment
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: '3.15'
           activate-environment: true
