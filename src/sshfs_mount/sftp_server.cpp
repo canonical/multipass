@@ -1055,7 +1055,7 @@ bool mp::SftpServer::handle_readdir(SftpMessage& msg)
         {
             attr = attr_from(file_info);
         }
-        const auto longname = longname_from(file_info, entry.path().string());
+        const auto longname = longname_from(file_info, entry.path().filename().string());
         msg.reply_names_add(entry.path().filename().string(), longname, attr);
         ++num_entries;
     }

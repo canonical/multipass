@@ -2227,6 +2227,20 @@ TEST_F(SftpServerReaddir, readdirLongnameEndsWithEntryName)
         ElementsAre(EndsWith(" " + entries[0].string()), EndsWith(" " + entries[1].string())));
 }
 
+TEST_F(SftpServerReaddir, readdirLongnameOmitsDirectory)
+{
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto readdir_msg = make_msg(SFTP_READDIR);
+
+    const mp::fs::path entry_name{"some-file"};
+    entries = {temp_path / entry_name};
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
+
+    EXPECT_THAT(given_longnames, ElementsAre(EndsWith(" " + entry_name.string())));
+}
+
 TEST_F(SftpServerReaddir, handlesReaddirAttributesPreserved)
 {
     const auto test_file_name = "test-file";
