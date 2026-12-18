@@ -37,6 +37,8 @@
 #include <multipass/ssh/plain_ssh_session.h>
 
 #include <algorithm>
+#include <fcntl.h>
+#include <fstream>
 #include <map>
 #include <queue>
 
@@ -2098,24 +2100,54 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
 
 namespace
 {
-struct SftpServerReaddir : public SftpServer
+struct SftpServerHandles : public SftpServer
+{
+    SftpServerHandles()
+    {
+        MP_DELEGATE_MOCK_CALLS_ON_BASE(file_ops, weakly_canonical, mp::FileOps);
+        EXPECT_CALL(file_ops, exists(A<const mp::fs::path&>())).WillRepeatedly(Return(true));
+        EXPECT_CALL(file_ops, ownerId).WillRepeatedly(Return(default_uid));
+        EXPECT_CALL(file_ops, groupId).WillRepeatedly(Return(default_gid));
+
+        const auto fake_handle = reinterpret_cast<ssh_string>(0xdeadbeefdeadbee4); // never read
+        EXPECT_CALL(mock_libssh, sftp_handle_alloc)
+            .WillRepeatedly(DoAll(SaveArg<1>(&handle_id), Return(fake_handle)));
+        EXPECT_CALL(mock_libssh, sftp_reply_handle).WillRepeatedly(Return(SSH_OK));
+        EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly(ReturnPointee(&handle_id));
+        EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+    }
+
+    mpt::TempDir temp_dir;
+    const mp::fs::path temp_path{temp_dir.path().toStdString()};
+
+    mpt::MockFileOps::GuardedMock guarded_file_ops{mpt::MockFileOps::inject<NiceMock>()};
+    mpt::MockFileOps& file_ops{*guarded_file_ops.first};
+
+    void* handle_id{nullptr}; // the last one the server registered
+    std::unique_ptr<sftp_client_message_struct> init_msg{make_msg(SSH_FXP_INIT)};
+};
+
+struct SftpServerReaddir : public SftpServerHandles
 {
     SftpServerReaddir()
     {
+        opendir_msg->filename = opendir_filename.data();
+
+        auto dir_iterator = std::make_unique<mpt::MockDirIterator>();
         EXPECT_CALL(directory_entry, path).WillRepeatedly([this]() -> const mp::fs::path& {
             return entries[entries_read - 1];
         });
         EXPECT_CALL(directory_entry, is_symlink()).WillRepeatedly([this] {
             return std::ranges::find(symlinks, entries[entries_read - 1]) != symlinks.end();
         });
-        EXPECT_CALL(dir_iterator, hasNext).WillRepeatedly([this] {
+        EXPECT_CALL(*dir_iterator, hasNext).WillRepeatedly([this] {
             return entries_read != entries.size();
         });
-        EXPECT_CALL(dir_iterator, next)
+        EXPECT_CALL(*dir_iterator, next)
             .WillRepeatedly(DoAll([this] { ++entries_read; }, ReturnRef(directory_entry)));
+        EXPECT_CALL(file_ops, dir_iterator)
+            .WillOnce(Return(ByMove(std::unique_ptr<mp::DirIterator>{std::move(dir_iterator)})));
 
-        EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly(Return(&dir_iterator));
-        EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
         EXPECT_CALL(mock_libssh, sftp_reply_names_add)
             .WillRepeatedly([this](auto, const char* name, const char* longname, auto attr) {
                 given_names.emplace_back(name);
@@ -2126,8 +2158,8 @@ struct SftpServerReaddir : public SftpServer
         EXPECT_CALL(mock_libssh, sftp_reply_names).WillRepeatedly(Return(SSH_OK));
     }
 
-    mpt::TempDir temp_dir;
-    const mp::fs::path temp_path{temp_dir.path().toStdString()};
+    std::string opendir_filename{temp_path.string()};
+    std::unique_ptr<sftp_client_message_struct> opendir_msg{make_msg(SFTP_OPENDIR)};
 
     std::vector<mp::fs::path> entries;  // what the directory iterator lists
     std::vector<mp::fs::path> symlinks; // which of those it reports as symlinks
@@ -2135,7 +2167,6 @@ struct SftpServerReaddir : public SftpServer
 
     std::size_t entries_read{0};
     mpt::MockDirectoryEntry directory_entry;
-    mpt::MockDirIterator dir_iterator;
 
     std::vector<mp::fs::path> given_names;
     std::vector<std::string> given_longnames;
@@ -2153,14 +2184,13 @@ TEST_F(SftpServerReaddir, handlesReaddir)
     ASSERT_TRUE(mp::fs::create_directory(test_dir));
 
     const auto test_file = temp_path / file_name;
-    mpt::make_file_with_content(test_file);
+    std::ofstream{test_file}; // not via file ops, which are mocked
 
     const auto test_link = temp_path / link_name;
     ASSERT_TRUE(MP_PLATFORM.symlink(test_file.string().c_str(),
                                     test_link.string().c_str(),
                                     mp::fs::is_directory(test_file)));
 
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
     auto readdir_msg_final = make_msg(SFTP_READDIR);
 
@@ -2182,7 +2212,6 @@ TEST_F(SftpServerReaddir, handlesReaddir)
 
 TEST_F(SftpServerReaddir, readdirSkipsUnreadableSymlinks)
 {
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
 
     const auto kept_file = temp_path / "kept-file";
@@ -2197,7 +2226,6 @@ TEST_F(SftpServerReaddir, readdirSkipsUnreadableSymlinks)
 
 TEST_F(SftpServerReaddir, readdirOfOnlyUnreadableSymlinksRepliesEof)
 {
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
 
     entries = {vanished_link};
@@ -2217,7 +2245,6 @@ TEST_F(SftpServerReaddir, readdirOfOnlyUnreadableSymlinksRepliesEof)
 
 TEST_F(SftpServerReaddir, readdirLongnameEndsWithEntryName)
 {
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
     auto readdir_msg_final = make_msg(SFTP_READDIR);
 
@@ -2236,7 +2263,6 @@ TEST_F(SftpServerReaddir, readdirLongnameEndsWithEntryName)
 
 TEST_F(SftpServerReaddir, readdirLongnameOmitsDirectory)
 {
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
 
     const mp::fs::path entry_name{"some-file"};
@@ -2252,13 +2278,12 @@ TEST_F(SftpServerReaddir, handlesReaddirAttributesPreserved)
 {
     const auto test_file_name = "test-file";
     auto test_file = temp_dir.path() + "/" + test_file_name;
-    mpt::make_file_with_content(test_file, "some content for the file to give it non-zero size");
+    std::ofstream{test_file.toStdString()} << "some content for the file to give it non-zero size";
 
     QFileDevice::Permissions expected_permissions = QFileDevice::WriteOwner |
                                                     QFileDevice::ExeGroup | QFileDevice::ReadOther;
     QFile::setPermissions(test_file, expected_permissions);
 
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
     auto readdir_msg_final = make_msg(SFTP_READDIR);
 
@@ -2764,11 +2789,32 @@ TEST_F(SftpServer, setstatChownFailsWhenNewIdsAreNotMapped)
     EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
-TEST_F(SftpServer, handlesWrites)
+namespace
 {
-    mpt::TempDir temp_dir;
+struct SftpServerFileHandle : public SftpServerHandles
+{
+    SftpServerFileHandle()
+    {
+        open_msg->filename = open_filename.data();
 
-    auto init_msg = make_msg(SSH_FXP_INIT);
+        // A real fd, for NamedFd to close
+        auto named_fd = file_ops.FileOps::open_fd(path, O_RDONLY | O_CREAT, 0600);
+        fd = named_fd->fd;
+
+        EXPECT_CALL(file_ops, symlink_status)
+            .WillRepeatedly(Return(mp::fs::file_status{mp::fs::file_type::regular}));
+        EXPECT_CALL(file_ops, open_fd).WillOnce(Return(ByMove(std::move(named_fd))));
+    }
+
+    const mp::fs::path path{temp_path / "test-file"};
+    std::string open_filename{path.string()};
+    std::unique_ptr<sftp_client_message_struct> open_msg{make_msg(SFTP_OPEN)};
+    int fd{-1};
+};
+} // namespace
+
+TEST_F(SftpServerFileHandle, handlesWrites)
+{
     auto write_msg1 = make_msg(SFTP_WRITE);
     auto data1 = make_data("The answer is ");
     write_msg1->data = data1.get();
@@ -2779,25 +2825,15 @@ TEST_F(SftpServer, handlesWrites)
     write_msg2->data = data2.get();
     write_msg2->offset = ssh_string_len(data1.get());
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
-
     std::stringstream stream;
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek).WillRepeatedly(Return(true));
-    EXPECT_CALL(*file_ops, write(fd, _, _))
+    EXPECT_CALL(file_ops, lseek).WillRepeatedly(Return(true));
+    EXPECT_CALL(file_ops, write(fd, _, _))
         .WillRepeatedly([&stream](int, const void* buf, size_t nbytes) {
             stream.write((const char*)buf, nbytes);
             return nbytes;
         });
-
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     int num_calls{0};
     auto reply_status = [&num_calls](auto, uint32_t status, auto) {
@@ -2814,27 +2850,15 @@ TEST_F(SftpServer, handlesWrites)
     EXPECT_EQ(stream.str(), "The answer is always 42");
 }
 
-TEST_F(SftpServer, writeCannotSeekFails)
+TEST_F(SftpServerFileHandle, writeCannotSeekFails)
 {
-    mpt::TempDir temp_dir;
-
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto write_msg = make_msg(SFTP_WRITE);
     auto data1 = make_data("The answer is ");
     write_msg->data = data1.get();
     write_msg->offset = 10;
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(-1));
 
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek(fd, _, _)).WillRepeatedly(Return(-1));
-
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     int failure_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_reply_status)
         .WillRepeatedly(make_reply_status(write_msg.get(), SSH_FX_FAILURE, failure_num_calls));
@@ -2845,28 +2869,16 @@ TEST_F(SftpServer, writeCannotSeekFails)
     EXPECT_EQ(failure_num_calls, 1);
 }
 
-TEST_F(SftpServer, writeFailureFails)
+TEST_F(SftpServerFileHandle, writeFailureFails)
 {
-    mpt::TempDir temp_dir;
-
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto write_msg = make_msg(SFTP_WRITE);
     auto data1 = make_data("The answer is ");
     write_msg->data = data1.get();
     write_msg->offset = 10;
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
+    EXPECT_CALL(file_ops, write(fd, _, _)).WillRepeatedly(Return(-1));
 
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
-    EXPECT_CALL(*file_ops, write(fd, _, _)).WillRepeatedly(Return(-1));
-
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     int failure_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_reply_status)
         .WillRepeatedly(make_reply_status(write_msg.get(), SSH_FX_FAILURE, failure_num_calls));
@@ -2877,33 +2889,20 @@ TEST_F(SftpServer, writeFailureFails)
     EXPECT_EQ(failure_num_calls, 1);
 }
 
-TEST_F(SftpServer, handlesReads)
+TEST_F(SftpServerFileHandle, handlesReads)
 {
-    mpt::TempDir temp_dir;
-
     std::string given_data{"some text"};
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto read_msg = make_msg(SFTP_READ);
     read_msg->offset = 0;
     read_msg->len = given_data.size();
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
-
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
-    EXPECT_CALL(*file_ops, read(fd, _, _))
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
+    EXPECT_CALL(file_ops, read(fd, _, _))
         .WillRepeatedly([&given_data, r = 0](int, void* buf, size_t count) mutable {
             ::memcpy(buf, given_data.c_str() + r, count);
             r += count;
             return count;
         });
-
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     int num_calls{0};
     auto reply_data = [&](sftp_client_message msg, const void* data, int len) {
@@ -2924,29 +2923,17 @@ TEST_F(SftpServer, handlesReads)
     ASSERT_EQ(num_calls, 1);
 }
 
-TEST_F(SftpServer, readCannotSeekFails)
+TEST_F(SftpServerFileHandle, readCannotSeekFails)
 {
-    mpt::TempDir temp_dir;
-
     std::string given_data{"some text"};
     const int seek_pos{10};
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto read_msg = make_msg(SFTP_READ);
     read_msg->offset = seek_pos;
     read_msg->len = given_data.size();
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
-
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek(fd, _, _)).WillRepeatedly(Return(-1));
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(-1));
 
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     int failure_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_reply_status)
         .WillRepeatedly(make_reply_status(read_msg.get(), SSH_FX_FAILURE, failure_num_calls));
@@ -2965,29 +2952,17 @@ TEST_F(SftpServer, readCannotSeekFails)
     EXPECT_EQ(failure_num_calls, 1);
 }
 
-TEST_F(SftpServer, readReturnsFailureFails)
+TEST_F(SftpServerFileHandle, readReturnsFailureFails)
 {
-    mpt::TempDir temp_dir;
-
     std::string given_data{"some text"};
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto read_msg = make_msg(SFTP_READ);
     read_msg->offset = 0;
     read_msg->len = given_data.size();
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
-
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
-    EXPECT_CALL(*file_ops, read(fd, _, _)).WillOnce(Return(-1));
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
+    EXPECT_CALL(file_ops, read(fd, _, _)).WillOnce(Return(-1));
 
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     int failure_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_reply_status)
         .WillRepeatedly(make_reply_status(read_msg.get(), SSH_FX_FAILURE, failure_num_calls));
@@ -3005,27 +2980,15 @@ TEST_F(SftpServer, readReturnsFailureFails)
     EXPECT_EQ(failure_num_calls, 1);
 }
 
-TEST_F(SftpServer, readReturnsZeroEndOfFile)
+TEST_F(SftpServerFileHandle, readReturnsZeroEndOfFile)
 {
-    mpt::TempDir temp_dir;
-
-    auto init_msg = make_msg(SSH_FXP_INIT);
     auto read_msg = make_msg(SFTP_READ);
     read_msg->offset = 0;
     read_msg->len = 10;
 
-    const auto path = mp::fs::path{temp_dir.path().toStdString()} / "test-file";
-    const auto fd = 123;
-    const auto named_fd = std::make_pair(path, fd);
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
+    EXPECT_CALL(file_ops, read(fd, _, _)).WillOnce(Return(0));
 
-    const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
-    EXPECT_CALL(*file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
-    EXPECT_CALL(*file_ops, read(fd, _, _)).WillOnce(Return(0));
-
-    EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&named_fd](auto...) {
-        return (void*)&named_fd;
-    });
-    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     int eof_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_reply_status)
         .WillRepeatedly(make_reply_status(read_msg.get(), SSH_FX_EOF, eof_num_calls));
