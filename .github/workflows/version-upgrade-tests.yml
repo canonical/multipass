@@ -250,7 +250,7 @@ jobs:
           fail-on-error: false
 
       - name: Upload test durations
-        if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && steps.seed.outputs.seed-exit == '' && steps.verify.outputs.verify-exit == '' }}
+        if: ${{ inputs.pytest-extra-args == '' && steps.seed.outputs.seed-exit == '' && steps.verify.outputs.verify-exit == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.DURATIONS_KEY }}-${{ matrix.shard }}

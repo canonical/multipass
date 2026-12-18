@@ -341,7 +341,7 @@ jobs:
           fail-on-error: false # fail job if there are test failures
 
       - name: Upload test durations
-        if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && steps.run-cli-tests.outcome == 'success' }}
+        if: ${{ inputs.pytest-extra-args == '' && steps.run-cli-tests.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix['durations-key'] }}-${{ matrix.shard }}
