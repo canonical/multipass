@@ -80,23 +80,23 @@ private:
     std::optional<fs::path> get_validated_path(fs::path path, bool follows) const;
 
     // Each handler returns whether its reply was sent
-    int handle_close(sftp_client_message msg);
-    bool handle_fstat(SftpMessage& msg);
-    bool handle_mkdir(SftpMessage& msg);
-    bool handle_rmdir(SftpMessage& msg);
-    int handle_open(sftp_client_message msg);
-    int handle_opendir(sftp_client_message msg);
-    int handle_read(sftp_client_message msg);
-    bool handle_readdir(SftpMessage& msg);
-    bool handle_readlink(SftpMessage& msg);
-    bool handle_realpath(SftpMessage& msg);
-    bool handle_remove(SftpMessage& msg);
-    bool handle_rename(SftpMessage& msg);
-    int handle_setstat(sftp_client_message msg);
-    bool handle_stat(SftpMessage& msg, bool follow);
-    bool handle_symlink(SftpMessage& msg);
-    int handle_write(sftp_client_message msg);
-    bool handle_extended(SftpMessage& msg);
+    [[nodiscard]] int handle_close(sftp_client_message msg);
+    [[nodiscard]] bool handle_fstat(SftpMessage& msg);
+    [[nodiscard]] bool handle_mkdir(SftpMessage& msg);
+    [[nodiscard]] bool handle_rmdir(SftpMessage& msg);
+    [[nodiscard]] int handle_open(sftp_client_message msg);
+    [[nodiscard]] int handle_opendir(sftp_client_message msg);
+    [[nodiscard]] int handle_read(sftp_client_message msg);
+    [[nodiscard]] bool handle_readdir(SftpMessage& msg);
+    [[nodiscard]] bool handle_readlink(SftpMessage& msg);
+    [[nodiscard]] bool handle_realpath(SftpMessage& msg);
+    [[nodiscard]] bool handle_remove(SftpMessage& msg);
+    [[nodiscard]] bool handle_rename(SftpMessage& msg);
+    [[nodiscard]] int handle_setstat(sftp_client_message msg);
+    [[nodiscard]] bool handle_stat(SftpMessage& msg, bool follow);
+    [[nodiscard]] bool handle_symlink(SftpMessage& msg);
+    [[nodiscard]] int handle_write(sftp_client_message msg);
+    [[nodiscard]] bool handle_extended(SftpMessage& msg);
 
     template <typename T>
     T* get_handle(sftp_client_message msg); // TODO@sftp drop

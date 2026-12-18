@@ -103,49 +103,49 @@ auto make_sftp_session(ssh_session session, ssh_channel channel)
     return sftp_server_session;
 }
 
-int reply_ok(sftp_client_message msg)
+[[nodiscard]] int reply_ok(sftp_client_message msg)
 {
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_OK, nullptr);
 }
 
-bool reply_ok(mp::SftpMessage& msg)
+[[nodiscard]] bool reply_ok(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::ok);
 }
 
-int reply_failure(sftp_client_message msg)
+[[nodiscard]] int reply_failure(sftp_client_message msg)
 {
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_FAILURE, nullptr);
 }
 
-bool reply_failure(mp::SftpMessage& msg)
+[[nodiscard]] bool reply_failure(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::failure);
 }
 
-int reply_perm_denied(sftp_client_message msg)
+[[nodiscard]] int reply_perm_denied(sftp_client_message msg)
 {
     return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_PERMISSION_DENIED, "permission denied");
 }
 
-bool reply_perm_denied(mp::SftpMessage& msg)
+[[nodiscard]] bool reply_perm_denied(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::permission_denied, "permission denied");
 }
 
-int reply_bad_handle(sftp_client_message msg, const char* type)
+[[nodiscard]] int reply_bad_handle(sftp_client_message msg, const char* type)
 {
     return MP_LIBSSH.sftp_reply_status(msg,
                                        SSH_FX_BAD_MESSAGE,
                                        fmt::format("{}: invalid handle", type).c_str());
 }
 
-bool reply_bad_handle(mp::SftpMessage& msg, std::string_view type)
+[[nodiscard]] bool reply_bad_handle(mp::SftpMessage& msg, std::string_view type)
 {
     return msg.reply_status(mp::SftpStatus::bad_message, fmt::format("{}: invalid handle", type));
 }
 
-bool reply_unsupported(mp::SftpMessage& msg)
+[[nodiscard]] bool reply_unsupported(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::op_unsupported, "Unsupported message");
 }
