@@ -491,7 +491,7 @@ bool mp::SftpServer::validate_path(const fs::path& current_path, bool follows_sy
     }
     catch (const fs::filesystem_error& e)
     {
-        mpl::trace(category, "Could not resolve path {:?} : {}", current_path.string(), e.what());
+        mpl::trace(category, "Could not resolve path {:?}: {}", current_path.string(), e.what());
         return false;
     }
 
@@ -1424,7 +1424,7 @@ bool mp::SftpServer::handle_symlink(SftpMessage& msg)
                              QFileInfo{QString::fromStdString(symlink_target)}.isDir()))
     {
         mpl::trace(category,
-                   "{}: failure creating symlink from {:?} to {:?}",
+                   "{}: failure creating symlink to {:?} at {:?}",
                    __FUNCTION__,
                    symlink_target,
                    link_path.string());

@@ -1349,7 +1349,7 @@ TEST_F(SftpServer, symlinkFailureFails)
     EXPECT_CALL(*logger_scope.mock_logger,
                 log(Eq(mpl::Level::trace),
                     StrEq("sftp server"),
-                    AllOf(HasSubstr("failure creating symlink from"),
+                    AllOf(HasSubstr("failure creating symlink to"),
                           HasSubstr(file_name.toStdString()),
                           HasSubstr(link_name.toStdString()))));
 
