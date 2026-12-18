@@ -2096,6 +2096,8 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
     EXPECT_FALSE(file.exists());
 }
 
+namespace
+{
 struct SftpServerReaddir : public SftpServer
 {
     SftpServerReaddir()
@@ -2139,6 +2141,7 @@ struct SftpServerReaddir : public SftpServer
     std::vector<std::string> given_longnames;
     std::map<mp::fs::path, sftp_attributes_struct> given_attrs; // by name
 };
+} // namespace
 
 TEST_F(SftpServerReaddir, handlesReaddir)
 {
