@@ -1538,7 +1538,7 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
     }
     else
     {
-        mpl::trace(category, "Unhandled extended method requested: {}", method);
+        mpl::trace(category, "Unhandled extended method requested: {:?}", method);
         return reply_unsupported(msg);
     }
 
