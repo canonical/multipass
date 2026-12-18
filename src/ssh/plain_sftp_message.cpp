@@ -155,7 +155,11 @@ bool mp::PlainSftpMessage::reply_handle(void* id)
     if (!raw_handle)
         return false;
 
-    return MP_LIBSSH.sftp_reply_handle(message.get(), raw_handle.get()) == SSH_OK;
+    const auto ret = MP_LIBSSH.sftp_reply_handle(message.get(), raw_handle.get()) == SSH_OK;
+    if (!ret)
+        MP_LIBSSH.sftp_handle_remove(message->sftp, id); // the client never got it
+
+    return ret;
 }
 
 bool mp::PlainSftpMessage::reply_names_add(const std::string& file,

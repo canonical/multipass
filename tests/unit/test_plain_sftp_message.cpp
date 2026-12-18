@@ -367,6 +367,7 @@ TEST_F(TestPlainSftpMessage, replyHandleFailsWhenAllocFails)
     EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(nullptr));
     EXPECT_CALL(mock_libssh, sftp_reply_handle).Times(0);
     EXPECT_CALL(mock_libssh, ssh_string_free).Times(0);
+    EXPECT_CALL(mock_libssh, sftp_handle_remove).Times(0);
 
     EXPECT_FALSE(msg->reply_handle(&id));
 }
@@ -380,6 +381,7 @@ TEST_F(TestPlainSftpMessage, replyHandleSucceeds)
     EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(fake_handle));
     EXPECT_CALL(mock_libssh, sftp_reply_handle(&raw_msg, fake_handle)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, ssh_string_free(fake_handle)).Times(1);
+    EXPECT_CALL(mock_libssh, sftp_handle_remove).Times(0);
 
     EXPECT_TRUE(msg->reply_handle(&id));
 }
@@ -394,6 +396,7 @@ TEST_F(TestPlainSftpMessage, replyHandleFailsWhenSendFails)
     EXPECT_CALL(mock_libssh, sftp_reply_handle(&raw_msg, fake_handle)).WillOnce(Return(SSH_ERROR));
     EXPECT_CALL(mock_libssh, ssh_string_free(fake_handle))
         .Times(1); // still freed, whatever happens
+    EXPECT_CALL(mock_libssh, sftp_handle_remove(fake_sftp, &id)).Times(1);
 
     EXPECT_FALSE(msg->reply_handle(&id));
 }

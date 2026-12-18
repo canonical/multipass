@@ -155,7 +155,7 @@ public:
      * @param id The native handle to register.
      * @return True if the reply was successfully sent; false if registration failed (e.g. @p id
      * was already registered) or sending failed, in which case nothing may have been sent and the
-     * caller can still reply otherwise.
+     * caller can still reply otherwise. On failure, @p id is left unregistered.
      */
     virtual bool reply_handle(void* id) = 0;
 
