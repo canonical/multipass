@@ -353,7 +353,7 @@ jobs:
     name: Save test durations (${{ matrix.label }})
     needs: [GetMatrix, run-cli-tests]
     if: >-
-      github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' &&
+      inputs.pytest-extra-args == '' &&
       needs.GetMatrix.outputs.has_targets == 'true' && needs.run-cli-tests.outputs.shard-skipped != 'true'
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.targets) }}

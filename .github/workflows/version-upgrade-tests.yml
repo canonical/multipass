@@ -270,7 +270,7 @@ jobs:
     needs: [GetShards, upgrade-tests]
     # Upgrade regressions are non-blocking, so skip rather than fail on them; the
     # save workflow still rejects missing timings from otherwise passing runs.
-    if: ${{ github.ref == 'refs/heads/main' && inputs.pytest-extra-args == '' && needs.upgrade-tests.outputs.phase-failed != 'true' }}
+    if: ${{ inputs.pytest-extra-args == '' && needs.upgrade-tests.outputs.phase-failed != 'true' }}
     uses: ./.github/workflows/save-test-durations.yml
     with:
       durations-key: ${{ needs.GetShards.outputs.durations-key }}
