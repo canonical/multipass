@@ -83,13 +83,6 @@ struct PlatformLinux : public mpt::TestWithMockedBinPath
     mpt::SetEnvScope disable_apparmor{"DISABLE_APPARMOR", "1"};
 };
 
-TEST_F(PlatformLinux, testInterpretationOfWintermSettingNotSupported)
-{
-    for (const auto* x : {"no", "matter", "what"})
-        EXPECT_THROW(mp::platform::interpret_setting(mp::winterm_key, x),
-                     mp::InvalidSettingException);
-}
-
 TEST_F(PlatformLinux, testInterpretationOfUnknownSettingsNotSupported)
 {
     for (const auto* k : {"unimaginable", "katxama", "katxatxa"})

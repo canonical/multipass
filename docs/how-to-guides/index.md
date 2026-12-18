@@ -41,7 +41,6 @@ You may also want to customise Multipass to address specific needs, from managin
 - [Build Multipass images with Packer](customise-multipass/build-multipass-images-with-packer)
 - [Set up a graphical interface](customise-multipass/set-up-a-graphical-interface)
 - [Use a different terminal from the system icon](customise-multipass/use-a-different-terminal-from-the-system-icon)
-- [Integrate with Windows Terminal](customise-multipass/integrate-with-windows-terminal)
 - [Configure where Multipass stores external data](customise-multipass/configure-where-multipass-stores-external-data)
 - [Configure Multipass’s default logging level](customise-multipass/configure-multipass-default-logging-level)
 

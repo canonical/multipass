@@ -248,13 +248,6 @@ TEST(PlatformOSX, testNoExtraDaemonSettings)
     EXPECT_THAT(MP_PLATFORM.extra_daemon_settings(), IsEmpty());
 }
 
-TEST(PlatformOSX, testInterpretationOfWintermSettingNotSupported)
-{
-    for (const auto x : {"no", "matter", "what"})
-        EXPECT_THROW(mp::platform::interpret_setting(mp::winterm_key, x),
-                     mp::InvalidSettingException);
-}
-
 TEST(PlatformOSX, testInterpretationOfUnknownSettingsNotSupported)
 {
     for (const auto k : {"unimaginable", "katxama", "katxatxa"})

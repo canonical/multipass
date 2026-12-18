@@ -222,7 +222,6 @@ Developers can use Multipass to prototype cloud deployments and to create fresh,
 
 ```{slice} Platform specific
 
-{doc}`Integrate with Windows Terminal <how-to-guides/customise-multipass/integrate-with-windows-terminal>`
 {doc}`Use a different terminal from the system icon <how-to-guides/customise-multipass/use-a-different-terminal-from-the-system-icon>`
 ```
 
