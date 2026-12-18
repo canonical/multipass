@@ -332,6 +332,74 @@ TEST_F(QemuMountHandlerTest, recordsMountInGuest)
     handler.deactivate();
 }
 
+TEST_F(QemuMountHandlerTest, undeploysRecordWhenMountIsMissing)
+{
+    auto session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
+    expect_ssh_success(*session, "echo $PWD/target", "/home/ubuntu/target");
+    expect_ssh_success(*session, "P=\"/home/ubuntu/target\"", "/home/ubuntu/target");
+    expect_ssh_success(*session, "mount -t 9p");
+
+    EXPECT_CALL(vm, new_ssh_session()).WillOnce(Return(std::move(session)));
+
+    const auto deploy_cmd = mpt::mount_record_cmd(mount.get_source_path(),
+                                                  default_target,
+                                                  &mp::GuestMountRecord::deploy);
+    const auto undeploy_cmd = mpt::mount_record_cmd(mount.get_source_path(),
+                                                    default_target,
+                                                    &mp::GuestMountRecord::undeploy);
+    EXPECT_CALL(vm, ssh_exec(deploy_cmd, _));
+    auto handler = mp::QemuMountHandler{&vm, &key_provider, default_target, mount};
+    handler.activate(&server);
+
+    // Simulate missing mount.
+    auto findmnt_with_error = std::make_unique<NiceMock<mpt::MockSSHProcess>>();
+    EXPECT_CALL(*findmnt_with_error, exit_code(_)).WillOnce(Return(1));
+    EXPECT_CALL(vm, ssh_exec_process(HasSubstr("findmnt --type 9p"), false))
+        .WillOnce(Return(std::move(findmnt_with_error)));
+
+    // umount command should not be called, but undeploy should be called and invoking
+    // the undeploy command.
+    EXPECT_CALL(vm, ssh_exec(command_umount(default_target), _)).Times(0);
+    EXPECT_CALL(vm, ssh_exec(undeploy_cmd, _)).Times(1);
+    EXPECT_NO_THROW(handler.deactivate());
+}
+
+TEST_F(QemuMountHandlerTest, warnsWhenSshFailsDuringRecordUndeployment)
+{
+    auto session = std::make_unique<NiceMock<mpt::MockSSHSession>>();
+    expect_ssh_success(*session, "echo $PWD/target", "/home/ubuntu/target");
+    expect_ssh_success(*session, "P=\"/home/ubuntu/target\"", "/home/ubuntu/target");
+    expect_ssh_success(*session, "mount -t 9p");
+    EXPECT_CALL(vm, new_ssh_session()).WillOnce(Return(std::move(session)));
+
+    const auto deploy_cmd = mpt::mount_record_cmd(mount.get_source_path(),
+                                                  default_target,
+                                                  &mp::GuestMountRecord::deploy);
+    const auto undeploy_cmd = mpt::mount_record_cmd(mount.get_source_path(),
+                                                    default_target,
+                                                    &mp::GuestMountRecord::undeploy);
+    EXPECT_CALL(vm, ssh_exec(deploy_cmd, _));
+    auto handler = mp::QemuMountHandler{&vm, &key_provider, default_target, mount};
+    handler.activate(&server);
+
+    // Simulate SSH failure.
+    const auto error = "connection lost";
+    EXPECT_CALL(vm, ssh_exec_process(_, _)).WillRepeatedly(Throw(mp::SSHException{error}));
+    EXPECT_CALL(vm, ssh_exec(_, _)).WillRepeatedly(Throw(mp::SSHException{error}));
+
+    // umount should not be called, undeploy should be called and this should generate
+    // a specific warning, but the whole deactivate() call should succeed.
+    EXPECT_CALL(vm, ssh_exec(command_umount(default_target), _)).Times(0);
+    EXPECT_CALL(*logger_scope.mock_logger, log).Times(AnyNumber());
+    logger_scope.mock_logger->expect_log(
+        mpl::Level::warning,
+        fmt::format("Failed to undeploy the record of mount \"{}\" in instance '{}': {}",
+                    default_target,
+                    vm.get_name(),
+                    error));
+    EXPECT_NO_THROW(handler.deactivate());
+}
+
 TEST_F(QemuMountHandlerTest, stopFailNonforceThrows)
 {
     auto error = "device is busy";

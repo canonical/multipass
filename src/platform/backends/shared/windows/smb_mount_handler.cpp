@@ -302,7 +302,7 @@ SmbMountHandler::SmbMountHandler(VirtualMachine* vm,
 bool SmbMountHandler::is_active()
 try
 {
-    return active && smb_manager->share_exists(share_name) &&
+    return enabled && smb_manager->share_exists(share_name) &&
            !vm->ssh_exec_process(fmt::format("findmnt --type cifs | grep '{} //{}/{}'",
                                              target,
                                              QHostInfo::localHostName(),

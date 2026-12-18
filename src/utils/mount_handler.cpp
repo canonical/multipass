@@ -59,24 +59,31 @@ void mp::MountHandler::activate(ServerVariant server, std::chrono::milliseconds 
     if (!is_active())
     {
         activate_impl(server, timeout);
-        active = true; // in case record deployment throws
+        enabled = true; // in case record deployment throws
         update_record(&GuestMountRecord::deploy, "deploy");
     }
 
-    assert(active);
+    assert(enabled);
 }
 
 void mp::MountHandler::deactivate(bool force)
 {
     std::lock_guard active_lock{active_mutex};
+    const auto should_undeploy = enabled;
+
     if (is_active())
     {
         deactivate_impl(force);
-        active = false; // in case record undeployment throws
-        update_record(&GuestMountRecord::undeploy, "undeploy");
     }
 
-    active = false; // is_active may have returned false even if active was true
+    // Reset `enabled` before attempting to undeploy, in case that
+    // operation throws.
+    enabled = false;
+
+    if (should_undeploy)
+    {
+        update_record(&GuestMountRecord::undeploy, "undeploy");
+    }
 }
 
 void mp::MountHandler::update_record(void (GuestMountRecord::*update)(VirtualMachine&) const,
