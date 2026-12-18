@@ -2130,22 +2130,22 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
 TEST_F(SftpServer, handlesReaddir)
 {
     mpt::TempDir temp_dir;
-    QDir dir_entry(temp_dir.path());
+    const mp::fs::path temp_path{temp_dir.path().toStdString()};
 
-    const auto dir_name = "test-dir-entry";
-    const auto file_name = "test-file";
-    const auto link_name = "test-link";
+    const mp::fs::path dir_name{"test-dir-entry"};
+    const mp::fs::path file_name{"test-file"};
+    const mp::fs::path link_name{"test-link"};
 
-    auto test_dir = temp_dir.path() + "/" + dir_name;
-    ASSERT_TRUE(dir_entry.mkdir(test_dir));
+    const auto test_dir = temp_path / dir_name;
+    ASSERT_TRUE(mp::fs::create_directory(test_dir));
 
-    auto test_file = temp_dir.path() + "/" + file_name;
+    const auto test_file = temp_path / file_name;
     mpt::make_file_with_content(test_file);
 
-    auto test_link = temp_dir.path() + "/" + link_name;
-    ASSERT_TRUE(MP_PLATFORM.symlink(test_file.toStdString().c_str(),
-                                    test_link.toStdString().c_str(),
-                                    QFileInfo(test_file).isDir()));
+    const auto test_link = temp_path / link_name;
+    ASSERT_TRUE(MP_PLATFORM.symlink(test_file.string().c_str(),
+                                    test_link.string().c_str(),
+                                    mp::fs::is_directory(test_file)));
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto readdir_msg = make_msg(SFTP_READDIR);
@@ -2154,7 +2154,7 @@ TEST_F(SftpServer, handlesReaddir)
     const std::vector<mp::fs::path> expected_entries{".", "..", dir_name, file_name, link_name};
     std::vector<mp::fs::path> entry_paths;
     for (const auto& entry : expected_entries)
-        entry_paths.push_back(temp_dir.path().toStdString() / entry);
+        entry_paths.push_back(temp_path / entry);
     auto entries_read = 0ul;
 
     auto directory_entry = mpt::MockDirectoryEntry{};
@@ -2162,7 +2162,7 @@ TEST_F(SftpServer, handlesReaddir)
         return entry_paths[entries_read - 1];
     });
     EXPECT_CALL(directory_entry, is_symlink()).WillRepeatedly([&]() {
-        return entry_paths[entries_read - 1] == test_link.toStdString();
+        return entry_paths[entries_read - 1] == test_link;
     });
     auto dir_iterator = mpt::MockDirIterator{};
     EXPECT_CALL(dir_iterator, hasNext).WillRepeatedly([&] {
