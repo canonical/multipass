@@ -1029,19 +1029,25 @@ bool mp::SftpServer::handle_readdir(SftpMessage& msg)
 
     auto& dir_iterator = *handle;
 
-    if (!dir_iterator.hasNext())
-        return msg.reply_status(SftpStatus::eof);
-
-    const auto max_num_entries_per_packet = 50ll;
-    for (int i = 0; i < max_num_entries_per_packet && dir_iterator.hasNext(); i++)
+    constexpr auto max_num_entries_per_packet = 50;
+    auto num_entries = 0;
+    while (num_entries < max_num_entries_per_packet && dir_iterator.hasNext())
     {
         const auto& entry = dir_iterator.next();
         QFileInfo file_info(entry.path());
         SftpAttributes attr{};
         if (entry.is_symlink())
         {
-            attr = symlink_attr_from(file_info.absoluteFilePath().toStdString())
-                       .value_or(SftpAttributes{});
+            const auto symlink_attr = symlink_attr_from(file_info.absoluteFilePath().toStdString());
+            if (!symlink_attr) // e.g. removed since listed
+            {
+                const auto& path = entry.path().string();
+                mpl::trace(category, "{}: skipping unreadable symlink {:?}", __FUNCTION__, path);
+
+                continue;
+            }
+
+            attr = *symlink_attr;
             attr.uid = mapped_uid_for(attr.uid).value_or(id_unchanged);
             attr.gid = mapped_gid_for(attr.gid).value_or(id_unchanged);
         }
@@ -1051,7 +1057,11 @@ bool mp::SftpServer::handle_readdir(SftpMessage& msg)
         }
         const auto longname = longname_from(file_info, entry.path().string());
         msg.reply_names_add(entry.path().filename().string(), longname, attr);
+        ++num_entries;
     }
+
+    if (num_entries == 0)
+        return msg.reply_status(SftpStatus::eof);
 
     return msg.reply_names();
 }

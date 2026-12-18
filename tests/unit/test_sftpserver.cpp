@@ -2147,23 +2147,26 @@ TEST_F(SftpServer, handlesReaddir)
     auto readdir_msg = make_msg(SFTP_READDIR);
     auto readdir_msg_final = make_msg(SFTP_READDIR);
 
-    std::vector<mp::fs::path> expected_entries = {".",
-                                                  "..",
-                                                  "test-dir-entry",
-                                                  "test-file",
-                                                  "test-link"};
+    const std::vector<mp::fs::path> expected_entries{".",
+                                                     "..",
+                                                     "test-dir-entry",
+                                                     "test-file",
+                                                     "test-link"}; // TODO@ricab compose from elems
+    std::vector<mp::fs::path> entry_paths;
+    for (const auto& entry : expected_entries)
+        entry_paths.push_back(temp_dir.path().toStdString() / entry);
     auto entries_read = 0ul;
 
     auto directory_entry = mpt::MockDirectoryEntry{};
     EXPECT_CALL(directory_entry, path).WillRepeatedly([&]() -> const mp::fs::path& {
-        return expected_entries[entries_read - 1];
+        return entry_paths[entries_read - 1];
     });
     EXPECT_CALL(directory_entry, is_symlink()).WillRepeatedly([&]() {
-        return expected_entries[entries_read - 1] == "test-link";
+        return entry_paths[entries_read - 1] == test_link.toStdString();
     });
     auto dir_iterator = mpt::MockDirIterator{};
     EXPECT_CALL(dir_iterator, hasNext).WillRepeatedly([&] {
-        return entries_read != expected_entries.size();
+        return entries_read != entry_paths.size();
     });
     EXPECT_CALL(dir_iterator, next)
         .WillRepeatedly(DoAll([&] { entries_read++; }, ReturnRef(directory_entry)));
