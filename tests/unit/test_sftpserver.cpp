@@ -2132,13 +2132,17 @@ TEST_F(SftpServer, handlesReaddir)
     mpt::TempDir temp_dir;
     QDir dir_entry(temp_dir.path());
 
-    auto test_dir = temp_dir.path() + "/test-dir-entry";
+    const auto dir_name = "test-dir-entry";
+    const auto file_name = "test-file";
+    const auto link_name = "test-link";
+
+    auto test_dir = temp_dir.path() + "/" + dir_name;
     ASSERT_TRUE(dir_entry.mkdir(test_dir));
 
-    auto test_file = temp_dir.path() + "/test-file";
+    auto test_file = temp_dir.path() + "/" + file_name;
     mpt::make_file_with_content(test_file);
 
-    auto test_link = temp_dir.path() + "/test-link";
+    auto test_link = temp_dir.path() + "/" + link_name;
     ASSERT_TRUE(MP_PLATFORM.symlink(test_file.toStdString().c_str(),
                                     test_link.toStdString().c_str(),
                                     QFileInfo(test_file).isDir()));
@@ -2147,11 +2151,7 @@ TEST_F(SftpServer, handlesReaddir)
     auto readdir_msg = make_msg(SFTP_READDIR);
     auto readdir_msg_final = make_msg(SFTP_READDIR);
 
-    const std::vector<mp::fs::path> expected_entries{".",
-                                                     "..",
-                                                     "test-dir-entry",
-                                                     "test-file",
-                                                     "test-link"}; // TODO@ricab compose from elems
+    const std::vector<mp::fs::path> expected_entries{".", "..", dir_name, file_name, link_name};
     std::vector<mp::fs::path> entry_paths;
     for (const auto& entry : expected_entries)
         entry_paths.push_back(temp_dir.path().toStdString() / entry);
