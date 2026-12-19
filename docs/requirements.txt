@@ -18,6 +18,7 @@ sphinx-youtube-links~=0.1
 
 # Other dependencies
 packaging~=26.3
+sphinxcontrib-mermaid~=2.1
 sphinxcontrib-svg2pdfconverter[CairoSVG]~=2.1
 sphinx-sitemap~=2.9
 sphinx-llm~=1.1
