@@ -1089,6 +1089,31 @@ TEST_F(SftpServer, handlesReadlink)
     sftp.run();
 }
 
+TEST_F(SftpServer, readlinkFailsWhenEntryCannotBeAdded)
+{
+    mpt::TempDir temp_dir;
+    const auto file_name = temp_dir.path() + "/test-file";
+    const auto link_name = temp_dir.path() + "/test-link";
+    std::ofstream{file_name.toStdString()};
+    ASSERT_TRUE(MP_PLATFORM.symlink(file_name.toStdString().c_str(),
+                                    link_name.toStdString().c_str(),
+                                    false));
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_READLINK);
+    auto name = link_name.toStdString();
+    msg->filename = name.data();
+
+    EXPECT_CALL(mock_libssh, sftp_reply_names_add).WillOnce(Return(SSH_ERROR));
+    EXPECT_CALL(mock_libssh, sftp_reply_names).Times(0);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+}
+
 TEST_F(SftpServer, readlinkFailsWhenIdsAreNotMapped)
 {
     mpt::TempDir temp_dir;
@@ -2095,6 +2120,21 @@ TEST_F(SftpServerReaddir, readdirSkipsUnreadableSymlinks)
     sftp.run();
 
     EXPECT_THAT(given_names, ElementsAre(kept_file.filename()));
+}
+
+TEST_F(SftpServerReaddir, readdirFailsWhenEntryCannotBeAdded)
+{
+    auto readdir_msg = make_msg(SFTP_READDIR);
+
+    entries = {temp_path / "some-file"};
+
+    EXPECT_CALL(mock_libssh, sftp_reply_names_add).WillOnce(Return(SSH_ERROR));
+    EXPECT_CALL(mock_libssh, sftp_reply_names).Times(0);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(readdir_msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
 }
 
 TEST_F(SftpServerReaddir, readdirOfOnlyUnreadableSymlinksRepliesEof)

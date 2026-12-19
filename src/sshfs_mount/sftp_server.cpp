@@ -1041,8 +1041,12 @@ bool mp::SftpServer::handle_readdir(SftpMessage& msg)
         {
             attr = attr_from(file_info);
         }
-        const auto longname = longname_from(file_info, entry.path().filename().string());
-        msg.reply_names_add(entry.path().filename().string(), longname, attr);
+        const auto name = entry.path().filename().string();
+        if (!msg.reply_names_add(name, longname_from(file_info, name), attr))
+        {
+            mpl::trace(category, "{}: cannot add entry {:?}", __FUNCTION__, name);
+            return reply_failure(msg);
+        }
         ++num_entries;
     }
 
@@ -1078,7 +1082,12 @@ bool mp::SftpServer::handle_readlink(SftpMessage& msg)
     }
 
     const auto link = raw_link.string();
-    msg.reply_names_add(link, link, {});
+    if (!msg.reply_names_add(link, link, {}))
+    {
+        mpl::trace(category, "{}: cannot add entry {:?}", __FUNCTION__, link);
+        return reply_failure(msg);
+    }
+
     return msg.reply_names();
 }
 
