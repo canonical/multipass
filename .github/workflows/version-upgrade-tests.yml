@@ -107,12 +107,11 @@ jobs:
         id: seed
         shell: bash
         run: |
-          pytest -s tests/upgrade \
+          pytest tests/upgrade \
             -m seed \
             --upgrade-manifest="${MANIFEST}" \
             --daemon-controller=snap \
             --driver="${BACKEND_DRIVER}" \
-            --print-all-output \
             --junitxml=reports/junit-seed.xml \
             ${PYTEST_EXTRA_ARGS} || echo "seed-exit=$?" >> "$GITHUB_OUTPUT"
 
@@ -149,12 +148,11 @@ jobs:
         if: steps.seed.outputs.seed-exit == ''
         shell: bash
         run: |
-          pytest -s tests/upgrade \
+          pytest tests/upgrade \
             -m verify \
             --upgrade-manifest="${MANIFEST}" \
             --daemon-controller=snap \
             --driver="${BACKEND_DRIVER}" \
-            --print-all-output \
             --junitxml=reports/junit-verify.xml \
             ${PYTEST_EXTRA_ARGS} || echo "verify-exit=$?" >> "$GITHUB_OUTPUT"
 
