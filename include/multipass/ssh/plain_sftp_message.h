@@ -56,15 +56,15 @@ public:
     void remove_handle() noexcept override;
 
     using SftpMessage::reply_status;
-    bool reply_status(SftpStatus status, const std::string& message) override;
-    bool reply_attributes(const SftpAttributes& attributes) override;
-    bool reply_data(const void* data, size_t len) override;
-    bool reply_name(const std::string& name) override;
-    bool reply_names_add(const std::string& file,
-                         const std::string& longname,
-                         const SftpAttributes& attributes) override;
-    bool reply_names() override;
-    HandleReplyResult reply_handle(void* id) override;
+    [[nodiscard]] bool reply_status(SftpStatus status, const std::string& message) override;
+    [[nodiscard]] bool reply_attributes(const SftpAttributes& attributes) override;
+    [[nodiscard]] bool reply_data(const void* data, size_t len) override;
+    [[nodiscard]] bool reply_name(const std::string& name) override;
+    [[nodiscard]] bool reply_names_add(const std::string& file,
+                                       const std::string& longname,
+                                       const SftpAttributes& attributes) override;
+    [[nodiscard]] bool reply_names() override;
+    [[nodiscard]] HandleReplyResult reply_handle(void* id) override;
 
 private:
     using sftp_client_message = sftp_client_message_struct*;

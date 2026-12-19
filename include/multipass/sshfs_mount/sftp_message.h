@@ -119,7 +119,7 @@ public:
      * @param message A human-readable complement to the status code.
      * @return True if the reply was successfully sent.
      */
-    virtual bool reply_status(SftpStatus status, const std::string& message) = 0;
+    [[nodiscard]] virtual bool reply_status(SftpStatus status, const std::string& message) = 0;
 
     /**
      * @copybrief reply_status(SftpStatus, const std::string&)
@@ -128,7 +128,7 @@ public:
      * @param status The status code to reply with.
      * @return True if the reply was successfully sent.
      */
-    bool reply_status(SftpStatus status)
+    [[nodiscard]] bool reply_status(SftpStatus status)
     {
         return reply_status(status, {});
     }
@@ -139,7 +139,7 @@ public:
      * @param attributes Stat attributes to reply with
      * @return True if the reply was successfully sent.
      */
-    virtual bool reply_attributes(const SftpAttributes& attributes) = 0;
+    [[nodiscard]] virtual bool reply_attributes(const SftpAttributes& attributes) = 0;
 
     /**
      * Reply with raw data (i.e. to read requests).
@@ -148,14 +148,14 @@ public:
      * @param len The number of bytes to reply with.
      * @return True if the reply was successfully sent.
      */
-    virtual bool reply_data(const void* data, size_t len) = 0;
+    [[nodiscard]] virtual bool reply_data(const void* data, size_t len) = 0;
 
     /**
      * Reply with a single file name (i.e. to realpath requests).
      *
      * @return True if the reply was successfully sent.
      */
-    virtual bool reply_name(const std::string& name) = 0;
+    [[nodiscard]] virtual bool reply_name(const std::string& name) = 0;
 
     /**
      * Add a name entry to the pending name-list reply, to be sent with #reply_names (e.g. when
@@ -166,16 +166,16 @@ public:
      * @param attributes The attributes of the entry.
      * @return True on success.
      */
-    virtual bool reply_names_add(const std::string& file,
-                                 const std::string& longname,
-                                 const SftpAttributes& attributes) = 0;
+    [[nodiscard]] virtual bool reply_names_add(const std::string& file,
+                                               const std::string& longname,
+                                               const SftpAttributes& attributes) = 0;
 
     /**
      * Reply with the name list accumulated with #reply_names_add.
      *
      * @return True if the reply was successfully sent.
      */
-    virtual bool reply_names() = 0;
+    [[nodiscard]] virtual bool reply_names() = 0;
 
     /**
      * Register @p id and reply with a new protocol handle referring to it (e.g. to open/opendir
@@ -186,7 +186,7 @@ public:
      * @return Whether the reply was sent or, otherwise, which step failed (e.g. registration fails
      * if @p id was already registered). On failure, @p id is left unregistered.
      */
-    virtual HandleReplyResult reply_handle(void* id) = 0;
+    [[nodiscard]] virtual HandleReplyResult reply_handle(void* id) = 0;
 
 protected:
     SftpMessage() = default;
