@@ -27,6 +27,11 @@ on:
         type: string
         description: "Extra arguments to be passed to the pytest invocation"
         default: ""
+      shards:
+        type: number
+        description: "Number of parallel runners to split the suite across"
+        required: false
+        default: 4
   workflow_dispatch:
     inputs: *inputs
 
@@ -41,6 +46,7 @@ env:
   WINDOWS_PKG_URL: ${{ inputs['windows-pkg-url'] }}
   PYTEST_EXTRA_ARGS: ${{ inputs['pytest-extra-args'] }}
   BACKEND_DRIVER: ${{ inputs['backend-driver'] }}
+  SHARDS: ${{ inputs.shards }}
   PYTHONUTF8: "1" # force Python UTF-8 mode (needed for Windows)
   PYTHONIOENCODING: "utf-8"
 
@@ -48,15 +54,16 @@ jobs:
   GetMatrix:
     runs-on: ubuntu-slim
     outputs:
-      matrix: ${{ steps.neo.outputs.matrix }}
-      has_targets: ${{ steps.neo.outputs.has_targets }}
+      matrix: ${{ steps.shards.outputs.matrix }}
+      targets: ${{ steps.shards.outputs.targets }}
+      has_targets: ${{ steps.shards.outputs.has_targets }}
     steps:
       - id: neo
         uses: actions/github-script@v9
         with:
           script: |
             const crypto = require('crypto');
-            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, PYTEST_EXTRA_ARGS, BACKEND_DRIVER} = process.env
+            const {SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL, BACKEND_DRIVER} = process.env
             const matrix = { include: [] };
 
             for (const [name, value] of Object.entries({ SNAP_CHANNEL, MACOS_PKG_URL, WINDOWS_PKG_URL }))
@@ -119,16 +126,55 @@ jobs:
               }
             }
 
-            core.setOutput('matrix', JSON.stringify(matrix));
-            core.setOutput('has_targets', String(matrix.include.length > 0));
+            core.setOutput('targets', JSON.stringify(matrix.include));
+
+      - name: Expand targets into shards
+        id: shards
+        uses: actions/github-script@v9
+        env:
+          TARGETS: ${{ steps.neo.outputs.targets }}
+        with:
+          script: |
+            const {SHARDS, TARGETS} = process.env;
+            if (!/^[1-9][0-9]*$/.test(SHARDS))
+              throw new Error(`shards must be a positive integer, got '${SHARDS}'`);
+            const splits = Number(SHARDS);
+            const targets = JSON.parse(TARGETS);
+            for (const target of targets) {
+              target.splits = splits;
+              target['durations-key'] = `cli-durations-${target.os}-${target['daemon-controller']}-${target['backend-driver']}`;
+            }
+            const shards = targets.flatMap(target =>
+              Array.from({ length: target.splits }, (_, i) => ({
+                ...target,
+                shard: i + 1,
+                label: `${target.label} [${i + 1}/${target.splits}]`,
+                'concurrency-key': `${target['concurrency-key']}-${i + 1}`
+              })));
+
+            core.setOutput('matrix', JSON.stringify({ include: shards }));
+            core.setOutput('targets', JSON.stringify({ include: targets }));
+            core.setOutput('has_targets', String(targets.length > 0));
+
+  PrepareDurations:
+    needs: GetMatrix
+    if: ${{ needs.GetMatrix.outputs.has_targets == 'true' }}
+    strategy:
+      matrix: ${{ fromJSON(needs.GetMatrix.outputs.targets) }}
+    uses: ./.github/workflows/restore-test-durations.yml
+    with:
+      durations-key: ${{ matrix['durations-key'] }}
 
   run-cli-tests:
     concurrency:
       group: cli-tests-${{ github.workflow }}-${{ github.head_ref || github.run_id }}-${{ matrix.concurrency-key }}
       cancel-in-progress: true
     name: CLI Tests (${{ matrix.label }})
-    needs: GetMatrix
+    needs: [GetMatrix, PrepareDurations]
     runs-on: ${{ matrix.os }}
+    # Shared by all shards, but empty values don't overwrite, so any skip sticks as 'true'.
+    outputs:
+      shard-skipped: ${{ steps.run-cli-tests.outcome == 'skipped' && 'true' || '' }}
     if: ${{ needs.GetMatrix.outputs.has_targets == 'true' }}
     strategy:
       fail-fast: false
@@ -257,13 +303,20 @@ jobs:
           vm_stat | head -10
           sysctl hw.memsize
 
+      - name: Download shared timing baseline
+        uses: actions/download-artifact@v8
+        with:
+          name: baseline-${{ matrix['durations-key'] }}
+
       - name: Run cli-tests
         id: run-cli-tests
         if: steps.load-kvm.outcome != 'failure'
         shell: bash
         run: |
-          ${{ matrix.cmd-prologue }} pytest -s tests/cli --print-all-output --daemon-controller=${{ matrix.daemon-controller }} --driver=${{ matrix.backend-driver }} --remove-all-instances --junitxml=reports/junit.xml ${{ env.PYTEST_EXTRA_ARGS }} || PYTEST_EXIT=$?
+          ${{ matrix.cmd-prologue }} pytest -s tests/cli --print-all-output --daemon-controller=${{ matrix.daemon-controller }} --driver=${{ matrix.backend-driver }} --remove-all-instances --junitxml=reports/junit.xml --splits=${{ matrix.splits }} --group=${{ matrix.shard }} --splitting-algorithm=least_duration --durations-path=test-durations.json --store-durations --clean-durations ${{ env.PYTEST_EXTRA_ARGS }} || PYTEST_EXIT=$?
           echo "pytest-exit=${PYTEST_EXIT:-0}" >> "$GITHUB_OUTPUT"
+          # least_duration assigns the first selected test to shard 1.
+          if [[ ${PYTEST_EXIT:-0} == 5 && ${{ matrix.shard }} != 1 ]]; then exit 0; fi
           exit "${PYTEST_EXIT:-0}"
 
       - name: Check resources after
@@ -279,10 +332,32 @@ jobs:
           sudo du -sh /var/root/Library/Application\ Support/multipassd/ 2>/dev/null || true
 
       - name: Report cli-tests results to Github Checks
-        if: (success() || failure()) && steps.load-kvm.outcome != 'failure'
+        if: ${{ !cancelled() && steps.load-kvm.outcome != 'failure' && steps.run-cli-tests.outputs.pytest-exit != '5' }}
         uses: dorny/test-reporter@v3
         with:
           name: CLI Test results (${{ matrix.label }})
           path: reports/junit.xml
           reporter: java-junit # understands standard JUnit
           fail-on-error: false # fail job if there are test failures
+
+      - name: Upload test durations
+        if: ${{ inputs.pytest-extra-args == '' && steps.run-cli-tests.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix['durations-key'] }}-${{ matrix.shard }}
+          path: test-durations.json
+          if-no-files-found: error
+          overwrite: true
+
+  SaveDurations:
+    name: Save test durations (${{ matrix.label }})
+    needs: [GetMatrix, run-cli-tests]
+    if: >-
+      inputs.pytest-extra-args == '' &&
+      needs.GetMatrix.outputs.has_targets == 'true' && needs.run-cli-tests.outputs.shard-skipped != 'true'
+    strategy:
+      matrix: ${{ fromJSON(needs.GetMatrix.outputs.targets) }}
+    uses: ./.github/workflows/save-test-durations.yml
+    with:
+      durations-key: ${{ matrix['durations-key'] }}
+      splits: ${{ matrix.splits }}
