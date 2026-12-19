@@ -1,9 +1,13 @@
 (reference-command-line-interface-images)=
 # images
 
-The `multipass images` command lists the images Multipass can use to run instances with [`launch`](/reference/command-line-interface/launch) on your system and associated version information. For example:
+The `multipass images` command lists the images Multipass can use to run instances with [`launch`](reference-command-line-interface-launch) on your system and associated version information. For example:
 
-```{code-block} text
+```{terminal}
+:prompt: ">"
+
+multipass images
+
 Image             Aliases                     Version          Description
 22.04             jammy                       20261004         Ubuntu 22.04 LTS
 24.04             noble                       20260926         Ubuntu 24.04 LTS
@@ -15,7 +19,12 @@ fedora                                        20260422         Fedora 44
 If no arguments are provided, `multipass images` only lists images from the default remotes.
 The `--all` option includes images from all available remotes.
 
-```{code-block} text
+```{terminal}
+:prompt: ">"
+:scroll:
+
+multipass images --all
+
 Remote              Image             Aliases                     Version          Description
 (default)           22.04             jammy                       20261004         Ubuntu 22.04 LTS
 (default)           24.04             noble                       20260926         Ubuntu 24.04 LTS
@@ -31,17 +40,7 @@ snapcraft           26.10             stonking,devel              20261006      
 
 Launch aliases, version information and a brief description are shown next to each name in the command output.
 
-Launching an image using its name or its alias gives the same result. For example, `multipass launch 23.10` and `multipass launch mantic` will launch the same image.
-
-The aliases `lts` and `devel` are dynamic, that is, they change the image they alias from time to time, depending on the Ubuntu release.
-
-The available aliases are:
-- `default` - the default image on that remote
-- `lts` - the latest Long Term Support image
-- `devel` - the latest [development series](https://launchpad.net/ubuntu/devel) image (only on `daily:`)
-- `<codename>` - the code name of a [Ubuntu series](https://launchpad.net/ubuntu/+series)
-- `<c>` - the first letter of the code name
-- `<XX.YY>` - the version number of a series
+For the aliases you can launch an image by, see {ref}`Image aliases <explanation-image-aliases>`.
 
 The list of available images is updated periodically. The option `--force-update` forces an immediate update of the list from the servers, before showing the output.
 
@@ -57,27 +56,45 @@ The matching is performed case-insensitively.
 
 For example:
 
-```{code-block} text
-$ multipass images res
+```{terminal}
+:prompt: ">"
+
+multipass images res
+
 Image             Aliases                     Version          Description
 26.04             resolute,lts,ubuntu         20260927         Ubuntu 26.04 LTS
+```
 
-$ multipass images Lts --all
+```{terminal}
+:prompt: ">"
+:scroll:
+
+multipass images Lts --all
+
 Remote              Image             Aliases                     Version          Description
 (default)           26.04             resolute,lts,ubuntu         20260927         Ubuntu 26.04 LTS
 daily               26.04             resolute,lts                20260927         Ubuntu 26.04 LTS
 snapcraft           26.04             resolute,lts,core26         20260802         Ubuntu 26.04 LTS
+```
 
-$ multipass images 22 --show-unsupported
+```{terminal}
+:prompt: ">"
+
+multipass images 22 --show-unsupported
+
 Image             Aliases                     Version          Description
 22.04             jammy                       20261004         Ubuntu 22.04 LTS
 22.10             kinetic                     20230716         Ubuntu 22.10
 ```
 
 To search images within a specific remote, `<remote>:` can be passed as parameter.
-For instance, `multipass images daily:` returns:
+For instance:
 
-```{code-block} text
+```{terminal}
+:prompt: ">"
+
+multipass images daily:
+
 Image             Aliases                     Version          Description
 22.04             jammy                       20261004         Ubuntu 22.04 LTS
 24.04             noble                       20260926         Ubuntu 24.04 LTS
@@ -87,15 +104,22 @@ Image             Aliases                     Version          Description
 
 If the user forgets to put the mandatory colon after the remote name, a hint advises them to retry their prompt with the missing colon.
 
-```{code-block} text
-$ multipass images core
+```{terminal}
+:prompt: ">"
+
+multipass images core
+
 No images found. To search a specific remote, use ‘multipass images core:’
 Run ‘multipass images --remotes’ to see all available remotes.
 ```
 
 To list all available remotes, use `multipass images --remotes`:
 
-```{code-block} text
+```{terminal}
+:prompt: ">"
+
+multipass images --remotes
+
 Remote
 core
 daily
@@ -103,7 +127,7 @@ release
 snapcraft
 ```
 
-Like [`list`](/reference/command-line-interface/list), `images` supports the `--format` option to get machine-readable output (`json`, `csv` or `yaml`).
+Like [`list`](reference-command-line-interface-list), `images` supports the `--format` option to get machine-readable output (`json`, `csv` or `yaml`).
 
 ```{note}
 The `json`, `csv` and `yaml` formats cover regular output only. Errors and log messages are printed to the standard error stream as plain text, with failures signaled by a non-zero exit status.
@@ -140,4 +164,8 @@ Arguments:
                       <remote> is omitted, the default remotes will be searched.
                       <filter> can be a codename, an alias, a major version, or
                       an alias prefix.
+```
+
+```{seealso}
+{ref}`How to create an instance <how-to-guides-manage-instances-create-an-instance>`, {ref}`Image <explanation-image>`, [`launch`](reference-command-line-interface-launch)
 ```
