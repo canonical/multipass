@@ -35,6 +35,7 @@
 
 #include <fcntl.h>
 
+#include <cassert>
 #include <optional>
 #include <type_traits>
 
@@ -103,19 +104,9 @@ auto make_sftp_session(ssh_session session, ssh_channel channel)
     return sftp_server_session;
 }
 
-[[nodiscard]] int reply_ok(sftp_client_message msg)
-{
-    return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_OK, nullptr);
-}
-
 [[nodiscard]] bool reply_ok(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::ok);
-}
-
-[[nodiscard]] int reply_failure(sftp_client_message msg)
-{
-    return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_FAILURE, nullptr);
 }
 
 [[nodiscard]] bool reply_failure(mp::SftpMessage& msg)
@@ -123,21 +114,9 @@ auto make_sftp_session(ssh_session session, ssh_channel channel)
     return msg.reply_status(mp::SftpStatus::failure);
 }
 
-[[nodiscard]] int reply_perm_denied(sftp_client_message msg)
-{
-    return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_PERMISSION_DENIED, "permission denied");
-}
-
 [[nodiscard]] bool reply_perm_denied(mp::SftpMessage& msg)
 {
     return msg.reply_status(mp::SftpStatus::permission_denied, "permission denied");
-}
-
-[[nodiscard]] int reply_bad_handle(sftp_client_message msg, const char* type)
-{
-    return MP_LIBSSH.sftp_reply_status(msg,
-                                       SSH_FX_BAD_MESSAGE,
-                                       fmt::format("{}: invalid handle", type).c_str());
 }
 
 [[nodiscard]] bool reply_bad_handle(mp::SftpMessage& msg, std::string_view type)
@@ -557,9 +536,8 @@ std::string mp::SftpServer::host_to_guest_path(const fs::path& host_path) const
     return (target_path / relative).lexically_normal().generic_string();
 }
 
-void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_msg)
+void mp::SftpServer::process_message(SftpMessage& msg)
 {
-    // TODO@sftp pass msg to handlers, returning bool, and drop raw_msg
     bool replied = false;
     const auto type = msg.type();
     switch (type)
@@ -606,7 +584,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         break;
     case SftpMessageType::setstat:
     case SftpMessageType::fsetstat:
-        replied = handle_setstat(raw_msg) == SSH_OK;
+        replied = handle_setstat(msg);
         break;
     case SftpMessageType::readlink:
         replied = handle_readlink(msg);
@@ -705,7 +683,7 @@ void mp::SftpServer::run()
         }
 
         PlainSftpMessage msg{*raw_msg}; // owns raw_msg
-        process_message(msg, raw_msg);
+        process_message(msg);
     }
 }
 
@@ -1231,11 +1209,11 @@ bool mp::SftpServer::handle_rename(SftpMessage& msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_setstat(sftp_client_message msg)
+bool mp::SftpServer::handle_setstat(SftpMessage& msg)
 {
     fs::path filename;
 
-    if (type_of(msg) == SftpMessageType::fsetstat)
+    if (msg.type() == SftpMessageType::fsetstat)
     {
         const auto handle = get_handle<NamedFd>(msg);
         if (handle == nullptr)
@@ -1249,6 +1227,8 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
     }
     else
     {
+        assert(msg.type() == SftpMessageType::setstat);
+
         const auto validated_filename = get_validated_path(msg);
         if (!validated_filename.has_value())
             return reply_perm_denied(msg);
@@ -1262,11 +1242,12 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
                        "{}: cannot setstat {:?}: no such file",
                        __FUNCTION__,
                        filename.string());
-            return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "no such file");
+            return msg.reply_status(SftpStatus::no_such_file, "no such file");
         }
     }
 
-    if (msg->attr == nullptr)
+    const auto attributes = msg.attributes();
+    if (!attributes)
     {
         mpl::trace(category, "{}: no attributes for {:?}", __FUNCTION__, filename.string());
         return reply_failure(msg);
@@ -1282,19 +1263,19 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         return reply_perm_denied(msg);
     }
 
-    if (msg->attr->flags & SftpAttrFlags::size)
+    if (attributes->flags & SftpAttrFlags::size)
     {
         QFile file{filename};
-        if (!MP_FILEOPS.resize(file, msg->attr->size))
+        if (!MP_FILEOPS.resize(file, attributes->size))
         {
             mpl::trace(category, "{}: cannot resize {:?}", __FUNCTION__, filename.string());
             return reply_failure(msg);
         }
     }
 
-    if (msg->attr->flags & SftpAttrFlags::permissions)
+    if (attributes->flags & SftpAttrFlags::permissions)
     {
-        if (!MP_PLATFORM.set_permissions(filename, static_cast<fs::perms>(msg->attr->permissions)))
+        if (!MP_PLATFORM.set_permissions(filename, static_cast<fs::perms>(attributes->permissions)))
         {
             mpl::trace(category,
                        "{}: set permissions failed for {:?}",
@@ -1304,9 +1285,9 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         }
     }
 
-    if (msg->attr->flags & SftpAttrFlags::acmodtime)
+    if (attributes->flags & SftpAttrFlags::acmodtime)
     {
-        if (MP_PLATFORM.utime(filename.string().c_str(), msg->attr->atime, msg->attr->mtime) < 0)
+        if (MP_PLATFORM.utime(filename.string().c_str(), attributes->atime, attributes->mtime) < 0)
         {
             mpl::trace(category,
                        "{}: cannot set modification date for {:?}",
@@ -1316,14 +1297,14 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         }
     }
 
-    if (msg->attr->flags & SftpAttrFlags::uidgid)
+    if (attributes->flags & SftpAttrFlags::uidgid)
     {
-        const auto rev_mapped_uid = id_unchanged == msg->attr->uid
+        const auto rev_mapped_uid = id_unchanged == attributes->uid
                                       ? std::optional<uint32_t>{id_unchanged}
-                                      : reverse_uid_for(msg->attr->uid);
-        const auto rev_mapped_gid = id_unchanged == msg->attr->gid
+                                      : reverse_uid_for(attributes->uid);
+        const auto rev_mapped_gid = id_unchanged == attributes->gid
                                       ? std::optional<uint32_t>{id_unchanged}
-                                      : reverse_gid_for(msg->attr->gid);
+                                      : reverse_gid_for(attributes->gid);
         if (!rev_mapped_uid || !rev_mapped_gid)
         {
             mpl::trace(category,

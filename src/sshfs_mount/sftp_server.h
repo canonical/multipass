@@ -60,7 +60,7 @@ public:
     using SSHFSProcUptr = std::unique_ptr<SSHProcess>;
 
 private:
-    void process_message(SftpMessage& msg, sftp_client_message raw_msg); // TODO@sftp drop raw
+    void process_message(SftpMessage& msg);
     SftpAttributes attr_from(const QFileInfo& file_info);
     std::optional<uint32_t> mapped_uid_for(const int uid);
     std::optional<uint32_t> mapped_gid_for(const int gid);
@@ -92,7 +92,7 @@ private:
     [[nodiscard]] bool handle_realpath(SftpMessage& msg);
     [[nodiscard]] bool handle_remove(SftpMessage& msg);
     [[nodiscard]] bool handle_rename(SftpMessage& msg);
-    [[nodiscard]] int handle_setstat(sftp_client_message msg);
+    [[nodiscard]] bool handle_setstat(SftpMessage& msg);
     [[nodiscard]] bool handle_stat(SftpMessage& msg, bool follow);
     [[nodiscard]] bool handle_symlink(SftpMessage& msg);
     [[nodiscard]] bool handle_write(SftpMessage& msg);
