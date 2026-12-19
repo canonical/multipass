@@ -86,7 +86,7 @@ private:
     [[nodiscard]] bool handle_rmdir(SftpMessage& msg);
     [[nodiscard]] bool handle_open(SftpMessage& msg);
     [[nodiscard]] bool handle_opendir(SftpMessage& msg);
-    [[nodiscard]] int handle_read(sftp_client_message msg);
+    [[nodiscard]] bool handle_read(SftpMessage& msg);
     [[nodiscard]] bool handle_readdir(SftpMessage& msg);
     [[nodiscard]] bool handle_readlink(SftpMessage& msg);
     [[nodiscard]] bool handle_realpath(SftpMessage& msg);
@@ -95,7 +95,7 @@ private:
     [[nodiscard]] int handle_setstat(sftp_client_message msg);
     [[nodiscard]] bool handle_stat(SftpMessage& msg, bool follow);
     [[nodiscard]] bool handle_symlink(SftpMessage& msg);
-    [[nodiscard]] int handle_write(sftp_client_message msg);
+    [[nodiscard]] bool handle_write(SftpMessage& msg);
     [[nodiscard]] bool handle_extended(SftpMessage& msg);
 
     template <typename T>

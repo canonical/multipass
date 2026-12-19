@@ -593,10 +593,10 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_open(msg);
         break;
     case SftpMessageType::read:
-        replied = handle_read(raw_msg) == SSH_OK;
+        replied = handle_read(msg);
         break;
     case SftpMessageType::write:
-        replied = handle_write(raw_msg) == SSH_OK;
+        replied = handle_write(msg);
         break;
     case SftpMessageType::rename:
         replied = handle_rename(msg);
@@ -971,7 +971,7 @@ bool mp::SftpServer::handle_opendir(SftpMessage& msg)
     return reply_handle(msg, std::move(dir_iterator), "opendir");
 }
 
-int mp::SftpServer::handle_read(sftp_client_message msg)
+bool mp::SftpServer::handle_read(SftpMessage& msg)
 {
     const auto handle = get_handle<NamedFd>(msg);
     if (handle == nullptr)
@@ -982,12 +982,12 @@ int mp::SftpServer::handle_read(sftp_client_message msg)
 
     const auto& [path, file] = *handle;
 
-    if (MP_FILEOPS.lseek(file, msg->offset, SEEK_SET) == -1)
+    if (MP_FILEOPS.lseek(file, msg.offset(), SEEK_SET) == -1)
     {
         mpl::trace(category,
                    "{}: cannot seek to position {} in {:?}",
                    __FUNCTION__,
-                   msg->offset,
+                   msg.offset(),
                    path.string());
         return reply_failure(msg);
     }
@@ -995,18 +995,18 @@ int mp::SftpServer::handle_read(sftp_client_message msg)
     constexpr auto max_packet_size = 65536u;
     std::array<char, max_packet_size> buffer{};
 
-    if (const auto r = MP_FILEOPS.read(file, buffer.data(), std::min(msg->len, max_packet_size));
-        r > 0)
-        return MP_LIBSSH.sftp_reply_data(msg, buffer.data(), r);
+    const auto len = std::min(msg.length(), max_packet_size);
+    if (const auto r = MP_FILEOPS.read(file, buffer.data(), len); r > 0)
+        return msg.reply_data(buffer.data(), r);
     else if (r == 0)
-        return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_EOF, "End of file");
+        return msg.reply_status(SftpStatus::eof, "End of file");
 
     mpl::trace(category,
                "{}: read failed for {:?}: {}",
                __FUNCTION__,
                path.string(),
                std::strerror(errno));
-    return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_FAILURE, std::strerror(errno));
+    return msg.reply_status(SftpStatus::failure, std::strerror(errno));
 }
 
 bool mp::SftpServer::handle_readdir(SftpMessage& msg)
@@ -1434,7 +1434,7 @@ bool mp::SftpServer::handle_symlink(SftpMessage& msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_write(sftp_client_message msg)
+bool mp::SftpServer::handle_write(SftpMessage& msg)
 {
     const auto handle = get_handle<NamedFd>(msg);
     if (handle == nullptr)
@@ -1445,22 +1445,21 @@ int mp::SftpServer::handle_write(sftp_client_message msg)
 
     const auto& [path, file] = *handle;
 
-    if (MP_FILEOPS.lseek(file, msg->offset, SEEK_SET) == -1)
+    if (MP_FILEOPS.lseek(file, msg.offset(), SEEK_SET) == -1)
     {
         mpl::trace(category,
                    "{}: cannot seek to position {} in {:?}",
                    __FUNCTION__,
-                   msg->offset,
+                   msg.offset(),
                    path.string());
         return reply_failure(msg);
     }
 
-    auto len = MP_LIBSSH.ssh_string_len(msg->data);
-    auto data_ptr = MP_LIBSSH.ssh_string_get_char(msg->data);
+    auto data = msg.data().value_or(std::string_view{});
 
     do
     {
-        const auto r = MP_FILEOPS.write(file, data_ptr, len);
+        const auto r = MP_FILEOPS.write(file, data.data(), data.size());
         if (r == -1)
         {
             mpl::trace(category,
@@ -1471,9 +1470,8 @@ int mp::SftpServer::handle_write(sftp_client_message msg)
             return reply_failure(msg);
         }
 
-        data_ptr += r;
-        len -= r;
-    } while (len > 0);
+        data.remove_prefix(r);
+    } while (!data.empty());
 
     return reply_ok(msg);
 }
