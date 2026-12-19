@@ -133,21 +133,6 @@ struct SftpServer : public mp::test::SftpServerTest
         return msg_handler;
     }
 
-    auto make_reply_status(sftp_client_message expected_msg,
-                           uint32_t expected_status,
-                           int& num_calls)
-    {
-        auto reply_status = [expected_msg, expected_status, &num_calls](sftp_client_message msg,
-                                                                        uint32_t status,
-                                                                        const char*) {
-            EXPECT_THAT(msg, Eq(expected_msg));
-            EXPECT_THAT(status, Eq(expected_status));
-            ++num_calls;
-            return SSH_OK;
-        };
-        return reply_status;
-    }
-
     void screen_logs_trace()
     {
         logger_scope.mock_logger->screen_logs(mpl::Level::trace);
@@ -623,17 +608,12 @@ TEST_F(SftpServer, realpathFailsWhenIdsAreNotMapped)
     auto msg = make_msg(SFTP_REALPATH);
     msg->filename = file_name.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(file.name().toStdString(), {}, {});
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, handlesOpendir)
@@ -679,14 +659,11 @@ TEST_F(SftpServer, opendirNotExistingFails)
     });
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    int no_such_file_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_NO_SUCH_FILE, no_such_file_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_NO_SUCH_FILE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(mpt::test_data_path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(no_such_file_calls, 1);
 }
 
 TEST_F(SftpServer, opendirNotReadableFails)
@@ -712,10 +689,8 @@ TEST_F(SftpServer, opendirNotReadableFails)
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     auto sftp = make_sftpserver(mpt::test_data_path().toStdString());
 
-    int perm_denied_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(
-            make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, perm_denied_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     screen_logs_trace();
     EXPECT_CALL(
@@ -726,8 +701,6 @@ TEST_F(SftpServer, opendirNotReadableFails)
                   HasSubstr(fs::weakly_canonical(mpt::test_data_path().toStdString()).string()))));
 
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, opendirNoHandleAllocatedFails)
@@ -759,9 +732,8 @@ TEST_F(SftpServer, opendirNoHandleAllocatedFails)
     EXPECT_CALL(mock_libssh, sftp_handle_alloc).WillRepeatedly([](auto...) { return nullptr; });
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     auto sftp = make_sftpserver(mpt::test_data_path().toStdString());
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     screen_logs_trace();
     EXPECT_CALL(*logger_scope.mock_logger,
@@ -770,8 +742,6 @@ TEST_F(SftpServer, opendirNoHandleAllocatedFails)
                     StrEq("Cannot allocate handle for opendir()")));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, opendirFailsWhenIdsAreNotMapped)
@@ -783,18 +753,12 @@ TEST_F(SftpServer, opendirFailsWhenIdsAreNotMapped)
     auto dir_name = temp_dir.path().toStdString();
     open_dir_msg->filename = dir_name.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(open_dir_msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(open_dir_msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, handlesMkdir)
@@ -830,16 +794,13 @@ TEST_F(SftpServer, handlesMkdir)
         return fs::is_symlink(path);
     });
 
-    int num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_OK, num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
     EXPECT_TRUE(QDir{new_dir.data()}.exists());
-    EXPECT_EQ(num_calls, 1);
 }
 
 TEST_F(SftpServer, mkdirOnExistingDirFails)
@@ -858,12 +819,10 @@ TEST_F(SftpServer, mkdirOnExistingDirFails)
     attr.permissions = 0777;
     msg->attr = &attr;
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -874,8 +833,6 @@ TEST_F(SftpServer, mkdirOnExistingDirFails)
                     AllOf(HasSubstr("mkdir failed for"), HasSubstr(new_dir))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, mkdirSetPermissionsFails)
@@ -910,9 +867,8 @@ TEST_F(SftpServer, mkdirSetPermissionsFails)
     msg->attr = &attr;
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -923,8 +879,6 @@ TEST_F(SftpServer, mkdirSetPermissionsFails)
                     AllOf(HasSubstr("set permissions failed for"), HasSubstr(new_dir))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, mkdirChownFailureFails)
@@ -944,11 +898,9 @@ TEST_F(SftpServer, mkdirChownFailureFails)
     attr.permissions = 0777;
     msg->attr = &attr;
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -959,8 +911,6 @@ TEST_F(SftpServer, mkdirChownFailureFails)
                     AllOf(HasSubstr("failed to chown"), HasSubstr(new_dir))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, mkdirWithoutAttributesFails)
@@ -972,15 +922,13 @@ TEST_F(SftpServer, mkdirWithoutAttributesFails)
     auto msg = make_msg(SFTP_MKDIR);
     msg->filename = new_dir.data();
 
-    int failure_num_calls{0};
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    EXPECT_EQ(failure_num_calls, 1);
     EXPECT_FALSE(QDir{new_dir.data()}.exists());
 }
 
@@ -996,17 +944,14 @@ TEST_F(SftpServer, mkdirFailsInDirThatsMissingMappedIds)
     msg->filename = new_dir.data();
     msg->attr = &attr;
 
-    int perm_denied_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(
-            make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, perm_denied_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
     EXPECT_FALSE(QDir{new_dir.data()}.exists());
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, handlesRmdir)
@@ -1022,16 +967,13 @@ TEST_F(SftpServer, handlesRmdir)
     auto msg = make_msg(SFTP_RMDIR);
     msg->filename = new_dir.data();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
     EXPECT_FALSE(dir.exists());
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, rmdirNonExistingFails)
@@ -1043,12 +985,10 @@ TEST_F(SftpServer, rmdirNonExistingFails)
     auto msg = make_msg(SFTP_RMDIR);
     msg->filename = new_dir.data();
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -1059,8 +999,6 @@ TEST_F(SftpServer, rmdirNonExistingFails)
                     AllOf(HasSubstr("rmdir failed for"), HasSubstr(new_dir))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, rmdirUnableToRemoveFails)
@@ -1085,11 +1023,9 @@ TEST_F(SftpServer, rmdirUnableToRemoveFails)
     auto msg = make_msg(SFTP_RMDIR);
     msg->filename = new_dir.data();
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -1100,8 +1036,6 @@ TEST_F(SftpServer, rmdirUnableToRemoveFails)
                     AllOf(HasSubstr("rmdir failed for"), HasSubstr(new_dir))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, rmdirFailsToRemoveDirThatsMissingMappedIds)
@@ -1117,18 +1051,14 @@ TEST_F(SftpServer, rmdirFailsToRemoveDirThatsMissingMappedIds)
     auto msg = make_msg(SFTP_RMDIR);
     msg->filename = new_dir.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
     EXPECT_TRUE(dir.exists());
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, handlesReadlink)
@@ -1187,17 +1117,12 @@ TEST_F(SftpServer, readlinkFailsWhenIdsAreNotMapped)
     auto name = link_name.toStdString();
     msg->filename = name.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, handlesSymlink)
@@ -1220,15 +1145,11 @@ TEST_F(SftpServer, handlesSymlink)
     auto link_data = make_data(link_name.toStdString());
     msg->data = link_data.get();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    ASSERT_THAT(num_calls, Eq(1));
 
     QFileInfo info(link_name);
     EXPECT_TRUE(QFile::exists(link_name));
@@ -1248,18 +1169,12 @@ TEST_F(SftpServer, symlinkInInvalidDirFails)
     auto invalid_link = make_data("/foo/baz");
     msg->data = invalid_link.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(perm_denied_num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, symlinkWithoutLinkPathFails)
@@ -1273,17 +1188,14 @@ TEST_F(SftpServer, symlinkWithoutLinkPathFails)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(*mock_platform, symlink).Times(0);
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, brokenSymlinkDoesNotFail)
@@ -1305,15 +1217,11 @@ TEST_F(SftpServer, brokenSymlinkDoesNotFail)
     auto broken_link = make_data(broken_link_name.toStdString());
     msg->data = broken_link.get();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    ASSERT_THAT(num_calls, Eq(1));
 
     QFileInfo info(broken_link_name);
     EXPECT_TRUE(info.isSymLink());
@@ -1339,11 +1247,9 @@ TEST_F(SftpServer, symlinkFailureFails)
 
     EXPECT_CALL(*mock_platform, symlink(_, _, _)).WillOnce(Return(false));
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -1356,8 +1262,6 @@ TEST_F(SftpServer, symlinkFailureFails)
                           HasSubstr(link_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, symlinkFailsWhenMissingMappedIds)
@@ -1382,17 +1286,12 @@ TEST_F(SftpServer, symlinkFailsWhenMissingMappedIds)
     auto target_name = make_data(link_name.toStdString());
     msg->data = target_name.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
-
-    ASSERT_THAT(perm_denied_num_calls, Eq(1));
 
     QFileInfo info(link_name);
     EXPECT_TRUE(info.symLinkTarget() == file_name);
@@ -1413,15 +1312,12 @@ TEST_F(SftpServer, handlesRename)
     auto target_name = make_data(new_name.toStdString());
     msg->data = target_name.get();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    ASSERT_THAT(num_calls, Eq(1));
     EXPECT_TRUE(QFile::exists(new_name));
     EXPECT_FALSE(QFile::exists(old_name));
 }
@@ -1442,16 +1338,13 @@ TEST_F(SftpServer, renameTargetWithNulFails)
     auto target_name = make_data(new_name.toStdString() + nul + "suffix");
     msg->data = target_name.get();
 
-    int perm_denied_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(
-            make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, perm_denied_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    EXPECT_EQ(perm_denied_num_calls, 1);
     EXPECT_TRUE(QFile::exists(old_name));
     EXPECT_FALSE(QFile::exists(new_name));
 }
@@ -1467,15 +1360,13 @@ TEST_F(SftpServer, renameWithoutTargetFails)
     auto name = old_name.toStdString();
     msg->filename = name.data();
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    EXPECT_EQ(failure_num_calls, 1);
     EXPECT_TRUE(QFile::exists(old_name));
 }
 
@@ -1516,11 +1407,9 @@ TEST_F(SftpServer, renameCannotRemoveTargetFails)
         return fs::is_symlink(path);
     });
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -1532,8 +1421,6 @@ TEST_F(SftpServer, renameCannotRemoveTargetFails)
                           HasSubstr(new_name.toStdString()),
                           HasSubstr("for renaming"))));
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, renameFailureFails)
@@ -1572,11 +1459,9 @@ TEST_F(SftpServer, renameFailureFails)
         return fs::is_symlink(path);
     });
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -1589,8 +1474,6 @@ TEST_F(SftpServer, renameFailureFails)
                           HasSubstr(new_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, renameInvalidTargetFails)
@@ -1606,18 +1489,12 @@ TEST_F(SftpServer, renameInvalidTargetFails)
     msg->filename = name.data();
     msg->data = invalid_target.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(perm_denied_num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, renameFailsWhenSourceFileIdsAreNotMapped)
@@ -1636,11 +1513,8 @@ TEST_F(SftpServer, renameFailsWhenSourceFileIdsAreNotMapped)
     msg->data = target_name.get();
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
@@ -1652,7 +1526,6 @@ TEST_F(SftpServer, renameFailsWhenSourceFileIdsAreNotMapped)
 
     sftp.run();
 
-    EXPECT_EQ(perm_denied_num_calls, 1);
     EXPECT_TRUE(QFile::exists(old_name));
     EXPECT_FALSE(QFile::exists(new_name));
 }
@@ -1692,11 +1565,8 @@ TEST_F(SftpServer, renameFailsWhenTargetFileIdsAreNotMapped)
     auto target_name = make_data(new_name.toStdString());
     msg->data = target_name.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
@@ -1708,7 +1578,6 @@ TEST_F(SftpServer, renameFailsWhenTargetFileIdsAreNotMapped)
 
     sftp.run();
 
-    EXPECT_EQ(perm_denied_num_calls, 1);
     EXPECT_TRUE(QFile::exists(old_name));
     EXPECT_TRUE(QFile::exists(new_name));
 }
@@ -1726,15 +1595,12 @@ TEST_F(SftpServer, handlesRemove)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    ASSERT_THAT(num_calls, Eq(1));
     EXPECT_FALSE(QFile::exists(file_name));
 }
 
@@ -1750,12 +1616,10 @@ TEST_F(SftpServer, removeNonExistingFails)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -1766,8 +1630,6 @@ TEST_F(SftpServer, removeNonExistingFails)
                     AllOf(HasSubstr("cannot remove"), HasSubstr(file_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, removeFailsWhenIdsAreNotMapped)
@@ -1783,18 +1645,13 @@ TEST_F(SftpServer, removeFailsWhenIdsAreNotMapped)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
-    EXPECT_EQ(perm_denied_num_calls, 1);
     EXPECT_TRUE(QFile::exists(file_name));
 }
 
@@ -1906,9 +1763,8 @@ TEST_F(SftpServer, openUnableToOpenFails)
     });
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
     EXPECT_CALL(*logger_scope.mock_logger,
@@ -1918,8 +1774,6 @@ TEST_F(SftpServer, openUnableToOpenFails)
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, openUnableToGetStatusFails)
@@ -1957,9 +1811,8 @@ TEST_F(SftpServer, openUnableToGetStatusFails)
     });
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
     EXPECT_CALL(*logger_scope.mock_logger,
@@ -1969,8 +1822,6 @@ TEST_F(SftpServer, openUnableToGetStatusFails)
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, openChownFailureFails)
@@ -1991,11 +1842,9 @@ TEST_F(SftpServer, openChownFailureFails)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
     EXPECT_CALL(*logger_scope.mock_logger,
@@ -2005,8 +1854,6 @@ TEST_F(SftpServer, openChownFailureFails)
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, openNoHandleAllocatedFails)
@@ -2028,12 +1875,10 @@ TEST_F(SftpServer, openNoHandleAllocatedFails)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_handle_alloc).WillRepeatedly([](auto...) { return nullptr; });
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
     EXPECT_CALL(*logger_scope.mock_logger,
@@ -2043,8 +1888,6 @@ TEST_F(SftpServer, openNoHandleAllocatedFails)
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, openFailsWhenIdsAreNotMapped)
@@ -2058,18 +1901,12 @@ TEST_F(SftpServer, openFailsWhenIdsAreNotMapped)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
@@ -2082,18 +1919,13 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
-    EXPECT_EQ(perm_denied_num_calls, 1);
     QFile file(file_name);
     EXPECT_FALSE(file.exists());
 }
@@ -2199,14 +2031,12 @@ TEST_F(SftpServerReaddir, handlesReaddir)
         entries.push_back(temp_path / entry);
     symlinks = {test_link};
 
-    int eof_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(readdir_msg_final.get(), SSH_FX_EOF, eof_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(readdir_msg_final.get(), SSH_FX_EOF, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_path.string());
     sftp.run();
 
-    EXPECT_EQ(eof_num_calls, 1);
     EXPECT_THAT(given_names, ContainerEq(expected_entries));
 }
 
@@ -2231,15 +2061,13 @@ TEST_F(SftpServerReaddir, readdirOfOnlyUnreadableSymlinksRepliesEof)
     entries = {vanished_link};
     symlinks = {vanished_link};
 
-    int eof_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(readdir_msg.get(), SSH_FX_EOF, eof_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(readdir_msg.get(), SSH_FX_EOF, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_reply_names).Times(0);
 
     auto sftp = make_sftpserver(temp_path.string());
     sftp.run();
 
-    EXPECT_EQ(eof_num_calls, 1);
     EXPECT_THAT(given_names, IsEmpty());
 }
 
@@ -2289,9 +2117,8 @@ TEST_F(SftpServerReaddir, handlesReaddirAttributesPreserved)
 
     entries = {temp_path / ".", temp_path / "..", temp_path / test_file_name};
 
-    int eof_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(readdir_msg_final.get(), SSH_FX_EOF, eof_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(readdir_msg_final.get(), SSH_FX_EOF, _))
+        .WillOnce(Return(SSH_OK));
 
     QFileInfo test_file_info(test_file);
     auto sftp = make_sftpserver(temp_path.string(),
@@ -2299,7 +2126,6 @@ TEST_F(SftpServerReaddir, handlesReaddirAttributesPreserved)
                                 {{test_file_info.groupId(), test_file_info.groupId()}});
     sftp.run();
 
-    EXPECT_EQ(eof_num_calls, 1);
     ASSERT_TRUE(given_attrs.contains(test_file_name));
     const auto& test_file_attrs = given_attrs[test_file_name];
 
@@ -2332,21 +2158,17 @@ TEST_F(SftpServer, handlesClose)
         return ssh_string_new(4);
     };
 
-    int ok_num_calls{0};
-    auto reply_status = make_reply_status(close_msg.get(), SSH_FX_OK, ok_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_reply_handle).WillRepeatedly([](auto...) { return SSH_OK; });
     EXPECT_CALL(mock_libssh, sftp_handle_alloc).WillRepeatedly(handle_alloc);
     EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&id](auto...) { return id; });
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(close_msg.get(), SSH_FX_OK, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_reply_names).WillRepeatedly([](auto...) { return SSH_OK; });
     EXPECT_CALL(mock_libssh, sftp_handle_remove).WillRepeatedly([](auto...) {});
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(ok_num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, handlesFstat)
@@ -2422,20 +2244,17 @@ TEST_F(SftpServer, handlesFsetstat)
         return ssh_string_new(4);
     };
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(fsetstat_msg.get(), SSH_FX_OK, num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_reply_handle).WillRepeatedly([](auto...) { return SSH_OK; });
     EXPECT_CALL(mock_libssh, sftp_handle_alloc).WillRepeatedly(handle_alloc);
     EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&id](auto...) { return id; });
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(fsetstat_msg.get(), SSH_FX_OK, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
     QFile file(file_name);
-    ASSERT_THAT(num_calls, Eq(1));
     EXPECT_TRUE(file.exists());
     EXPECT_THAT(file.size(), Eq(expected_size));
 }
@@ -2462,17 +2281,13 @@ TEST_F(SftpServer, handlesSetstat)
     msg->attr = &attr;
     msg->flags = SSH_FXF_WRITE;
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
     QFile file(file_name);
-    ASSERT_THAT(num_calls, Eq(1));
     EXPECT_THAT(file.size(), Eq(expected_size));
 }
 
@@ -2495,16 +2310,11 @@ TEST_F(SftpServer, setstatCorrectlyModifiesFileTimestamp)
     msg->filename = name.data();
     msg->attr = &attr;
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    ASSERT_THAT(num_calls, Eq(1));
 
     QFileInfo modified_info{file_name};
     auto new_time = modified_info.lastModified().toSecsSinceEpoch();
@@ -2550,11 +2360,9 @@ TEST_F(SftpServer, setstatResizeFailureFails)
         return fs::is_symlink(path);
     });
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -2565,8 +2373,6 @@ TEST_F(SftpServer, setstatResizeFailureFails)
                     AllOf(HasSubstr("cannot resize"), HasSubstr(file_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, setstatSetPermissionsFailureFails)
@@ -2611,9 +2417,8 @@ TEST_F(SftpServer, setstatSetPermissionsFailureFails)
     });
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -2625,8 +2430,6 @@ TEST_F(SftpServer, setstatSetPermissionsFailureFails)
             AllOf(HasSubstr("set permissions failed for"), HasSubstr(file_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, setstatChownFailureFails)
@@ -2654,11 +2457,9 @@ TEST_F(SftpServer, setstatChownFailureFails)
 
     EXPECT_CALL(*mock_platform, chown(_, _, _)).WillOnce(Return(-1));
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(),
                                 {{default_uid, -1}, {1001, 1001}},
@@ -2672,8 +2473,6 @@ TEST_F(SftpServer, setstatChownFailureFails)
             AllOf(HasSubstr("cannot set ownership for"), HasSubstr(file_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, setstatUtimeFailureFails)
@@ -2699,11 +2498,9 @@ TEST_F(SftpServer, setstatUtimeFailureFails)
 
     EXPECT_CALL(*mock_platform, utime(_, _, _)).WillOnce(Return(-1));
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -2715,8 +2512,6 @@ TEST_F(SftpServer, setstatUtimeFailureFails)
                           HasSubstr(file_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, setstatFailsWhenMissingMappedIds)
@@ -2739,18 +2534,13 @@ TEST_F(SftpServer, setstatFailsWhenMissingMappedIds)
     msg->attr = &attr;
     msg->flags = SSH_FXF_WRITE;
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
-    EXPECT_EQ(perm_denied_num_calls, 1);
     EXPECT_EQ(file.size(), file_size);
 }
 
@@ -2775,18 +2565,12 @@ TEST_F(SftpServer, setstatChownFailsWhenNewIdsAreNotMapped)
     auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(*mock_platform, chown(_, _, _)).Times(0);
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 }
 
 namespace
@@ -2859,14 +2643,11 @@ TEST_F(SftpServerFileHandle, writeCannotSeekFails)
 
     EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(-1));
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(write_msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(write_msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServerFileHandle, writeFailureFails)
@@ -2879,14 +2660,11 @@ TEST_F(SftpServerFileHandle, writeFailureFails)
     EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
     EXPECT_CALL(file_ops, write(fd, _, _)).WillRepeatedly(Return(-1));
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(write_msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(write_msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServerFileHandle, handlesReads)
@@ -2934,9 +2712,8 @@ TEST_F(SftpServerFileHandle, readCannotSeekFails)
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(-1));
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(read_msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(read_msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -2948,8 +2725,6 @@ TEST_F(SftpServerFileHandle, readCannotSeekFails)
                           HasSubstr(path.string()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServerFileHandle, readReturnsFailureFails)
@@ -2963,9 +2738,8 @@ TEST_F(SftpServerFileHandle, readReturnsFailureFails)
     EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
     EXPECT_CALL(file_ops, read(fd, _, _)).WillOnce(Return(-1));
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(read_msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(read_msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -2976,8 +2750,6 @@ TEST_F(SftpServerFileHandle, readReturnsFailureFails)
                     AllOf(HasSubstr("read failed for"), HasSubstr(path.string()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServerFileHandle, readReturnsZeroEndOfFile)
@@ -2989,14 +2761,11 @@ TEST_F(SftpServerFileHandle, readReturnsZeroEndOfFile)
     EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
     EXPECT_CALL(file_ops, read(fd, _, _)).WillOnce(Return(0));
 
-    int eof_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(read_msg.get(), SSH_FX_EOF, eof_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(read_msg.get(), SSH_FX_EOF, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(eof_num_calls, 1);
 }
 
 TEST_F(SftpServerFileHandle, readdirRejectsFileHandle)
@@ -3051,17 +2820,13 @@ TEST_F(SftpServer, handleExtendedLink)
     auto target_name = make_data(link_name.toStdString());
     msg->data = target_name.get();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     MP_DELEGATE_MOCK_CALLS_ON_BASE(*mock_platform, link, mp::platform::Platform);
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    ASSERT_THAT(num_calls, Eq(1));
 
     QFileInfo info(link_name);
     EXPECT_TRUE(QFile::exists(link_name));
@@ -3081,17 +2846,14 @@ TEST_F(SftpServer, extendedLinkWithoutTargetFails)
     auto name = file_path.toStdString();
     msg->filename = name.data();
 
-    int failure_num_calls{0};
-    EXPECT_CALL(mock_libssh, sftp_reply_status)
-        .WillRepeatedly(make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(*mock_platform, link).Times(0);
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, extendedLinkInInvalidDirFails)
@@ -3108,19 +2870,13 @@ TEST_F(SftpServer, extendedLinkInInvalidDirFails)
     auto invalid_link = make_data("/foo/baz");
     msg->data = invalid_link.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     const auto [mock_platform, guard] = mpt::MockPlatform::inject();
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(perm_denied_num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, extendedLinkFailureFails)
@@ -3144,11 +2900,9 @@ TEST_F(SftpServer, extendedLinkFailureFails)
 
     EXPECT_CALL(*mock_platform, link(_, _)).WillOnce(Return(false));
 
-    int failure_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_FAILURE, failure_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
 
@@ -3161,8 +2915,6 @@ TEST_F(SftpServer, extendedLinkFailureFails)
                           HasSubstr(link_name.toStdString()))));
 
     sftp.run();
-
-    EXPECT_EQ(failure_num_calls, 1);
 }
 
 TEST_F(SftpServer, extendedLinkFailureFailsWhenSourceFileIdsAreNotMapped)
@@ -3182,18 +2934,12 @@ TEST_F(SftpServer, extendedLinkFailureFailsWhenSourceFileIdsAreNotMapped)
     auto target_name = make_data(link_name.toStdString());
     msg->data = target_name.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
-
-    EXPECT_EQ(perm_denied_num_calls, 1);
 
     QFileInfo info(link_name);
     EXPECT_FALSE(QFile::exists(link_name));
@@ -3216,15 +2962,12 @@ TEST_F(SftpServer, handleExtendedRename)
     auto target_name = make_data(new_name.toStdString());
     msg->data = target_name.get();
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OK, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    ASSERT_THAT(num_calls, Eq(1));
     EXPECT_TRUE(QFile::exists(new_name));
     EXPECT_FALSE(QFile::exists(old_name));
 }
@@ -3246,17 +2989,13 @@ TEST_F(SftpServer, extendedRenameFailsWhenMissingMappedIds)
     auto target_name = make_data(new_name.toStdString());
     msg->data = target_name.get();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(), {}, {});
     sftp.run();
 
-    ASSERT_THAT(perm_denied_num_calls, Eq(1));
     EXPECT_FALSE(QFile::exists(new_name));
     EXPECT_TRUE(QFile::exists(old_name));
 }
@@ -3272,18 +3011,12 @@ TEST_F(SftpServer, extendedRenameInInvalidDirFails)
     auto invalid_path = std::string{"/foo/bar"};
     msg->filename = invalid_path.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(perm_denied_num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, invalidExtendedFails)
@@ -3295,15 +3028,11 @@ TEST_F(SftpServer, invalidExtendedFails)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_OP_UNSUPPORTED, num_calls);
-
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OP_UNSUPPORTED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver();
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_P(Stat, handles)
@@ -3357,18 +3086,12 @@ TEST_P(WhenInInvalidDir, fails)
     auto invalid_path = std::string{"/foo/bar"};
     msg->filename = invalid_path.data();
 
-    int perm_denied_num_calls{0};
-    auto reply_status = make_reply_status(msg.get(),
-                                          SSH_FX_PERMISSION_DENIED,
-                                          perm_denied_num_calls);
-
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(perm_denied_num_calls, Eq(1));
 }
 
 namespace
@@ -3409,15 +3132,11 @@ TEST_P(WhenInvalidMessageReceived, repliesFailure)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), params.reply_status_type, num_calls);
-
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), params.reply_status_type, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 INSTANTIATE_TEST_SUITE_P(SftpServer,
@@ -3461,9 +3180,9 @@ TEST_P(PathValidation, validatesAccordingToRequest)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls_status{0};
-    auto reply_status = make_reply_status(msg.get(), params.expected_status, num_calls_status);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), params.expected_status, _))
+        .Times(params.expected_status == SSH_FX_OK ? 0 : 1)
+        .WillRepeatedly(Return(SSH_OK));
 
     int num_calls_attr{0};
     auto reply_attr =
@@ -3480,16 +3199,7 @@ TEST_P(PathValidation, validatesAccordingToRequest)
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    if (params.expected_status != SSH_FX_OK)
-    {
-        EXPECT_THAT(num_calls_status, Eq(1));
-        EXPECT_THAT(num_calls_attr, Eq(0));
-    }
-    else
-    {
-        EXPECT_THAT(num_calls_status, Eq(0));
-        EXPECT_THAT(num_calls_attr, Eq(1));
-    }
+    EXPECT_THAT(num_calls_attr, Eq(params.expected_status == SSH_FX_OK ? 1 : 0));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -3557,9 +3267,7 @@ TEST_P(AbsolutePath, normalizesToAbsolutePath)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_status_calls{0};
-    auto reply_status = make_reply_status(msg.get(), params.expected_status, num_status_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status).Times(0);
 
     int num_name_calls{0};
     auto reply_name = [&num_name_calls,
@@ -3581,7 +3289,6 @@ TEST_P(AbsolutePath, normalizesToAbsolutePath)
     sftp.run();
 
     EXPECT_THAT(num_name_calls, Eq(1));
-    EXPECT_THAT(num_status_calls, Eq(0));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -3616,7 +3323,6 @@ TEST_P(HostToGuestTranslation, translatesCorrectly)
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     int num_name_calls{0};
-    int num_status_calls{0};
 
     auto expected_path = fs::path{temp_dir2.path().toStdString()} / params.expected_path;
     if (!expected_path.has_filename())
@@ -3640,8 +3346,9 @@ TEST_P(HostToGuestTranslation, translatesCorrectly)
     EXPECT_CALL(mock_libssh, sftp_reply_name).WillRepeatedly(reply_name);
 
     // Otherwise, we expect an error
-    auto reply_status = make_reply_status(msg.get(), params.expected_status, num_status_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), params.expected_status, _))
+        .Times(params.expected_status == SSH_FX_OK ? 0 : 1)
+        .WillRepeatedly(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(),
                                 {{default_uid, mp::default_id}},
@@ -3649,16 +3356,7 @@ TEST_P(HostToGuestTranslation, translatesCorrectly)
                                 temp_dir2.path().toStdString());
     sftp.run();
 
-    if (params.expected_status == SSH_FX_OK)
-    {
-        EXPECT_THAT(num_name_calls, Eq(1));
-        EXPECT_THAT(num_status_calls, Eq(0));
-    }
-    else
-    {
-        EXPECT_THAT(num_status_calls, Eq(1));
-        EXPECT_THAT(num_name_calls, Eq(0));
-    }
+    EXPECT_THAT(num_name_calls, Eq(params.expected_status == SSH_FX_OK ? 1 : 0));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -3684,17 +3382,14 @@ TEST_F(SftpServer, allowsPathWithinMount)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
     // Path is validated, but file does not exist.
     // TODO: SSH_FX_NO_SUCH_DIR should be returned if the path is a dir, but it is not
     // the case.
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_NO_SUCH_FILE, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_NO_SUCH_FILE, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, symlinkInPathResolved)
@@ -3725,15 +3420,12 @@ TEST_F(SftpServer, symlinkInPathResolved)
     EXPECT_CALL(mock_libssh, sftp_reply_name).WillRepeatedly(reply_name);
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_status_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_status_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status).Times(0);
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
     EXPECT_THAT(num_name_calls, Eq(1));
-    EXPECT_THAT(num_status_calls, Eq(0));
 }
 
 TEST_F(SftpServer, emptyPathPermissionDenied)
@@ -3746,14 +3438,11 @@ TEST_F(SftpServer, emptyPathPermissionDenied)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, blocksSiblingDirectoryBypass)
@@ -3768,14 +3457,11 @@ TEST_F(SftpServer, blocksSiblingDirectoryBypass)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, brokenLinkInParentPathFailsValidation)
@@ -3799,14 +3485,11 @@ TEST_F(SftpServer, brokenLinkInParentPathFailsValidation)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, isSymlinkErrorFailsValidation)
@@ -3830,14 +3513,11 @@ TEST_F(SftpServer, isSymlinkErrorFailsValidation)
         return fs::is_symlink(path);
     });
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, canonicalErrorPermissionDenied)
@@ -3863,14 +3543,11 @@ TEST_F(SftpServer, canonicalErrorPermissionDenied)
             return fs::path();
         });
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, relativeErrorPermissionDenied)
@@ -3892,14 +3569,11 @@ TEST_F(SftpServer, relativeErrorPermissionDenied)
             return fs::relative(path, path2, ec);
         });
 
-    int num_calls{0};
-    auto reply_status = make_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, num_calls);
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_PERMISSION_DENIED, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, mkdirChownHonorsMapsInTheHost)
