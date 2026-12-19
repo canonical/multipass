@@ -539,7 +539,7 @@ void mp::SftpServer::process_message(SftpMessage& msg)
         break;
     case SftpMessageType::lstat:
     case SftpMessageType::stat:
-        replied = handle_stat(msg, type == SftpMessageType::stat);
+        replied = handle_stat(msg);
         break;
     case SftpMessageType::fstat:
         replied = handle_fstat(msg);
@@ -1312,9 +1312,10 @@ bool mp::SftpServer::handle_setstat(SftpMessage& msg)
     return reply_ok(msg);
 }
 
-bool mp::SftpServer::handle_stat(SftpMessage& msg, const bool follow)
+bool mp::SftpServer::handle_stat(SftpMessage& msg)
 {
-    assert(msg.type() == (follow ? SftpMessageType::stat : SftpMessageType::lstat));
+    assert(msg.type() == SftpMessageType::stat || msg.type() == SftpMessageType::lstat);
+    const auto follow = follows_symlinks(msg.type());
 
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())

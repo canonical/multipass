@@ -91,7 +91,7 @@ private:
     [[nodiscard]] bool handle_remove(SftpMessage& msg);
     [[nodiscard]] bool handle_rename(SftpMessage& msg);
     [[nodiscard]] bool handle_setstat(SftpMessage& msg);
-    [[nodiscard]] bool handle_stat(SftpMessage& msg, bool follow);
+    [[nodiscard]] bool handle_stat(SftpMessage& msg);
     [[nodiscard]] bool handle_symlink(SftpMessage& msg);
     [[nodiscard]] bool handle_write(SftpMessage& msg);
     [[nodiscard]] bool handle_extended(SftpMessage& msg);
