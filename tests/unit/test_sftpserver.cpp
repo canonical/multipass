@@ -767,8 +767,10 @@ TEST_F(SftpServer, handlesMkdir)
     mpt::TempDir temp_dir;
     auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
 
+    constexpr auto permissions = 0750;
     sftp_attributes_struct attr{};
-    attr.permissions = 0777;
+    attr.flags = SSH_FILEXFER_ATTR_PERMISSIONS;
+    attr.permissions = permissions;
     auto init_msg = make_msg(SSH_FXP_INIT);
     const auto msg = make_msg(SFTP_MKDIR);
     msg->filename = new_dir.data();
@@ -777,7 +779,10 @@ TEST_F(SftpServer, handlesMkdir)
     const auto [file_ops, mock_file_ops_guard] = mpt::MockFileOps::inject();
     const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject();
 
-    EXPECT_CALL(*platform, set_permissions(A<const std::filesystem::path&>(), _, _))
+    EXPECT_CALL(*platform,
+                set_permissions(A<const std::filesystem::path&>(),
+                                static_cast<fs::perms>(permissions),
+                                _))
         .WillOnce(Return(true));
     EXPECT_CALL(*file_ops, ownerId(_)).WillRepeatedly([](const QFileInfo& file) {
         return file.ownerId();
@@ -861,6 +866,7 @@ TEST_F(SftpServer, mkdirSetPermissionsFails)
     });
 
     sftp_attributes_struct attr{};
+    attr.flags = SSH_FILEXFER_ATTR_PERMISSIONS;
     attr.permissions = 0777;
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_MKDIR);
@@ -880,6 +886,28 @@ TEST_F(SftpServer, mkdirSetPermissionsFails)
                     AllOf(HasSubstr("set permissions failed for"), HasSubstr(new_dir))));
 
     sftp.run();
+}
+
+TEST_F(SftpServer, mkdirWithoutPermissionsKeepsDefault)
+{
+    mpt::TempDir temp_dir;
+    auto new_dir = fmt::format("{}/mkdir-test", temp_dir.path().toStdString());
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_MKDIR);
+    msg->filename = new_dir.data();
+    msg->attr = &empty_attr;
+
+    const auto [platform, mock_platform_guard] = mpt::MockPlatform::inject<NiceMock>();
+    EXPECT_CALL(*platform, set_permissions).Times(0);
+
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_OK, _)).WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+
+    EXPECT_TRUE(QDir{new_dir.data()}.exists());
 }
 
 TEST_F(SftpServer, mkdirChownFailureFails)
@@ -2663,15 +2691,39 @@ struct SftpServerFileHandle : public SftpServerHandles
 
         EXPECT_CALL(file_ops, symlink_status)
             .WillRepeatedly(Return(mp::fs::file_status{mp::fs::file_type::regular}));
-        EXPECT_CALL(file_ops, open_fd).WillOnce(Return(ByMove(std::move(named_fd))));
+        EXPECT_CALL(file_ops, open_fd)
+            .WillOnce(DoAll(SaveArg<2>(&perms), Return(ByMove(std::move(named_fd)))));
     }
 
     const mp::fs::path path{temp_path / "test-file"};
     std::string open_filename{path.string()};
     std::unique_ptr<sftp_client_message_struct> open_msg{make_msg(SFTP_OPEN)};
     int fd{-1};
+    int perms{-1};
 };
 } // namespace
+
+TEST_F(SftpServerFileHandle, openUsesRequestedPermissions)
+{
+    constexpr auto permissions = 0640;
+    sftp_attributes_struct attr{};
+    attr.flags = SSH_FILEXFER_ATTR_PERMISSIONS;
+    attr.permissions = permissions;
+    open_msg->attr = &attr;
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+
+    EXPECT_EQ(perms, permissions);
+}
+
+TEST_F(SftpServerFileHandle, openWithoutPermissionsDefaultsTo0666)
+{
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+
+    EXPECT_EQ(perms, 0666);
+}
 
 TEST_F(SftpServerFileHandle, handlesWrites)
 {

@@ -791,7 +791,8 @@ bool mp::SftpServer::handle_mkdir(SftpMessage& msg)
         return reply_failure(msg);
     }
 
-    if (!MP_PLATFORM.set_permissions(*filename, static_cast<fs::perms>(attributes->permissions)))
+    if (attributes->flags & SftpAttrFlags::permissions &&
+        !MP_PLATFORM.set_permissions(*filename, static_cast<fs::perms>(attributes->permissions)))
     {
         mpl::trace(category,
                    "{}: set permissions failed for {:?}",
@@ -905,7 +906,11 @@ bool mp::SftpServer::handle_open(SftpMessage& msg)
     if (flags & SftpOpenFlags::excl)
         mode |= O_EXCL;
 
-    auto named_fd = MP_FILEOPS.open_fd(*filename, mode, attributes->permissions);
+    constexpr uint32_t default_permissions = 0666; // same as OpenSSH
+    const auto permissions = attributes->flags & SftpAttrFlags::permissions
+                                 ? attributes->permissions
+                                 : default_permissions;
+    auto named_fd = MP_FILEOPS.open_fd(*filename, mode, permissions);
     if (named_fd->fd == -1)
     {
         mpl::trace(category, "Cannot open {:?}: {}", filename->string(), std::strerror(errno));
