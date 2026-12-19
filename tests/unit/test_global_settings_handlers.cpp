@@ -273,7 +273,7 @@ TEST_F(TestGlobalSettingsHandlers, daemonDoesNotRegisterPersistentHandlerForClie
     mp::daemon::register_global_settings_handlers();
 
     EXPECT_CALL(*mock_qsettings_provider, make_wrapped_qsettings(_, _)).Times(0);
-    assert_unrecognized_keys(mp::petenv_key, mp::winterm_key);
+    assert_unrecognized_keys(mp::petenv_key);
 }
 
 TEST_F(TestGlobalSettingsHandlers, daemonRegistersHandlerThatAcceptsValidBackend)

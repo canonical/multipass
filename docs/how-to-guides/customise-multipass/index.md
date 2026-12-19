@@ -10,7 +10,6 @@ The following guides provide step-by-step instructions on how to customise Multi
 - [Build Multipass images with Packer](how-to-guides-customise-multipass-build-multipass-images-with-packer)
 - [Set up a graphical interface](how-to-guides-customise-multipass-set-up-a-graphical-interface)
 - [Use a different terminal from the system icon](how-to-guides-customise-multipass-use-a-different-terminal-from-the-system-icon)
-- [Integrate with Windows Terminal](how-to-guides-customise-multipass-integrate-with-windows-terminal)
 - [Configure where Multipass stores external data](how-to-guides-customise-multipass-configure-where-multipass-stores-external-data)
 - [Configure Multipass’s default logging level](how-to-guides-customise-multipass-configure-multipass-default-logging-level)
 
@@ -31,7 +30,6 @@ authenticate-users-with-the-multipass-service
 build-multipass-images-with-packer
 set-up-a-graphical-interface
 use-a-different-terminal-from-the-system-icon
-integrate-with-windows-terminal
 configure-where-multipass-stores-external-data
 configure-multipass-default-logging-level
 ```

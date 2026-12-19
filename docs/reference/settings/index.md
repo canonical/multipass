@@ -18,7 +18,6 @@ The command `multipass get --keys` shows what settings are available at any give
 
 As of now, this is the total set of settings available:
 
-- [client.apps.windows-terminal.profiles](client-apps-windows-terminal-profiles)
 - [client.primary-name](client-primary-name)
 - [local.bridged-network](local-bridged-network)
 - [local.driver](local-driver)
