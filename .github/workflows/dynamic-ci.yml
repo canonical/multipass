@@ -84,6 +84,7 @@ jobs:
             cli-tests:
               - 'tests/cli/**'
               - 'tests/cli-test-ut/**'
+              - 'tests/upgrade/**'
               - '.github/workflows/cli-tests-ut.yml'
             hooks:
               - "git-hooks/**"
