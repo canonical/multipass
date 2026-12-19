@@ -2394,6 +2394,25 @@ TEST_F(SftpServer, handlesSetstat)
     EXPECT_THAT(file.size(), Eq(expected_size));
 }
 
+TEST_F(SftpServer, setstatWithoutAttributesFails)
+{
+    mpt::TempDir temp_dir;
+    auto file_name = temp_dir.path() + "/test-file";
+    mpt::make_file_with_content(file_name);
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_SETSTAT);
+    auto name = file_name.toStdString();
+    msg->filename = name.data();
+
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+}
+
 TEST_F(SftpServer, setstatCorrectlyModifiesFileTimestamp)
 {
     mpt::TempDir temp_dir;

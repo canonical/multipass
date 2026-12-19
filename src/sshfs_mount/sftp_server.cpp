@@ -1266,6 +1266,12 @@ int mp::SftpServer::handle_setstat(sftp_client_message msg)
         }
     }
 
+    if (msg->attr == nullptr)
+    {
+        mpl::trace(category, "{}: no attributes for {:?}", __FUNCTION__, filename.string());
+        return reply_failure(msg);
+    }
+
     QFileInfo file_info{filename};
     if (!has_id_mappings_for(file_info))
     {
