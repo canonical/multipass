@@ -1001,12 +1001,13 @@ bool mp::SftpServer::handle_read(SftpMessage& msg)
     else if (r == 0)
         return msg.reply_status(SftpStatus::eof, "End of file");
 
+    const auto read_errno = errno; // before logging can clobber it
     mpl::trace(category,
                "{}: read failed for {:?}: {}",
                __FUNCTION__,
                path.string(),
-               std::strerror(errno));
-    return msg.reply_status(SftpStatus::failure, std::strerror(errno));
+               std::strerror(read_errno));
+    return msg.reply_status(SftpStatus::failure, std::strerror(read_errno));
 }
 
 bool mp::SftpServer::handle_readdir(SftpMessage& msg)

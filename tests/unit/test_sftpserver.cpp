@@ -2884,6 +2884,23 @@ TEST_F(SftpServerFileHandle, readReturnsFailureFails)
     sftp.run();
 }
 
+TEST_F(SftpServerFileHandle, readFailureRepliesWithReadError)
+{
+    constexpr auto read_errno = EIO;
+    auto read_msg = make_msg(SFTP_READ);
+
+    EXPECT_CALL(file_ops, lseek(fd, _, _)).WillRepeatedly(Return(true));
+    EXPECT_CALL(file_ops, read(fd, _, _)).WillOnce(DoAll(Assign(&errno, read_errno), Return(-1)));
+    ON_CALL(*logger_scope.mock_logger, log).WillByDefault(Assign(&errno, ENOSPC)); // clobber
+
+    EXPECT_CALL(mock_libssh,
+                sftp_reply_status(read_msg.get(), SSH_FX_FAILURE, StrEq(std::strerror(read_errno))))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+}
+
 TEST_F(SftpServerFileHandle, readReturnsZeroEndOfFile)
 {
     auto read_msg = make_msg(SFTP_READ);
