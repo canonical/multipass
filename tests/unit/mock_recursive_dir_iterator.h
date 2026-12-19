@@ -75,7 +75,13 @@ struct MockRecursiveDirIterator : public RecursiveDirIterator
 
 struct MockDirIterator : public DirIterator
 {
+    ~MockDirIterator() override
+    {
+        die();
+    }
+
     MOCK_METHOD(bool, hasNext, (), (override));
     MOCK_METHOD(const DirectoryEntry&, next, (), (override));
+    MOCK_METHOD(void, die, ()); // called on destruction, to expect it
 };
 } // namespace multipass::test
