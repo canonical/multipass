@@ -152,7 +152,7 @@ jobs:
       uses: mozilla-actions/sccache-action@v0.0.11
       continue-on-error: true
       with:
-        version: "v0.20.1"
+        version: "v0.21.0"
 
     - name: Install Windows ADK
       shell: pwsh
