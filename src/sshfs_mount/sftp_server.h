@@ -80,7 +80,7 @@ private:
     std::optional<fs::path> get_validated_path(fs::path path, bool follows) const;
 
     // Each handler returns whether its reply was sent
-    [[nodiscard]] int handle_close(sftp_client_message msg);
+    [[nodiscard]] bool handle_close(SftpMessage& msg);
     [[nodiscard]] bool handle_fstat(SftpMessage& msg);
     [[nodiscard]] bool handle_mkdir(SftpMessage& msg);
     [[nodiscard]] bool handle_rmdir(SftpMessage& msg);

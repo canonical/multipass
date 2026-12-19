@@ -587,7 +587,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_readdir(msg);
         break;
     case SftpMessageType::close:
-        replied = handle_close(raw_msg) == SSH_OK;
+        replied = handle_close(msg);
         break;
     case SftpMessageType::open:
         replied = handle_open(msg);
@@ -715,16 +715,16 @@ void mp::SftpServer::stop()
     ssh_session_obj->shutdown_custom_socket(); // TODO@sftp there should be a better way...
 }
 
-int mp::SftpServer::handle_close(sftp_client_message msg)
+bool mp::SftpServer::handle_close(SftpMessage& msg)
 {
-    const auto id = MP_LIBSSH.sftp_handle(raw_sftp_session.get(), msg->handle);
+    const auto id = msg.handle();
     if (!open_file_handles.erase(id) && !open_dir_handles.erase(id))
     {
         mpl::trace(category, "{}: bad handle requested", __FUNCTION__);
         return reply_bad_handle(msg, "close");
     }
 
-    MP_LIBSSH.sftp_handle_remove(raw_sftp_session.get(), id);
+    msg.remove_handle();
     return reply_ok(msg);
 }
 
