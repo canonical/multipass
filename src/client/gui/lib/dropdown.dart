@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 class Dropdown<T> extends StatelessWidget {
   final String? label;
+  final String? hint;
   final T? value;
   final ValueChanged<T?>? onChanged;
   final Map<T, String> items;
@@ -12,6 +13,7 @@ class Dropdown<T> extends StatelessWidget {
   const Dropdown({
     super.key,
     this.label,
+    this.hint,
     this.value,
     required this.onChanged,
     required this.items,
@@ -28,6 +30,9 @@ class Dropdown<T> extends StatelessWidget {
       isExpanded: true,
       focusColor: Colors.white,
       underline: const SizedBox.shrink(),
+      hint: hint == null
+          ? null
+          : Text(hint!, style: const TextStyle(fontStyle: FontStyle.italic)),
       value: items.containsKey(value) ? value : null,
       onChanged: enabled ? onChanged : null,
       items: items.entries
