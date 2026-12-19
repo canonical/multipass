@@ -691,6 +691,8 @@ bool mp::SftpServer::handle_close(SftpMessage& msg)
 
 bool mp::SftpServer::handle_fstat(SftpMessage& msg)
 {
+    assert(msg.type() == SftpMessageType::fstat);
+
     const auto handle = get_handle<NamedFd>(msg);
     if (handle == nullptr)
     {
@@ -1312,6 +1314,8 @@ bool mp::SftpServer::handle_setstat(SftpMessage& msg)
 
 bool mp::SftpServer::handle_stat(SftpMessage& msg, const bool follow)
 {
+    assert(msg.type() == (follow ? SftpMessageType::stat : SftpMessageType::lstat));
+
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
         return reply_perm_denied(msg);
@@ -1454,6 +1458,8 @@ bool mp::SftpServer::handle_write(SftpMessage& msg)
 
 bool mp::SftpServer::handle_extended(SftpMessage& msg)
 {
+    assert(msg.type() == SftpMessageType::extended);
+
     const auto submessage = msg.submessage();
     if (!submessage)
     {
