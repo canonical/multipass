@@ -2699,6 +2699,21 @@ TEST_F(SftpServerFileHandle, handlesReads)
     sftp.run();
 }
 
+TEST_F(SftpServerFileHandle, openKeepsNoHandleWhenReplyFails)
+{
+    auto read_msg = make_msg(SFTP_READ);
+
+    EXPECT_CALL(mock_libssh, sftp_reply_handle(open_msg.get(), _)).WillOnce(Return(SSH_ERROR));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(read_msg.get(), SSH_FX_BAD_MESSAGE, _))
+        .WillOnce(Return(SSH_OK));
+
+    logger_scope.mock_logger->screen_logs(mpl::Level::warning);
+    logger_scope.mock_logger->expect_log(mpl::Level::error, "error occurred when replying");
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+}
+
 TEST_F(SftpServerFileHandle, readCannotSeekFails)
 {
     std::string given_data{"some text"};

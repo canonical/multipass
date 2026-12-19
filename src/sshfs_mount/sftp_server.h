@@ -84,7 +84,7 @@ private:
     [[nodiscard]] bool handle_fstat(SftpMessage& msg);
     [[nodiscard]] bool handle_mkdir(SftpMessage& msg);
     [[nodiscard]] bool handle_rmdir(SftpMessage& msg);
-    [[nodiscard]] int handle_open(sftp_client_message msg);
+    [[nodiscard]] bool handle_open(SftpMessage& msg);
     [[nodiscard]] bool handle_opendir(SftpMessage& msg);
     [[nodiscard]] int handle_read(sftp_client_message msg);
     [[nodiscard]] bool handle_readdir(SftpMessage& msg);

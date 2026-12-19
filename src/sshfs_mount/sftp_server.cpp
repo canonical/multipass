@@ -45,7 +45,6 @@ namespace fs = std::filesystem;
 namespace
 {
 constexpr auto category = "sftp server";
-using SftpHandleUPtr = std::unique_ptr<ssh_string_struct, void (*)(ssh_string)>;
 using namespace std::literals::chrono_literals;
 
 // How long the server waits for client activity before probing the peer with a keepalive. This is
@@ -591,7 +590,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_close(raw_msg) == SSH_OK;
         break;
     case SftpMessageType::open:
-        replied = handle_open(raw_msg) == SSH_OK;
+        replied = handle_open(msg);
         break;
     case SftpMessageType::read:
         replied = handle_read(raw_msg) == SSH_OK;
@@ -850,7 +849,7 @@ bool mp::SftpServer::handle_rmdir(SftpMessage& msg)
     return reply_ok(msg);
 }
 
-int mp::SftpServer::handle_open(sftp_client_message msg)
+bool mp::SftpServer::handle_open(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
@@ -878,7 +877,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
     }
 
     int mode = 0;
-    const auto flags = MP_LIBSSH.sftp_client_message_get_flags(msg);
+    const auto flags = msg.open_flags();
 
     if ((flags & SftpOpenFlags::read) && (flags & SftpOpenFlags::write))
         mode |= O_RDWR;
@@ -899,7 +898,8 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
     if (flags & SftpOpenFlags::excl)
         mode |= O_EXCL;
 
-    auto named_fd = MP_FILEOPS.open_fd(*filename, mode, msg->attr ? msg->attr->permissions : 0);
+    const auto attributes = msg.attributes();
+    auto named_fd = MP_FILEOPS.open_fd(*filename, mode, attributes ? attributes->permissions : 0);
     if (named_fd->fd == -1)
     {
         mpl::trace(category, "Cannot open {:?}: {}", filename->string(), std::strerror(errno));
@@ -922,17 +922,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
         }
     }
 
-    SftpHandleUPtr sftp_handle{MP_LIBSSH.sftp_handle_alloc(raw_sftp_session.get(), named_fd.get()),
-                               [](ssh_string s) { MP_LIBSSH.ssh_string_free(s); }};
-    if (!sftp_handle)
-    {
-        mpl::trace(category, "Cannot allocate handle for open()");
-        return reply_failure(msg);
-    }
-
-    open_file_handles.emplace(named_fd.get(), std::move(named_fd));
-
-    return MP_LIBSSH.sftp_reply_handle(msg, sftp_handle.get());
+    return reply_handle(msg, std::move(named_fd), "open");
 }
 
 bool mp::SftpServer::handle_opendir(SftpMessage& msg)
