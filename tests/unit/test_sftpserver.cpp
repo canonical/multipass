@@ -2791,6 +2791,17 @@ TEST_F(SftpServerFileHandle, writeFailureFails)
     sftp.run();
 }
 
+TEST_F(SftpServerFileHandle, writeWithoutDataFails)
+{
+    auto write_msg = make_msg(SFTP_WRITE);
+
+    EXPECT_CALL(mock_libssh, sftp_reply_status(write_msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+}
+
 TEST_F(SftpServerFileHandle, handlesReads)
 {
     std::string given_data{"some text"};

@@ -1446,6 +1446,13 @@ bool mp::SftpServer::handle_write(SftpMessage& msg)
 
     const auto& [path, file] = *handle;
 
+    auto data = msg.data();
+    if (!data)
+    {
+        mpl::trace(category, "{}: no data for {:?}", __FUNCTION__, path.string());
+        return reply_failure(msg);
+    }
+
     if (MP_FILEOPS.lseek(file, msg.offset(), SEEK_SET) == -1)
     {
         mpl::trace(category,
@@ -1456,11 +1463,9 @@ bool mp::SftpServer::handle_write(SftpMessage& msg)
         return reply_failure(msg);
     }
 
-    auto data = msg.data().value_or(std::string_view{});
-
     do
     {
-        const auto r = MP_FILEOPS.write(file, data.data(), data.size());
+        const auto r = MP_FILEOPS.write(file, data->data(), data->size());
         if (r == -1)
         {
             mpl::trace(category,
@@ -1471,8 +1476,8 @@ bool mp::SftpServer::handle_write(SftpMessage& msg)
             return reply_failure(msg);
         }
 
-        data.remove_prefix(r);
-    } while (!data.empty());
+        data->remove_prefix(r);
+    } while (!data->empty()); // TODO refuse consecutive writes of zero bytes to avoid busy-spins
 
     return reply_ok(msg);
 }
