@@ -29,7 +29,12 @@ If you want your instance to have a name of your choice, use the `--name` option
 
 ## Customisation and networking
 
-By passing a filename or an URL to `--cloud-init`, you can provide user data to [`cloud-init`](https://cloud-init.io/) to customise the instance on first boot. See [cloud-init documentation](https://cloudinit.readthedocs.io/en/latest/topics/examples.html) for examples.
+Use the `--cloud-init` option to customise the instance on first boot with [`cloud-init`](https://cloud-init.io/) user data. You can pass a YAML file, a URL, or `-` to read from standard input. See the [cloud-init documentation](https://cloudinit.readthedocs.io/en/latest/topics/examples.html) for examples.
+
+```{note}
+You cannot use `--cloud-init` to pass network configuration, either as a `network-config` file or as a top-level `network` key. Multipass generates that configuration itself.
+To configure an extra interface on first boot, see {ref}`configure-networking-with-cloud-init`.
+```
 
 Use the `--network` option to {ref}`create-an-instance-with-multiple-network-interfaces`.
 

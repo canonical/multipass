@@ -128,6 +128,60 @@ multipass launch --network mybridge
 
 Another option is to install `NetworkManager`, but other network handlers need to be deactivated to avoid conflicts and make the new bridges permanent.
 
+(configure-networking-with-cloud-init)=
+## Configure an extra interface on first boot
+
+Multipass configures the default interface and any extra interfaces in `auto` mode for you. If you add an interface with `mode=manual`, you need to configure it yourself inside the instance.
+
+You can do this on first boot with cloud-init user data. The example below gives the extra interface a static IP address. `write_files` creates a Netplan file and `runcmd` applies it.
+
+```{note}
+These commands run after cloud-init has set up the initial network, so you cannot use them to test your own `network-config` file.
+```
+
+This example uses the `localbr` host bridge from [step 1 of Configure static IPs](how-to-guides-manage-instances-configure-static-ips).
+Save the following user data as `custom-network.yaml`, replacing the IP address with an unused one on the bridge's subnet and the MAC address with a unique one.
+
+```{code-block} yaml
+#cloud-config
+write_files:
+  - path: /etc/netplan/60-custom.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          extra0:
+            match:
+              macaddress: "52:54:00:4b:ab:cd"
+            set-name: extra0
+            dhcp4: false
+            addresses:
+              - 10.13.31.13/24
+runcmd:
+  - [netplan, apply]
+```
+
+The `network` key in this example belongs to the Netplan file under `content`. It is not a top-level cloud-init key.
+
+Launch the instance with the same MAC address:
+
+```{code-block} text
+multipass launch --name test1 \
+  --network name=localbr,mode=manual,mac="52:54:00:4b:ab:cd" \
+  --cloud-init custom-network.yaml
+```
+
+When the launch completes, check that `extra0` has the IP address you chose:
+
+```{code-block} text
+multipass exec test1 -- ip -br -4 address show dev extra0
+```
+
+```{caution}
+Do not change the configuration of the default interface. Multipass uses it to connect to the instance over SSH.
+```
+
 ## Create an instance with a custom DNS
 
 In some scenarios the default of using the system-provided DNS will not be sufficient. When that's the case, you can use the `--cloud-init` option to the [`launch`](reference-command-line-interface-launch) command, or modify the networking configuration after the instance started.
