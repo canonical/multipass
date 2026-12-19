@@ -146,22 +146,6 @@ bool mp::PlainSftpMessage::reply_name(const std::string& name)
     return MP_LIBSSH.sftp_reply_name(message.get(), name.c_str(), nullptr) == SSH_OK;
 }
 
-bool mp::PlainSftpMessage::reply_handle(void* id)
-{
-    using Del = decltype([](ssh_string handle) noexcept { MP_LIBSSH.ssh_string_free(handle); });
-    using RawHandleUptr = std::unique_ptr<ssh_string_struct, Del>;
-
-    const RawHandleUptr raw_handle{MP_LIBSSH.sftp_handle_alloc(message->sftp, id)};
-    if (!raw_handle)
-        return false;
-
-    const auto ret = MP_LIBSSH.sftp_reply_handle(message.get(), raw_handle.get()) == SSH_OK;
-    if (!ret)
-        MP_LIBSSH.sftp_handle_remove(message->sftp, id); // the client never got it
-
-    return ret;
-}
-
 bool mp::PlainSftpMessage::reply_names_add(const std::string& file,
                                            const std::string& longname,
                                            const SftpAttributes& attributes)
@@ -174,6 +158,25 @@ bool mp::PlainSftpMessage::reply_names_add(const std::string& file,
 bool mp::PlainSftpMessage::reply_names()
 {
     return MP_LIBSSH.sftp_reply_names(message.get()) == SSH_OK;
+}
+
+auto mp::PlainSftpMessage::reply_handle(void* id) -> HandleReplyResult
+{
+    using Del = decltype([](ssh_string handle) noexcept { MP_LIBSSH.ssh_string_free(handle); });
+    using RawHandleUptr = std::unique_ptr<ssh_string_struct, Del>;
+    using Ret = HandleReplyResult;
+
+    const RawHandleUptr raw_handle{MP_LIBSSH.sftp_handle_alloc(message->sftp, id)};
+    if (!raw_handle)
+        return Ret::registration_failed;
+
+    if (MP_LIBSSH.sftp_reply_handle(message.get(), raw_handle.get()) != SSH_OK)
+    {
+        MP_LIBSSH.sftp_handle_remove(message->sftp, id); // the client never got it
+        return Ret::send_failed;
+    }
+
+    return Ret::sent;
 }
 
 void mp::PlainSftpMessage::RawMsgDeleter::operator()(sftp_client_message msg) const noexcept

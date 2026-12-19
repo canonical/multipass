@@ -30,6 +30,8 @@ namespace
 {
 struct TestPlainSftpMessage : public Test
 {
+    using HandleReplyResult = mp::SftpMessage::HandleReplyResult;
+
     constexpr static auto bad_addr = 0xdeadbeefdeadbeefull; // should reliably segfault on 32/64-bit
 
     sftp_client_message_struct raw_msg{};
@@ -358,49 +360,6 @@ TEST_F(TestPlainSftpMessage, replyNameFailsOnLibsshError)
     EXPECT_FALSE(msg->reply_name("target"));
 }
 
-TEST_F(TestPlainSftpMessage, replyHandleFailsWhenAllocFails)
-{
-    raw_msg.sftp = fake_sftp;
-    const auto msg = make_message();
-
-    int id = 42;
-    EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(nullptr));
-    EXPECT_CALL(mock_libssh, sftp_reply_handle).Times(0);
-    EXPECT_CALL(mock_libssh, ssh_string_free).Times(0);
-    EXPECT_CALL(mock_libssh, sftp_handle_remove).Times(0);
-
-    EXPECT_FALSE(msg->reply_handle(&id));
-}
-
-TEST_F(TestPlainSftpMessage, replyHandleSucceeds)
-{
-    raw_msg.sftp = fake_sftp;
-    const auto msg = make_message();
-
-    int id = 31;
-    EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(fake_handle));
-    EXPECT_CALL(mock_libssh, sftp_reply_handle(&raw_msg, fake_handle)).WillOnce(Return(SSH_OK));
-    EXPECT_CALL(mock_libssh, ssh_string_free(fake_handle)).Times(1);
-    EXPECT_CALL(mock_libssh, sftp_handle_remove).Times(0);
-
-    EXPECT_TRUE(msg->reply_handle(&id));
-}
-
-TEST_F(TestPlainSftpMessage, replyHandleFailsWhenSendFails)
-{
-    raw_msg.sftp = fake_sftp;
-    const auto msg = make_message();
-
-    int id = 42;
-    EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(fake_handle));
-    EXPECT_CALL(mock_libssh, sftp_reply_handle(&raw_msg, fake_handle)).WillOnce(Return(SSH_ERROR));
-    EXPECT_CALL(mock_libssh, ssh_string_free(fake_handle))
-        .Times(1); // still freed, whatever happens
-    EXPECT_CALL(mock_libssh, sftp_handle_remove(fake_sftp, &id)).Times(1);
-
-    EXPECT_FALSE(msg->reply_handle(&id));
-}
-
 TEST_F(TestPlainSftpMessage, replyNamesAddForwardsConvertedFields)
 {
     const auto msg = make_message();
@@ -439,4 +398,47 @@ TEST_F(TestPlainSftpMessage, replyNamesFailsOnLibsshError)
     EXPECT_CALL(mock_libssh, sftp_reply_names(&raw_msg)).WillOnce(Return(SSH_ERROR));
 
     EXPECT_FALSE(msg->reply_names());
+}
+
+TEST_F(TestPlainSftpMessage, replyHandleFailsWhenAllocFails)
+{
+    raw_msg.sftp = fake_sftp;
+    const auto msg = make_message();
+
+    int id = 42;
+    EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(nullptr));
+    EXPECT_CALL(mock_libssh, sftp_reply_handle).Times(0);
+    EXPECT_CALL(mock_libssh, ssh_string_free).Times(0);
+    EXPECT_CALL(mock_libssh, sftp_handle_remove).Times(0);
+
+    EXPECT_EQ(msg->reply_handle(&id), HandleReplyResult::registration_failed);
+}
+
+TEST_F(TestPlainSftpMessage, replyHandleSucceeds)
+{
+    raw_msg.sftp = fake_sftp;
+    const auto msg = make_message();
+
+    int id = 31;
+    EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(fake_handle));
+    EXPECT_CALL(mock_libssh, sftp_reply_handle(&raw_msg, fake_handle)).WillOnce(Return(SSH_OK));
+    EXPECT_CALL(mock_libssh, ssh_string_free(fake_handle)).Times(1);
+    EXPECT_CALL(mock_libssh, sftp_handle_remove).Times(0);
+
+    EXPECT_EQ(msg->reply_handle(&id), HandleReplyResult::sent);
+}
+
+TEST_F(TestPlainSftpMessage, replyHandleFailsWhenSendFails)
+{
+    raw_msg.sftp = fake_sftp;
+    const auto msg = make_message();
+
+    int id = 42;
+    EXPECT_CALL(mock_libssh, sftp_handle_alloc(fake_sftp, &id)).WillOnce(Return(fake_handle));
+    EXPECT_CALL(mock_libssh, sftp_reply_handle(&raw_msg, fake_handle)).WillOnce(Return(SSH_ERROR));
+    EXPECT_CALL(mock_libssh, ssh_string_free(fake_handle))
+        .Times(1); // still freed, whatever happens
+    EXPECT_CALL(mock_libssh, sftp_handle_remove(fake_sftp, &id)).Times(1);
+
+    EXPECT_EQ(msg->reply_handle(&id), HandleReplyResult::send_failed);
 }

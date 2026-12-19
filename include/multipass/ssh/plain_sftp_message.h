@@ -60,11 +60,11 @@ public:
     bool reply_attributes(const SftpAttributes& attributes) override;
     bool reply_data(const void* data, size_t len) override;
     bool reply_name(const std::string& name) override;
-    bool reply_handle(void* id) override;
     bool reply_names_add(const std::string& file,
                          const std::string& longname,
                          const SftpAttributes& attributes) override;
     bool reply_names() override;
+    HandleReplyResult reply_handle(void* id) override;
 
 private:
     using sftp_client_message = sftp_client_message_struct*;

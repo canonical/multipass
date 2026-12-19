@@ -40,6 +40,16 @@ namespace multipass
 class SftpMessage : private DisabledCopyMove // TODO@sftp confirm nothing is unused at the end
 {
 public:
+    /**
+     * The outcome of #reply_handle.
+     */
+    enum class HandleReplyResult
+    {
+        sent,                ///< The handle was registered and the reply sent.
+        registration_failed, ///< Nothing was registered or sent; the caller can reply otherwise.
+        send_failed,         ///< The reply failed to send; the handle was unregistered.
+    };
+
     virtual ~SftpMessage() = default;
 
     /**
@@ -148,18 +158,6 @@ public:
     virtual bool reply_name(const std::string& name) = 0;
 
     /**
-     * Register @p id and reply with a new protocol handle referring to it (e.g. to open/opendir
-     * requests). The remote client is expected to carry that handle in follow-up requests,
-     * where #handle resolves it back to @p id.
-     *
-     * @param id The native handle to register.
-     * @return True if the reply was successfully sent; false if registration failed (e.g. @p id
-     * was already registered) or sending failed, in which case nothing may have been sent and the
-     * caller can still reply otherwise. On failure, @p id is left unregistered.
-     */
-    virtual bool reply_handle(void* id) = 0;
-
-    /**
      * Add a name entry to the pending name-list reply, to be sent with #reply_names (e.g. when
      * serving readdir requests).
      *
@@ -178,6 +176,17 @@ public:
      * @return True if the reply was successfully sent.
      */
     virtual bool reply_names() = 0;
+
+    /**
+     * Register @p id and reply with a new protocol handle referring to it (e.g. to open/opendir
+     * requests). The remote client is expected to carry that handle in follow-up requests,
+     * where #handle resolves it back to @p id.
+     *
+     * @param id The native handle to register.
+     * @return Whether the reply was sent or, otherwise, which step failed (e.g. registration fails
+     * if @p id was already registered). On failure, @p id is left unregistered.
+     */
+    virtual HandleReplyResult reply_handle(void* id) = 0;
 
 protected:
     SftpMessage() = default;
