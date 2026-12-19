@@ -208,7 +208,7 @@ jobs:
       run: |
         {
           echo 'RUST_EXEC_PATHS<<__EOF__'
-          cargo test --workspace --no-run --message-format=json --target-dir ${{ env.BUILD_DIR }}/rxx --quiet \
+          cargo test --workspace --no-run --message-format=json --target-dir ${{ env.BUILD_DIR }}/rxx-test --quiet \
             | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable'
           echo '__EOF__'
         } >> "$GITHUB_ENV"
@@ -272,11 +272,16 @@ jobs:
           ${{ env.BUILD_DIR }}/bin/multipass_cpp_tests
           ${{ env.RUST_EXEC_PATHS }}
 
+    - name: Check that tests did not invalidate the build
+      shell: bash
+      working-directory: ${{ env.BUILD_DIR }}
+      run: cmake --build . | bash "$GITHUB_WORKSPACE/.github/scripts/check-build-invalidation.sh"
+
     - name: Package
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
       run: |
-        cmake --build . --target package
+        cpack --config CPackConfig.cmake
 
         PKG=$(basename *.pkg)
         echo "name=${PKG}" >> "$GITHUB_OUTPUT"

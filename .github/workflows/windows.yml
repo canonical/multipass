@@ -235,14 +235,19 @@ jobs:
       run: |
         ctest -V
 
+    - name: Check that tests did not invalidate the build
+      shell: bash
+      working-directory: ${{ env.BUILD_DIR }}
+      run: cmake --build . | bash "$GITHUB_WORKSPACE/.github/scripts/check-build-invalidation.sh"
+
     # Test both configurations, but publish only the release build and its symbols.
     - name: Package
       if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       id: cmake-package-build
       uses: ./.github/actions/retry
       with:
-        label: cmake --target package
-        command: cmake --build . --target package
+        label: cpack
+        command: cpack --config CPackConfig.cmake
         signatures: file-lock
         working-directory: ${{ env.BUILD_DIR }}
 

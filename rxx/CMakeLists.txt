@@ -57,14 +57,10 @@ if(WIN32)
   list(APPEND CARGO_ENV "CFLAGS=${RUST_CFLAGS}" "CXXFLAGS=${RUST_CXXFLAGS}")
 endif()
 
-set(CARGO_TEST_ENV ${CARGO_ENV})
-if(WIN32 AND RUST_MSVC_CRT_FLAG STREQUAL "/MDd")
-  # `cargo test` binaries are linked by rustc, whose std always uses the release
-  # CRT (msvcrt), so a /MDd cxx.cc leaves _CrtDbgReport unresolved (LNK2019).
-  # Keep cc-rs's default /MD for tests, in a separate target dir so they don't
-  # overwrite the /MDd staticlibs linked into the C++ build.
-  set(CARGO_TEST_ENV "CARGO_TARGET_DIR=${RUST_BUILD_DIR}-test" ${CARGO_COMMON_ENV})
-endif()
+# Cargo tests can recreate cxxbridge headers and invalidate C++ objects even
+# when their contents are unchanged. Keep test artifacts out of the build
+# tree used by C++, and let cc-rs use its default /MD for MSVC tests.
+set(CARGO_TEST_ENV "CARGO_TARGET_DIR=${RUST_BUILD_DIR}-test" ${CARGO_COMMON_ENV})
 
 #Find cargo, which will be a hard dependency
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
