@@ -314,12 +314,6 @@ constexpr bool follows_symlinks(mp::SftpMessageType type)
         return false; // Fail-safe default
     }
 }
-
-// TODO@sftp dump once handlers take SftpMessage
-mp::SftpMessageType type_of(sftp_client_message msg)
-{
-    return static_cast<mp::SftpMessageType>(MP_LIBSSH.sftp_client_message_get_type(msg));
-}
 } // namespace
 
 mp::SftpServer::SftpServer(std::unique_ptr<SSHSession>&& session,
@@ -486,17 +480,6 @@ fs::path mp::SftpServer::get_absolute_path(std::string_view path) const
     fs::path client_path{path};
     return client_path.is_relative() && !client_path.empty() ? source_path / client_path
                                                              : client_path;
-}
-
-fs::path mp::SftpServer::get_absolute_path(const char* path) const
-{
-    return get_absolute_path(path != nullptr ? std::string_view{path} : std::string_view{});
-}
-
-std::optional<fs::path> mp::SftpServer::get_validated_path(sftp_client_message msg) const
-{
-    return get_validated_path(get_absolute_path(MP_LIBSSH.sftp_client_message_get_filename(msg)),
-                              follows_symlinks(type_of(msg)));
 }
 
 std::optional<fs::path> mp::SftpServer::get_validated_path(const SftpMessage& msg) const
@@ -1534,12 +1517,6 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
     }
 
     return reply_ok(msg);
-}
-
-template <typename T>
-T* multipass::SftpServer::get_handle(sftp_client_message msg)
-{
-    return find_handle<T>(MP_LIBSSH.sftp_handle(msg->sftp, msg->handle));
 }
 
 template <typename T>
