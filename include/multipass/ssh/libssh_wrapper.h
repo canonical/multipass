@@ -180,7 +180,6 @@ public:
     virtual ssh_string sftp_handle_alloc(sftp_session sftp, void* info) const;
     virtual void sftp_handle_remove(sftp_session sftp, void* handle) const;
     virtual sftp_client_message sftp_get_client_message(sftp_session sftp) const;
-    virtual const char* sftp_client_message_get_data(sftp_client_message msg) const;
     virtual const char* sftp_client_message_get_filename(sftp_client_message msg) const;
     virtual uint32_t sftp_client_message_get_flags(sftp_client_message msg) const;
     virtual const char* sftp_client_message_get_submessage(sftp_client_message msg) const;

@@ -511,11 +511,6 @@ sftp_client_message mp::Libssh::sftp_get_client_message(sftp_session sftp) const
     return ::sftp_get_client_message(sftp);
 }
 
-const char* mp::Libssh::sftp_client_message_get_data(sftp_client_message msg) const
-{
-    return ::sftp_client_message_get_data(msg);
-}
-
 const char* mp::Libssh::sftp_client_message_get_filename(sftp_client_message msg) const
 {
     return ::sftp_client_message_get_filename(msg);

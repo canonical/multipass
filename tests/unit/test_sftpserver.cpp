@@ -88,7 +88,6 @@ struct SftpServer : public mp::test::SftpServerTest
         ON_CALL(mock_libssh, sftp_server_free).WillByDefault([](auto...) { return; });
 
         MP_DELEGATE_MOCK_CALLS_ON_BASE(mock_libssh, sftp_client_message_get_type, mp::Libssh);
-        MP_DELEGATE_MOCK_CALLS_ON_BASE(mock_libssh, sftp_client_message_get_data, mp::Libssh);
         MP_DELEGATE_MOCK_CALLS_ON_BASE(mock_libssh, sftp_client_message_get_filename, mp::Libssh);
         MP_DELEGATE_MOCK_CALLS_ON_BASE(mock_libssh, sftp_client_message_get_flags, mp::Libssh);
         MP_DELEGATE_MOCK_CALLS_ON_BASE(mock_libssh, sftp_client_message_get_submessage, mp::Libssh);

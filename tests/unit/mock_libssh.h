@@ -255,10 +255,6 @@ public:
                 (sftp_session sftp),
                 (const, override));
     MOCK_METHOD(const char*,
-                sftp_client_message_get_data,
-                (sftp_client_message msg),
-                (const, override));
-    MOCK_METHOD(const char*,
                 sftp_client_message_get_filename,
                 (sftp_client_message msg),
                 (const, override));
