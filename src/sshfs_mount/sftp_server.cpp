@@ -1558,16 +1558,19 @@ T* multipass::SftpServer::get_handle(const SftpMessage& msg)
     return find_handle<T>(msg.handle());
 }
 
+template <typename T, typename Self>
+auto& multipass::SftpServer::open_handles(this Self& self)
+{
+    if constexpr (std::is_same_v<T, NamedFd>)
+        return self.open_file_handles;
+    else
+        return self.open_dir_handles;
+}
+
 template <typename T>
 T* multipass::SftpServer::find_handle(void* id) const
 {
-    const auto find_in = [id](const auto& handles) -> T* {
-        const auto it = handles.find(id);
-        return it == handles.end() ? nullptr : it->second.get();
-    };
-
-    if constexpr (std::is_same_v<T, NamedFd>)
-        return find_in(open_file_handles);
-    else
-        return find_in(open_dir_handles);
+    const auto& handles = open_handles<T>();
+    const auto it = handles.find(id);
+    return it == handles.end() ? nullptr : it->second.get();
 }

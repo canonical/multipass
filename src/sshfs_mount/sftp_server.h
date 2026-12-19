@@ -102,6 +102,8 @@ private:
     T* get_handle(sftp_client_message msg); // TODO@sftp drop
     template <typename T>
     T* get_handle(const SftpMessage& msg);
+    template <typename T, typename Self>
+    auto& open_handles(this Self& self); // the open handles of type T
     template <typename T>
     T* find_handle(void* id) const; // nullptr unless id is an open handle of type T
 
