@@ -30,11 +30,19 @@
 namespace multipass::hyperv
 {
 using IpNetTable = std::unique_ptr<MIB_IPNET_TABLE2, void (*)(MIB_IPNET_TABLE2*)>;
+using UnicastIpAddressTable =
+    std::unique_ptr<MIB_UNICASTIPADDRESS_TABLE, void (*)(MIB_UNICASTIPADDRESS_TABLE*)>;
 
 struct IpNetTableResult
 {
     DWORD error;
     IpNetTable table;
+};
+
+struct UnicastIpAddressTableResult
+{
+    DWORD error;
+    UnicastIpAddressTable table;
 };
 
 struct NetIOAPI : public Singleton<NetIOAPI>
@@ -49,5 +57,7 @@ struct NetIOAPI : public Singleton<NetIOAPI>
                                                            NET_LUID* InterfaceLuid) const;
     [[nodiscard]] virtual IpNetTableResult GetIpNetTable2(ADDRESS_FAMILY Family) const;
     [[nodiscard]] virtual DWORD DeleteIpNetEntry2(const MIB_IPNET_ROW2* Row) const;
+    [[nodiscard]] virtual UnicastIpAddressTableResult GetUnicastIpAddressTable(
+        ADDRESS_FAMILY Family) const;
 };
 } // namespace multipass::hyperv

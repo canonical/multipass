@@ -14,7 +14,15 @@
 
 set(CMAKE_AUTOMOC ON)
 
+if(MULTIPASS_PLATFORM STREQUAL "linux")
+  set(DHCP_RELEASE_SOCKET_SRC dhcp_release_socket_linux.cpp)
+else()
+  set(DHCP_RELEASE_SOCKET_SRC dhcp_release_socket_default.cpp)
+endif()
+
 add_library(network STATIC
+            dhcp_release.cpp
+            ${DHCP_RELEASE_SOCKET_SRC}
             subnet.cpp
             url_downloader.cpp)
 
@@ -27,7 +35,9 @@ add_library(dns STATIC
             local_dns_provider.cpp)
 
 target_link_libraries(network
+  Boost::asio
   fmt::fmt-header-only
+  ip_address
   logger
   utils
   Qt6::Core

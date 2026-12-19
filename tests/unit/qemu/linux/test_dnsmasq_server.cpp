@@ -17,6 +17,7 @@
 
 #include "tests/unit/common.h"
 #include "tests/unit/file_operations.h"
+#include "tests/unit/mock_dhcp_release.h"
 #include "tests/unit/mock_environment_helpers.h"
 #include "tests/unit/mock_logger.h"
 #include "tests/unit/mock_process_factory.h"
@@ -31,6 +32,7 @@
 #include <multipass/logging/logger.h>
 
 #include <QDir>
+#include <QFile>
 
 #include <memory>
 #include <stdexcept>
@@ -245,66 +247,144 @@ TEST_F(DNSMasqServer, getIpForIgnoresNonIpv4AndMalformedLines)
 
 TEST_F(DNSMasqServer, releaseMacReleasesIp)
 {
-    const QString dhcp_release_called{QDir{data_dir.path()}.filePath("dhcp_release_called")};
-
-    auto subnets = make_subnets(dhcp_release_called, default_subnet);
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    auto subnets = make_subnets(dummy_bridge, default_subnet);
     ASSERT_EQ(subnets.size(), 1);
 
     mp::DNSMasqServer dns{data_dir.path(), subnets};
     make_lease_entry();
 
-    dns.release_mac(hw_addr, subnets.front().first);
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(hw_addr,
+                             expected_ip,
+                             default_subnet.min_address(),
+                             dummy_bridge.toStdString()))
+        .WillOnce(Return(true));
 
-    EXPECT_TRUE(QFile::exists(dhcp_release_called));
+    dns.release_mac(hw_addr, dummy_bridge);
 }
 
 TEST_F(DNSMasqServer, releaseMacLogsFailureOnMissingIp)
 {
-    const QString dhcp_release_called{QDir{data_dir.path()}.filePath("dhcp_release_called")};
-
-    auto subnets = make_subnets(dhcp_release_called, default_subnet);
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    auto subnets = make_subnets(dummy_bridge, default_subnet);
     ASSERT_EQ(subnets.size(), 1);
 
-    mp::DNSMasqServer dns{data_dir.path(), subnets};
-    dns.release_mac(hw_addr, subnets.front().first);
+    EXPECT_CALL(*mock_dhcp_release, send_release(_, _, _, _)).Times(0);
 
-    EXPECT_FALSE(QFile::exists(dhcp_release_called));
-    EXPECT_TRUE(logger->logged_lines.size() > 0);
+    mp::DNSMasqServer dns{data_dir.path(), subnets};
+    dns.release_mac(hw_addr, dummy_bridge);
+
+    EXPECT_FALSE(logger->logged_lines.empty());
+}
+
+TEST_F(DNSMasqServer, releaseMacLogsFailureOnUnknownBridge)
+{
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    auto subnets = make_subnets(dummy_bridge, default_subnet);
+    ASSERT_EQ(subnets.size(), 1);
+
+    EXPECT_CALL(*mock_dhcp_release, send_release(_, _, _, _)).Times(0);
+
+    mp::DNSMasqServer dns{data_dir.path(), subnets};
+    make_lease_entry();
+
+    dns.release_mac(hw_addr, QStringLiteral("unknown-bridge"));
+
+    EXPECT_THAT(logger->logged_lines, Contains(HasSubstr("on bridge unknown-bridge")));
 }
 
 TEST_F(DNSMasqServer, releaseMacLogsFailures)
 {
-    const QString dhcp_release_called{QDir{data_dir.path()}.filePath("dhcp_release_called.fail")};
-
-    auto subnets = make_subnets(dhcp_release_called, default_subnet);
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    auto subnets = make_subnets(dummy_bridge, default_subnet);
     ASSERT_EQ(subnets.size(), 1);
 
     mp::DNSMasqServer dns{data_dir.path(), subnets};
     make_lease_entry();
 
-    dns.release_mac(hw_addr, subnets.front().first);
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(hw_addr,
+                             expected_ip,
+                             default_subnet.min_address(),
+                             dummy_bridge.toStdString()))
+        .WillOnce(Return(false));
 
-    EXPECT_TRUE(QFile::exists(dhcp_release_called));
-    EXPECT_TRUE(logger->logged_lines.size() > 0);
-}
-
-TEST_F(DNSMasqServer, releaseMacCrashesLogsFailure)
-{
-    const QString dhcp_release_called{QDir{data_dir.path()}.filePath("dhcp_release_called")};
-    const std::string crash_hw_addr{"00:00:00:00:00:00"};
-
-    auto subnets = make_subnets(dhcp_release_called, default_subnet);
-    ASSERT_EQ(subnets.size(), 1);
-
-    mp::DNSMasqServer dns{data_dir.path(), subnets};
-    make_lease_entry(crash_hw_addr);
-
-    dns.release_mac(crash_hw_addr, subnets.front().first);
+    dns.release_mac(hw_addr, dummy_bridge);
 
     EXPECT_THAT(logger->logged_lines,
-                Contains(fmt::format("failed to release ip addr {} with mac {}: Crashed",
+                Contains(fmt::format("failed to release ip addr {} with mac {}",
                                      expected_ip.as_string(),
-                                     crash_hw_addr)));
+                                     hw_addr)));
+}
+
+TEST_F(DNSMasqServer, releaseMacSelectsLeaseOnRequestedBridge)
+{
+    auto [dhcp, guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    const mp::Subnet other{"192.168.65.0/24"};
+    mp::DNSMasqServer dns{data_dir.path(), {{dummy_bridge, default_subnet}, {"other", other}}};
+    mpt::make_file_with_content(QDir{data_dir.path()}.filePath("dnsmasq.leases"),
+                                fmt::format("0 {} 192.168.65.40 other *\n0 {} {} vm *\n",
+                                            hw_addr,
+                                            hw_addr,
+                                            expected_ip.as_string()));
+    EXPECT_CALL(*dhcp,
+                send_release(hw_addr,
+                             expected_ip,
+                             default_subnet.min_address(),
+                             dummy_bridge.toStdString()))
+        .WillOnce(Return(true));
+    dns.release_mac(hw_addr, dummy_bridge);
+}
+
+TEST_F(DNSMasqServer, reconcilesRemainingLeasesWhenDnsmasqRewritesFile)
+{
+    auto [dhcp, guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    auto dns = make_default_dnsmasq_server();
+    const auto path = QDir{data_dir.path()}.filePath("dnsmasq.leases");
+    mpt::make_file_with_content(
+        path,
+        fmt::format("0 {} {} vm *\n{}\n0 52:54:00:aa:bb:02 192.168.64.20 stale *\n",
+                    hw_addr,
+                    expected_ip.as_string(),
+                    std::string(65536, ' ')));
+    InSequence sequence;
+    EXPECT_CALL(*dhcp, send_release(hw_addr, expected_ip, _, _)).WillOnce([&](auto&&...) {
+        EXPECT_TRUE(QFile::resize(path, 0));
+        return true;
+    });
+    EXPECT_CALL(*dhcp, send_release("52:54:00:aa:bb:02", mp::IPAddress{"192.168.64.20"}, _, _))
+        .WillOnce(Return(true));
+    dns.reconcile_leases({});
+}
+
+TEST_F(DNSMasqServer, reconcileLeasesReleasesOnlyStaleInSubnetLeases)
+{
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    const std::string active_hw{"52:54:00:aa:bb:01"};
+    const std::string stale_hw{"52:54:00:aa:bb:02"};
+    const std::string other_subnet_hw{"52:54:00:aa:bb:03"};
+
+    mpt::make_file_with_content(QDir{data_dir.path()}.filePath("dnsmasq.leases"),
+                                fmt::format("duid 00:01:00:01\n"
+                                            "0 {} 192.168.64.10 active-vm *\n"
+                                            "0 {} 192.168.64.20 stale-vm *\n"
+                                            "0 {} 10.130.128.252 unserved-vm *\n"
+                                            "0 52:54:00:aa:bb:04 not-an-ip malformed *\n",
+                                            active_hw,
+                                            stale_hw,
+                                            other_subnet_hw));
+
+    auto dns = make_default_dnsmasq_server();
+
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(stale_hw,
+                             mp::IPAddress{"192.168.64.20"},
+                             default_subnet.min_address(),
+                             dummy_bridge.toStdString()))
+        .WillOnce(Return(true));
+
+    dns.reconcile_leases({active_hw});
 }
 
 TEST_F(DNSMasqServer, dnsmasqStartsAndDoesNotThrow)

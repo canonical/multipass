@@ -234,9 +234,6 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
 
     QStringList saved_opts;
 
-    EXPECT_CALL(*mock_dnsmasq_server, release_mac(vswitch.hw_addr, vswitch.bridge_name))
-        .WillOnce(Return());
-
     EXPECT_CALL(
         *mock_utils,
         run_cmd_for_status(
@@ -314,6 +311,18 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
         .WillOnce(Return(true));
 
     qemu_platform_linux.remove_resources_for(vswitch.name);
+}
+
+TEST_F(QemuPlatformLinux, releasesLeaseWithoutCreatingTapAfterDaemonRestart)
+{
+    const auto& vswitch = switches.front();
+    mp::VirtualMachineDescription desc;
+    desc.zone = "zone1";
+    desc.default_mac_address = vswitch.hw_addr;
+    EXPECT_CALL(*mock_dnsmasq_server, release_mac(vswitch.hw_addr, vswitch.bridge_name));
+
+    mp::QemuPlatformLinux platform{data_dir.path(), stub_az_manager};
+    platform.release_network_lease(desc);
 }
 
 TEST_F(QemuPlatformLinux, tapDevicesAreRemovedOnDestruction)

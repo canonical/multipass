@@ -29,6 +29,7 @@
 #include "tests/unit/hcs/mock_hcn_wrapper.h"
 #include "tests/unit/hcs/mock_hcs_wrapper.h"
 #include "tests/unit/hcs/mock_virtdisk_wrapper.h"
+#include "tests/unit/mock_dhcp_release.h"
 #include "tests/unit/mock_file_ops.h"
 #include "tests/unit/mock_logger.h"
 #include "tests/unit/mock_status_monitor.h"
@@ -1410,4 +1411,117 @@ TEST_F(HyperVHCSVirtualMachine_UnitTests, add_network_interface)
 
     EXPECT_CALL(*uut, add_extra_interface_to_instance_cloud_init(_, _)).Times(1);
     uut->add_network_interface(if_to_add);
+}
+
+// ---------------------------------------------------------
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests,
+       release_network_leases_sends_dhcp_release_and_removes_permanent_neighbor)
+{
+    default_open_success();
+    auto uut = construct_vm();
+
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    expect_endpoint_query({"10.97.0.82"});
+
+    EXPECT_CALL(mock_net_io_api, GetUnicastIpAddressTable(AF_INET)).WillOnce([] {
+        return mpt::make_unicast_table(
+            {{.address = {10, 97, 1, 1}, .interface_luid = other_interface_luid},
+             {.address = {10, 97, 0, 1}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(mock_net_io_api, GetIpNetTable2(AF_INET)).WillOnce([] {
+        return mpt::make_neighbor_table(
+            {{.address = {10, 97, 0, 82}, .interface_luid = host_interface_luid},
+             {.address = {10, 97, 0, 83}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(desc.default_mac_address,
+                             mp::IPAddress{"10.97.0.82"},
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
+        .WillOnce(Return(true));
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(desc.default_mac_address,
+                             mp::IPAddress{"10.97.0.83"},
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
+        .WillOnce(Return(true));
+    EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).Times(2).WillRepeatedly(Return(NO_ERROR));
+
+    uut->release_network_leases();
+}
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests,
+       release_network_leases_uses_endpoint_when_neighbor_query_fails)
+{
+    default_open_success();
+    auto uut = construct_vm();
+    auto [dhcp, guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    expect_endpoint_query({"10.97.0.82"});
+    EXPECT_CALL(mock_net_io_api, GetIpNetTable2(AF_INET)).WillOnce([] {
+        return mhv::IpNetTableResult{ERROR_ACCESS_DENIED, mhv::IpNetTable{nullptr, nullptr}};
+    });
+    EXPECT_CALL(mock_net_io_api, GetUnicastIpAddressTable(AF_INET)).WillOnce([] {
+        return mpt::make_unicast_table(
+            {{.address = {10, 97, 0, 1}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(*dhcp,
+                send_release(desc.default_mac_address,
+                             mp::IPAddress{"10.97.0.82"},
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
+        .WillOnce(Return(true));
+    EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).Times(0);
+
+    uut->release_network_leases();
+}
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests,
+       release_network_leases_falls_back_to_permanent_neighbor_when_endpoint_missing)
+{
+    default_open_success();
+    auto uut = construct_vm();
+
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    EXPECT_CALL(mock_hcn, query_endpoint(_, _))
+        .WillOnce(Return(hcs_op_result_t{E_FAIL, L"Endpoint not found"}));
+
+    EXPECT_CALL(mock_net_io_api, GetIpNetTable2(AF_INET)).WillRepeatedly([] {
+        return mpt::make_neighbor_table(
+            {{.address = {10, 97, 0, 82}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(mock_net_io_api, GetUnicastIpAddressTable(AF_INET)).WillOnce([] {
+        return mpt::make_unicast_table(
+            {{.address = {10, 97, 0, 1}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(*mock_dhcp_release,
+                send_release(desc.default_mac_address,
+                             mp::IPAddress{"10.97.0.82"},
+                             mp::IPAddress{"10.97.0.1"},
+                             ""))
+        .WillOnce(Return(true));
+    EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).WillOnce(Return(NO_ERROR));
+
+    uut->release_network_leases();
+}
+
+TEST_F(HyperVHCSVirtualMachine_UnitTests,
+       release_network_leases_still_removes_neighbor_when_gateway_ambiguous)
+{
+    default_open_success();
+    auto uut = construct_vm();
+
+    auto [mock_dhcp_release, dhcp_guard] = mpt::MockDhcpRelease::inject<StrictMock>();
+    expect_endpoint_query({"10.97.0.82"});
+
+    EXPECT_CALL(mock_net_io_api, GetUnicastIpAddressTable(AF_INET)).WillOnce([] {
+        return mpt::make_unicast_table(
+            {{.address = {10, 97, 0, 1}, .interface_luid = host_interface_luid},
+             {.address = {10, 97, 0, 2}, .interface_luid = host_interface_luid}});
+    });
+    EXPECT_CALL(*mock_dhcp_release, send_release(_, _, _, _)).Times(0);
+    expect_permanent_neighbor(true);
+    EXPECT_CALL(mock_net_io_api, DeleteIpNetEntry2(_)).WillOnce(Return(NO_ERROR));
+
+    uut->release_network_leases();
 }

@@ -55,6 +55,7 @@ public:
     void shutdown(ShutdownPolicy shutdown_policy = ShutdownPolicy::Powerdown) override;
     void suspend() override;
     std::optional<IPAddress> management_ipv4() override;
+    void release_network_leases() override;
     void wait_until_ssh_up(std::chrono::milliseconds timeout) override;
     virtual MountArgs& modifiable_mount_args();
     std::unique_ptr<MountHandler> make_native_mount_handler(const std::string& target,
