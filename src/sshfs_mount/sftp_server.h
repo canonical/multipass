@@ -85,7 +85,7 @@ private:
     [[nodiscard]] bool handle_mkdir(SftpMessage& msg);
     [[nodiscard]] bool handle_rmdir(SftpMessage& msg);
     [[nodiscard]] int handle_open(sftp_client_message msg);
-    [[nodiscard]] int handle_opendir(sftp_client_message msg);
+    [[nodiscard]] bool handle_opendir(SftpMessage& msg);
     [[nodiscard]] int handle_read(sftp_client_message msg);
     [[nodiscard]] bool handle_readdir(SftpMessage& msg);
     [[nodiscard]] bool handle_readlink(SftpMessage& msg);
@@ -106,6 +106,10 @@ private:
     auto& open_handles(this Self& self); // the open handles of type T
     template <typename T>
     T* find_handle(void* id) const; // nullptr unless id is an open handle of type T
+    template <typename T> // keeps native_handle open only if the client got a handle to it
+    [[nodiscard]] bool reply_handle(SftpMessage& msg,
+                                    std::unique_ptr<T> native_handle,
+                                    std::string_view request);
 
     std::unique_ptr<SSHSession> ssh_session_obj; // TODO@sftp remove
     SSHFSProcUptr sshfs_process;                 // TODO@sftp remove

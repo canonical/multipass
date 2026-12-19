@@ -569,7 +569,7 @@ void mp::SftpServer::process_message(SftpMessage& msg, sftp_client_message raw_m
         replied = handle_realpath(msg);
         break;
     case SftpMessageType::opendir:
-        replied = handle_opendir(raw_msg) == SSH_OK;
+        replied = handle_opendir(msg);
         break;
     case SftpMessageType::mkdir:
         replied = handle_mkdir(msg);
@@ -935,7 +935,7 @@ int mp::SftpServer::handle_open(sftp_client_message msg)
     return MP_LIBSSH.sftp_reply_handle(msg, sftp_handle.get());
 }
 
-int mp::SftpServer::handle_opendir(sftp_client_message msg)
+bool mp::SftpServer::handle_opendir(SftpMessage& msg)
 {
     const auto filename = get_validated_path(msg);
     if (!filename.has_value())
@@ -948,7 +948,7 @@ int mp::SftpServer::handle_opendir(sftp_client_message msg)
         err.value() == int(std::errc::no_such_process))
     {
         mpl::trace(category, "Cannot open directory {:?}: {}", filename->string(), err.message());
-        return MP_LIBSSH.sftp_reply_status(msg, SSH_FX_NO_SUCH_FILE, "no such directory");
+        return msg.reply_status(SftpStatus::no_such_file, "no such directory");
     }
 
     if (err.value() == int(std::errc::permission_denied))
@@ -967,18 +967,7 @@ int mp::SftpServer::handle_opendir(sftp_client_message msg)
         return reply_perm_denied(msg);
     }
 
-    SftpHandleUPtr sftp_handle{
-        MP_LIBSSH.sftp_handle_alloc(raw_sftp_session.get(), dir_iterator.get()),
-        [](ssh_string s) { MP_LIBSSH.ssh_string_free(s); }};
-    if (!sftp_handle)
-    {
-        mpl::trace(category, "Cannot allocate handle for opendir()");
-        return reply_failure(msg);
-    }
-
-    open_dir_handles.emplace(dir_iterator.get(), std::move(dir_iterator));
-
-    return MP_LIBSSH.sftp_reply_handle(msg, sftp_handle.get());
+    return reply_handle(msg, std::move(dir_iterator), "opendir");
 }
 
 int mp::SftpServer::handle_read(sftp_client_message msg)
@@ -1573,4 +1562,28 @@ T* multipass::SftpServer::find_handle(void* id) const
     const auto& handles = open_handles<T>();
     const auto it = handles.find(id);
     return it == handles.end() ? nullptr : it->second.get();
+}
+
+template <typename T>
+bool multipass::SftpServer::reply_handle(SftpMessage& msg,
+                                         std::unique_ptr<T> native_handle,
+                                         std::string_view request)
+{
+    using enum SftpMessage::HandleReplyResult;
+
+    const auto id = native_handle.get();
+    switch (msg.reply_handle(id)) // NOLINT(CppDefaultCaseNotHandledInSwitchStatement)
+    {
+    case sent:
+        open_handles<T>().emplace(id, std::move(native_handle));
+        return true;
+    case registration_failed:
+        mpl::trace(category, "Cannot allocate handle for {}()", request);
+        return reply_failure(msg);
+    case send_failed:
+        return false;
+        // default: left out on purpose to catch newly added values at compilation
+    }
+
+    mp::utils::UNREACHABLE("unknown handle reply result");
 }

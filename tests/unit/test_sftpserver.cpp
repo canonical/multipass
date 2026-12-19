@@ -2029,6 +2029,35 @@ TEST_F(SftpServerReaddir, handlesReaddir)
     EXPECT_THAT(given_names, ContainerEq(expected_entries));
 }
 
+TEST_F(SftpServerHandles, opendirKeepsNoHandleWhenReplyFails)
+{
+    std::string dir_name{temp_path.string()};
+    auto opendir_msg = make_msg(SFTP_OPENDIR);
+    opendir_msg->filename = dir_name.data();
+    auto readdir_msg = make_msg(SFTP_READDIR);
+
+    auto dir_iterator = std::make_unique<mpt::MockDirIterator>();
+    MockFunction<void()> server_ran;
+    {
+        InSequence seq; // the iterator dies before the server does
+        EXPECT_CALL(*dir_iterator, die);
+        EXPECT_CALL(server_ran, Call);
+    }
+
+    EXPECT_CALL(file_ops, dir_iterator)
+        .WillOnce(Return(ByMove(std::unique_ptr<mp::DirIterator>{std::move(dir_iterator)})));
+    EXPECT_CALL(mock_libssh, sftp_reply_handle(opendir_msg.get(), _)).WillOnce(Return(SSH_ERROR));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(readdir_msg.get(), SSH_FX_BAD_MESSAGE, _))
+        .WillOnce(Return(SSH_OK));
+
+    logger_scope.mock_logger->screen_logs(mpl::Level::warning);
+    logger_scope.mock_logger->expect_log(mpl::Level::error, "error occurred when replying");
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
+    server_ran.Call();
+}
+
 TEST_F(SftpServerReaddir, readdirSkipsUnreadableSymlinks)
 {
     auto readdir_msg = make_msg(SFTP_READDIR);
