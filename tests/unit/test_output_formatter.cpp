@@ -1800,3 +1800,20 @@ TEST_F(BaseFormatterSuite, formatters_render_unsupported_zone_as_na_in_info)
     const auto yaml_output = yaml_formatter.format(info_reply);
     EXPECT_THAT(yaml_output, Not(HasSubstr("zone1")));
 }
+
+TEST_F(BaseFormatterSuite, formatters_render_failed_mount_error_in_info)
+{
+    auto info_reply = construct_single_instance_info_reply();
+    info_reply.mutable_details(0)->mutable_mount_info()->mutable_mount_paths(0)->set_error(
+        "sshfs timed out");
+
+    const auto table_output = table_formatter.format(info_reply);
+    EXPECT_THAT(table_output, HasSubstr("/home/user/foo      => foo (failed: sshfs timed out)\n"));
+    EXPECT_THAT(table_output, HasSubstr("/home/user/test_dir => test_dir\n"));
+
+    const auto json_output = json_formatter.format(info_reply);
+    EXPECT_THAT(json_output, HasSubstr(R"("error": "sshfs timed out")"));
+
+    const auto yaml_output = yaml_formatter.format(info_reply);
+    EXPECT_THAT(yaml_output, HasSubstr("error: sshfs timed out\n"));
+}

@@ -96,6 +96,9 @@ struct MockVirtualMachineT : public T
                 T::set_deleted(deleted);
             });
             ON_CALL(*this, get_mounts).WillByDefault([this] { return T::get_mounts(); });
+            ON_CALL(*this, get_mount_errors).WillByDefault([this] {
+                return T::get_mount_errors();
+            });
         }
         ON_CALL(*this, ssh_port).WillByDefault(Return(42));
         ON_CALL(*this, ssh_hostname()).WillByDefault(Return("localhost"));
@@ -158,6 +161,10 @@ struct MockVirtualMachineT : public T
                 (const std::string&, const VMMount&),
                 (override));
     MOCK_METHOD(VMMountMap, get_mounts, (), (const, override));
+    MOCK_METHOD((std::unordered_map<std::string, std::string>),
+                get_mount_errors,
+                (),
+                (const, override));
     MOCK_METHOD(void, add_mount, (const std::string&, const VMMount&, ServerVariant), (override));
     MOCK_METHOD(void, remove_mount, (const std::string&), (override));
     MOCK_METHOD((std::vector<std::pair<std::string, std::string>>),

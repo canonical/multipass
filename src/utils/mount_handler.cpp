@@ -38,6 +38,11 @@ mp::MountHandler::MountHandler(VirtualMachine* vm,
                                const std::string& target)
     : vm{vm}, ssh_key_provider{ssh_key_provider}, mount_spec{std::move(mount_spec)}, target{target}
 {
+    validate_source_path();
+}
+
+void mp::MountHandler::validate_source_path() const
+{
     std::error_code err;
     auto source_status = MP_FILEOPS.status(source, err);
     if (source_status.type() == fs::file_type::not_found)
@@ -58,6 +63,7 @@ void mp::MountHandler::activate(ServerVariant server, std::chrono::milliseconds 
     std::lock_guard active_lock{active_mutex};
     if (!is_active())
     {
+        validate_source_path();
         activate_impl(server, timeout);
         active = true; // in case record deployment throws
         update_record(&GuestMountRecord::deploy, "deploy");
