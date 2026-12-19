@@ -23,7 +23,7 @@ target_include_directories(hyperv_migration
 target_link_libraries(hyperv_migration
   PUBLIC
     Boost::json
-    fmt::fmt-header-only
+    fmt::fmt
   PRIVATE
     hcs_backend
     logger

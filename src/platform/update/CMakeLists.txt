@@ -20,7 +20,7 @@ add_library(update STATIC
 
 target_link_libraries(update
   network
-  fmt::fmt-header-only
+  fmt::fmt
   rpc
   Qt6::Core)
 

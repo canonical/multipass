@@ -21,6 +21,7 @@
 #include <multipass/cli/return_codes.h>
 #include <multipass/format.h>
 #include <multipass/reply_concepts.h>
+#include <multipass/rpc/multipass.grpc.pb.h>
 #include <multipass/ui_wording/driver_deprecation_warning.h>
 #include <multipass/utils.h>
 

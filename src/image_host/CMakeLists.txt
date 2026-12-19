@@ -19,7 +19,7 @@ add_library(image_host STATIC
   ubuntu_image_host.cpp)
 
 target_link_libraries(image_host PRIVATE
-  fmt::fmt-header-only
+  fmt::fmt
   logger
   platform
   settings

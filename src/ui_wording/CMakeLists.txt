@@ -18,7 +18,7 @@ add_library(ui_wording STATIC
 )
 
 target_link_libraries(ui_wording PUBLIC
-  fmt::fmt-header-only
+  fmt::fmt
   rpc
 )
 

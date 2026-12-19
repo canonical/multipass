@@ -37,7 +37,7 @@ function(add_target TARGET_NAME)
   target_link_libraries(${TARGET_NAME}
     PUBLIC
     cert
-    fmt::fmt-header-only
+    fmt::fmt
     logger
     ssh_common
     ssh
