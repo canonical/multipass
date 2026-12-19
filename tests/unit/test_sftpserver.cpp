@@ -148,6 +148,7 @@ struct SftpServer : public mp::test::SftpServerTest
     std::queue<sftp_client_message> messages;
     mpt::MockLogger::Scope logger_scope = mpt::MockLogger::inject();
     sftp_session_struct fake_sftp_session{};
+    sftp_attributes_struct empty_attr{};
 };
 
 struct MessageAndReply
@@ -1689,6 +1690,7 @@ TEST_F(SftpServer, openInTruncateModeTruncatesFile)
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
     msg->flags |= SSH_FXF_WRITE | SSH_FXF_TRUNC;
+    msg->attr = &empty_attr;
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
@@ -1887,6 +1889,7 @@ TEST_F(SftpServer, openFailsWhenIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
+    msg->attr = &empty_attr;
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
@@ -1905,6 +1908,7 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
 
     auto init_msg = make_msg(SSH_FXP_INIT);
     auto msg = make_msg(SFTP_OPEN);
+    msg->attr = &empty_attr;
     auto name = file_name.toStdString();
     msg->filename = name.data();
 
@@ -1917,6 +1921,27 @@ TEST_F(SftpServer, openNonExistingFileFailsWhenDirIdsAreNotMapped)
 
     QFile file(file_name);
     EXPECT_FALSE(file.exists());
+}
+
+TEST_F(SftpServer, openWithoutAttributesFails)
+{
+    mpt::TempDir temp_dir;
+    const auto file_name = temp_dir.path() + "/test-file";
+
+    auto init_msg = make_msg(SSH_FXP_INIT);
+    auto msg = make_msg(SFTP_OPEN);
+    msg->flags |= SSH_FXF_WRITE | SSH_FXF_CREAT;
+    auto name = file_name.toStdString();
+    msg->filename = name.data();
+
+    EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_FAILURE, _))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_dir.path().toStdString());
+    sftp.run();
+
+    EXPECT_FALSE(QFile::exists(file_name));
 }
 
 namespace
@@ -2201,6 +2226,7 @@ TEST_F(SftpServer, handlesFstat)
     auto name = file_name.toStdString();
     open_msg->filename = name.data();
     open_msg->flags |= SSH_FXF_READ;
+    open_msg->attr = &empty_attr;
 
     auto fstat_msg = make_msg(SFTP_FSTAT);
 
@@ -2589,6 +2615,7 @@ struct SftpServerFileHandle : public SftpServerHandles
     SftpServerFileHandle()
     {
         open_msg->filename = open_filename.data();
+        open_msg->attr = &empty_attr;
 
         // A real fd, for NamedFd to close
         auto named_fd = file_ops.FileOps::open_fd(path, O_RDONLY | O_CREAT, 0600);

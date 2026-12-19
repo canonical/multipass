@@ -855,6 +855,13 @@ bool mp::SftpServer::handle_open(SftpMessage& msg)
     if (!filename.has_value())
         return reply_perm_denied(msg);
 
+    const auto attributes = msg.attributes();
+    if (!attributes)
+    {
+        mpl::trace(category, "{}: no attributes for {:?}", __FUNCTION__, filename->string());
+        return reply_failure(msg);
+    }
+
     std::error_code err;
     const auto status = MP_FILEOPS.symlink_status(*filename, err);
     if (err && status.type() != fs::file_type::not_found)
@@ -898,8 +905,7 @@ bool mp::SftpServer::handle_open(SftpMessage& msg)
     if (flags & SftpOpenFlags::excl)
         mode |= O_EXCL;
 
-    const auto attributes = msg.attributes();
-    auto named_fd = MP_FILEOPS.open_fd(*filename, mode, attributes ? attributes->permissions : 0);
+    auto named_fd = MP_FILEOPS.open_fd(*filename, mode, attributes->permissions);
     if (named_fd->fd == -1)
     {
         mpl::trace(category, "Cannot open {:?}: {}", filename->string(), std::strerror(errno));
