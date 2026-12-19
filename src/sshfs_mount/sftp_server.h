@@ -102,6 +102,8 @@ private:
     T* get_handle(sftp_client_message msg); // TODO@sftp drop
     template <typename T>
     T* get_handle(const SftpMessage& msg);
+    template <typename T>
+    T* find_handle(void* id) const; // nullptr unless id is an open handle of type T
 
     std::unique_ptr<SSHSession> ssh_session_obj; // TODO@sftp remove
     SSHFSProcUptr sshfs_process;                 // TODO@sftp remove

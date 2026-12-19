@@ -2999,6 +2999,41 @@ TEST_F(SftpServerFileHandle, readReturnsZeroEndOfFile)
     EXPECT_EQ(eof_num_calls, 1);
 }
 
+TEST_F(SftpServerFileHandle, readdirRejectsFileHandle)
+{
+    auto readdir_msg = make_msg(SFTP_READDIR);
+
+    EXPECT_CALL(mock_libssh, sftp_reply_status(readdir_msg.get(), SSH_FX_BAD_MESSAGE, _))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
+}
+
+namespace
+{
+struct SftpServerDirHandleAsFile : public SftpServerReaddir,
+                                   public WithParamInterface<uint8_t>
+{
+};
+
+INSTANTIATE_TEST_SUITE_P(SftpServer,
+                         SftpServerDirHandleAsFile,
+                         Values(SFTP_READ, SFTP_WRITE, SFTP_FSTAT, SFTP_FSETSTAT),
+                         string_for_message);
+} // namespace
+
+TEST_P(SftpServerDirHandleAsFile, isRejected)
+{
+    const auto msg = make_msg(GetParam());
+
+    EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), SSH_FX_BAD_MESSAGE, _))
+        .WillOnce(Return(SSH_OK));
+
+    auto sftp = make_sftpserver(temp_path.string());
+    sftp.run();
+}
+
 TEST_F(SftpServer, handleExtendedLink)
 {
     mpt::TempDir temp_dir;

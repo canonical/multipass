@@ -36,6 +36,7 @@
 #include <fcntl.h>
 
 #include <optional>
+#include <type_traits>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
@@ -1548,11 +1549,25 @@ bool mp::SftpServer::handle_extended(SftpMessage& msg)
 template <typename T>
 T* multipass::SftpServer::get_handle(sftp_client_message msg)
 {
-    return static_cast<T*>(MP_LIBSSH.sftp_handle(msg->sftp, msg->handle));
+    return find_handle<T>(MP_LIBSSH.sftp_handle(msg->sftp, msg->handle));
 }
 
 template <typename T>
 T* multipass::SftpServer::get_handle(const SftpMessage& msg)
 {
-    return static_cast<T*>(msg.handle());
+    return find_handle<T>(msg.handle());
+}
+
+template <typename T>
+T* multipass::SftpServer::find_handle(void* id) const
+{
+    const auto find_in = [id](const auto& handles) -> T* {
+        const auto it = handles.find(id);
+        return it == handles.end() ? nullptr : it->second.get();
+    };
+
+    if constexpr (std::is_same_v<T, NamedFd>)
+        return find_in(open_file_handles);
+    else
+        return find_in(open_dir_handles);
 }
