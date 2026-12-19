@@ -1079,24 +1079,13 @@ TEST_F(SftpServer, handlesReadlink)
     auto name = link_name.toStdString();
     msg->filename = name.data();
 
-    int num_calls{0};
-    auto names_add = [&num_calls, &msg, &file_name](sftp_client_message reply_msg,
-                                                    const char* file,
-                                                    const char*,
-                                                    sftp_attributes) {
-        EXPECT_THAT(reply_msg, Eq(msg.get()));
-        EXPECT_THAT(file, StrEq(file_name.toStdString()));
-        ++num_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_names_add).WillRepeatedly(names_add);
+    EXPECT_CALL(mock_libssh, sftp_reply_names_add(msg.get(), StrEq(file_name.toStdString()), _, _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
     EXPECT_CALL(mock_libssh, sftp_reply_names).WillRepeatedly([](auto...) { return SSH_OK; });
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, readlinkFailsWhenIdsAreNotMapped)
@@ -2192,17 +2181,10 @@ TEST_F(SftpServer, handlesFstat)
         return ssh_string_new(4);
     };
 
-    int num_calls{0};
-    auto reply_attr =
-        [&num_calls, &fstat_msg, expected_size = content.size()](sftp_client_message reply_msg,
-                                                                 sftp_attributes attr) {
-            EXPECT_THAT(reply_msg, Eq(fstat_msg.get()));
-            EXPECT_THAT(attr->size, Eq(expected_size));
-            ++num_calls;
-            return SSH_OK;
-        };
-
-    EXPECT_CALL(mock_libssh, sftp_reply_attr).WillRepeatedly(reply_attr);
+    EXPECT_CALL(mock_libssh,
+                sftp_reply_attr(fstat_msg.get(),
+                                Pointee(Field(&sftp_attributes_struct::size, content.size()))))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_reply_handle).WillRepeatedly([](auto...) { return SSH_OK; });
     EXPECT_CALL(mock_libssh, sftp_handle_alloc).WillRepeatedly(handle_alloc);
     EXPECT_CALL(mock_libssh, sftp_handle).WillRepeatedly([&id](auto...) { return id; });
@@ -2210,8 +2192,6 @@ TEST_F(SftpServer, handlesFstat)
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_F(SftpServer, handlesFsetstat)
@@ -2619,18 +2599,14 @@ TEST_F(SftpServerFileHandle, handlesWrites)
             return nbytes;
         });
 
-    int num_calls{0};
-    auto reply_status = [&num_calls](auto, uint32_t status, auto) {
-        EXPECT_TRUE(status == SSH_FX_OK);
-        ++num_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_status).WillRepeatedly(reply_status);
+    EXPECT_CALL(mock_libssh, sftp_reply_status(write_msg1.get(), SSH_FX_OK, _))
+        .WillOnce(Return(SSH_OK));
+    EXPECT_CALL(mock_libssh, sftp_reply_status(write_msg2.get(), SSH_FX_OK, _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
 
-    ASSERT_EQ(num_calls, 2);
     EXPECT_EQ(stream.str(), "The answer is always 42");
 }
 
@@ -2682,23 +2658,16 @@ TEST_F(SftpServerFileHandle, handlesReads)
             return count;
         });
 
-    int num_calls{0};
-    auto reply_data = [&](sftp_client_message msg, const void* data, int len) {
-        EXPECT_GT(len, 0);
-        EXPECT_EQ(msg, read_msg.get());
-
-        std::string data_read{reinterpret_cast<const char*>(data),
-                              static_cast<std::string::size_type>(len)};
-        EXPECT_EQ(data_read, given_data);
-        ++num_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_data).WillRepeatedly(reply_data);
+    EXPECT_CALL(mock_libssh, sftp_reply_data(read_msg.get(), _, _))
+        .WillOnce(WithArgs<1, 2>([&given_data](const void* data, int len) {
+            const auto data_read = std::string{static_cast<const char*>(data),
+                                               static_cast<std::string::size_type>(len)};
+            EXPECT_EQ(data_read, given_data);
+            return SSH_OK;
+        }));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    ASSERT_EQ(num_calls, 1);
 }
 
 TEST_F(SftpServerFileHandle, readCannotSeekFails)
@@ -3058,22 +3027,15 @@ TEST_P(Stat, handles)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_calls{0};
     QFile file(file_name);
     uint64_t expected_size = msg_type == SFTP_LSTAT ? file_name.size() : file.size();
-    auto reply_attr = [&num_calls, &msg, expected_size](sftp_client_message reply_msg,
-                                                        sftp_attributes attr) {
-        EXPECT_THAT(reply_msg, Eq(msg.get()));
-        EXPECT_THAT(attr->size, Eq(expected_size));
-        ++num_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_attr).WillRepeatedly(reply_attr);
+    EXPECT_CALL(
+        mock_libssh,
+        sftp_reply_attr(msg.get(), Pointee(Field(&sftp_attributes_struct::size, expected_size))))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls, Eq(1));
 }
 
 TEST_P(WhenInInvalidDir, fails)
@@ -3180,26 +3142,16 @@ TEST_P(PathValidation, validatesAccordingToRequest)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
+    const auto succeeds = params.expected_status == SSH_FX_OK;
     EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), params.expected_status, _))
-        .Times(params.expected_status == SSH_FX_OK ? 0 : 1)
+        .Times(succeeds ? 0 : 1)
         .WillRepeatedly(Return(SSH_OK));
-
-    int num_calls_attr{0};
-    auto reply_attr =
-        [&num_calls_attr, &msg, expected_status = params.expected_status](sftp_client_message m,
-                                                                          sftp_attributes) {
-            EXPECT_THAT(m, Eq(msg.get()));
-            EXPECT_THAT(expected_status,
-                        Eq(SSH_FX_OK)); // We only expect this if SSH_FX_OK was the goal
-            ++num_calls_attr;
-            return SSH_OK;
-        };
-    EXPECT_CALL(mock_libssh, sftp_reply_attr).WillRepeatedly(reply_attr);
+    EXPECT_CALL(mock_libssh, sftp_reply_attr(msg.get(), _))
+        .Times(succeeds ? 1 : 0)
+        .WillRepeatedly(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_calls_attr, Eq(params.expected_status == SSH_FX_OK ? 1 : 0));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -3269,26 +3221,11 @@ TEST_P(AbsolutePath, normalizesToAbsolutePath)
 
     EXPECT_CALL(mock_libssh, sftp_reply_status).Times(0);
 
-    int num_name_calls{0};
-    auto reply_name = [&num_name_calls,
-                       &msg,
-                       &expected_path,
-                       expected_status = params.expected_status](sftp_client_message cmsg,
-                                                                 const char* returned_name,
-                                                                 sftp_attributes) {
-        EXPECT_THAT(cmsg, Eq(msg.get()));
-        EXPECT_THAT(std::string(returned_name), Eq(expected_path.generic_string()));
-        EXPECT_THAT(expected_status,
-                    Eq(SSH_FX_OK)); // We only expect this if SSH_FX_OK was the goal
-        ++num_name_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_name).WillRepeatedly(reply_name);
+    EXPECT_CALL(mock_libssh, sftp_reply_name(msg.get(), StrEq(expected_path.generic_string()), _))
+        .WillOnce(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_name_calls, Eq(1));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -3322,32 +3259,21 @@ TEST_P(HostToGuestTranslation, translatesCorrectly)
 
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
-    int num_name_calls{0};
-
     auto expected_path = fs::path{temp_dir2.path().toStdString()} / params.expected_path;
     if (!expected_path.has_filename())
         expected_path = expected_path.parent_path();
-    auto expected_string = expected_path.generic_string();
+
+    const auto succeeds = params.expected_status == SSH_FX_OK;
+
     // We expect sftp_reply_name to be called with the translated guest path (temp2)
     // if within allowed mount path
-    auto reply_name = [&num_name_calls,
-                       &msg,
-                       &expected_string,
-                       expected_status = params.expected_status](sftp_client_message cmsg,
-                                                                 const char* returned_name,
-                                                                 sftp_attributes) {
-        EXPECT_THAT(cmsg, Eq(msg.get()));
-        EXPECT_THAT(std::string(returned_name), Eq(expected_string));
-        EXPECT_THAT(expected_status,
-                    Eq(SSH_FX_OK)); // We only expect this if SSH_FX_OK was the goal
-        ++num_name_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_name).WillRepeatedly(reply_name);
+    EXPECT_CALL(mock_libssh, sftp_reply_name(msg.get(), StrEq(expected_path.generic_string()), _))
+        .Times(succeeds ? 1 : 0)
+        .WillRepeatedly(Return(SSH_OK));
 
     // Otherwise, we expect an error
     EXPECT_CALL(mock_libssh, sftp_reply_status(msg.get(), params.expected_status, _))
-        .Times(params.expected_status == SSH_FX_OK ? 0 : 1)
+        .Times(succeeds ? 0 : 1)
         .WillRepeatedly(Return(SSH_OK));
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString(),
@@ -3355,8 +3281,6 @@ TEST_P(HostToGuestTranslation, translatesCorrectly)
                                 {{default_gid, mp::default_id}},
                                 temp_dir2.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_name_calls, Eq(params.expected_status == SSH_FX_OK ? 1 : 0));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -3408,24 +3332,14 @@ TEST_F(SftpServer, symlinkInPathResolved)
     auto filename = (link / "file.txt").string();
     msg->filename = filename.data();
 
-    int num_name_calls{};
-    auto reply_name = [&num_name_calls, &msg, &expected_filename](sftp_client_message cmsg,
-                                                                  const char* returned_name,
-                                                                  sftp_attributes) {
-        EXPECT_THAT(cmsg, Eq(msg.get()));
-        EXPECT_THAT(std::string(returned_name), Eq(expected_filename));
-        ++num_name_calls;
-        return SSH_OK;
-    };
-    EXPECT_CALL(mock_libssh, sftp_reply_name).WillRepeatedly(reply_name);
+    EXPECT_CALL(mock_libssh, sftp_reply_name(msg.get(), StrEq(expected_filename), _))
+        .WillOnce(Return(SSH_OK));
     EXPECT_CALL(mock_libssh, sftp_get_client_message).WillRepeatedly(make_msg_handler());
 
     EXPECT_CALL(mock_libssh, sftp_reply_status).Times(0);
 
     auto sftp = make_sftpserver(temp_dir.path().toStdString());
     sftp.run();
-
-    EXPECT_THAT(num_name_calls, Eq(1));
 }
 
 TEST_F(SftpServer, emptyPathPermissionDenied)
