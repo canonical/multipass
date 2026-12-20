@@ -24,6 +24,7 @@ vcpkg_from_github(
         multipass-patches/0004-migration-remap-legacy-id-aa64pfr1-el1-key.patch
         multipass-patches/0005-disable-werror-for-dtc-subproject.patch
         multipass-patches/0006-migration-accept-subset-feature-id-registers.patch
+        multipass-patches/0007-mkvenv-support-pip-25.2.patch
 )
 
 if(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm64")
