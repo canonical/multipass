@@ -1,0 +1,123 @@
+name: Uninstall Multipass (Windows)
+description: >
+  Stops the Multipass Windows service (force-killing if stuck), uninstalls
+  Multipass MSI package(s) by path or from the Uninstall registry, and removes
+  any downloaded MSI files.
+
+inputs:
+  msi-paths:
+    description: "Newline-separated list of MSI file paths to uninstall and remove (leave empty to uninstall any installed Multipass product codes from the registry)"
+    required: false
+    default: ""
+  fail-on-error:
+    description: "Fail the step if msiexec uninstall returns an unexpected exit code"
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Uninstall package (Windows)
+      if: runner.os == 'Windows'
+      shell: powershell
+      env:
+        MSI_PATHS: ${{ inputs.msi-paths }}
+        FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+      run: |
+        $paths = $env:MSI_PATHS -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+        $targets = @()
+
+        if ($paths.Count -gt 0) {
+          foreach ($rawPath in $paths) {
+            $msi = [IO.Path]::GetFullPath($rawPath)
+            if (Test-Path $msi) {
+              $targets += [PSCustomObject]@{
+                Name = [IO.Path]::GetFileNameWithoutExtension($msi)
+                Target = $msi
+                RemoveFile = $true
+              }
+            }
+          }
+        } else {
+          $uninstallKeys = @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          )
+          $installed = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'Multipass*' -and $_.PSChildName -match '^\{[0-9A-Fa-f-]+\}$' }
+          foreach ($app in $installed) {
+            $targets += [PSCustomObject]@{
+              Name = "$($app.DisplayName) ($($app.PSChildName))"
+              Target = $app.PSChildName
+              RemoveFile = $false
+            }
+          }
+        }
+
+        if ($targets.Count -eq 0) {
+          exit 0
+        }
+
+        $svc = Get-Service -Name Multipass -ErrorAction SilentlyContinue
+        if ($svc) {
+          if ($svc.Status -eq 'Running') {
+            $multipassExe = Join-Path $env:ProgramFiles 'Multipass\bin\multipass.exe'
+            if (-not (Test-Path $multipassExe)) {
+              $cmd = Get-Command multipass -ErrorAction SilentlyContinue
+              if ($cmd) { $multipassExe = $cmd.Source }
+            }
+            if ($multipassExe -and (Test-Path $multipassExe)) {
+              foreach ($delFlag in @('--force', '--purge')) {
+                Write-Host "Deleting Multipass instances ($delFlag) before stopping service..."
+                $delProc = Start-Process -FilePath $multipassExe -ArgumentList @('delete', '--all', $delFlag) -PassThru -NoNewWindow
+                if (-not $delProc.WaitForExit(120000)) {
+                  Write-Warning "multipass delete --all $delFlag timed out after 120s."
+                  Stop-Process -Id $delProc.Id -Force -ErrorAction SilentlyContinue
+                  break
+                }
+                if ($delProc.ExitCode -eq 0) {
+                  break
+                }
+                Write-Warning "multipass delete --all $delFlag exited with code $($delProc.ExitCode)."
+              }
+            }
+          }
+
+          # Prevent SCM from auto-restarting multipassd if we have to force-kill it
+          sc.exe config Multipass start= disabled | Out-Null
+          sc.exe failure Multipass reset= 0 actions= '""' | Out-Null
+          $global:LASTEXITCODE = 0
+
+          Stop-Service -Name Multipass -Force -NoWait -ErrorAction SilentlyContinue
+          $deadline = (Get-Date).AddMinutes(5)
+          while ((Get-Service -Name Multipass -ErrorAction SilentlyContinue).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 1
+          }
+
+          $svcPid = (Get-CimInstance Win32_Service -Filter "Name='Multipass'" -ErrorAction SilentlyContinue).ProcessId
+          if ($svcPid -and $svcPid -gt 0) {
+            Write-Host "Multipass service still running (PID $svcPid); force-stopping..."
+            Stop-Process -Id $svcPid -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+          }
+        }
+
+        foreach ($item in $targets) {
+          Write-Host "Uninstalling Multipass: $($item.Name)"
+          $safeName = ($item.Name -replace '[^A-Za-z0-9._-]', '_')
+          $log = Join-Path $env:RUNNER_TEMP "$safeName-uninstall.log"
+          $proc = Start-Process -FilePath msiexec.exe -ArgumentList @('/x', $item.Target, '/qn', '/norestart', '/l*vx!', $log) -Wait -PassThru
+          Write-Host "msiexec uninstall ($($item.Name)) exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 1605) {
+            if (Test-Path $log) {
+              Get-Content -Path $log -Tail 200
+            }
+            if ($env:FAIL_ON_ERROR -eq 'true') {
+              throw "MSI uninstall ($($item.Name)) failed with exit code $($proc.ExitCode)"
+            }
+            Write-Warning "MSI uninstall ($($item.Name)) returned exit code $($proc.ExitCode)"
+          }
+          if ($item.RemoveFile) {
+            Remove-Item -Path $item.Target -Force -ErrorAction SilentlyContinue
+          }
+        }
