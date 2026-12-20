@@ -59,16 +59,10 @@ final headers = <TableHeader<VmInfo>>[
     childBuilder: _l10nHeader((l10n) => l10n.vmTableColumnZone),
     width: 100,
     minWidth: 70,
-    // Sorting is data-only and has no BuildContext, so this fallback is not user-visible.
-    sortKey: (info) => info.zone.name.isEmpty ? 'n/a' : info.zone.name,
-    cellBuilder: (info) => Builder(
-      builder: (context) => Text(
-        (info.zone.name.isEmpty
-                ? AppLocalizations.of(context)!.vmTableZoneUnsupported
-                : info.zone.name)
-            .nonBreaking,
-        overflow: TextOverflow.ellipsis,
-      ),
+    sortKey: (info) => info.zone.name.isEmpty ? '-' : info.zone.name,
+    cellBuilder: (info) => Text(
+      (info.zone.name.isEmpty ? '-' : info.zone.name).nonBreaking,
+      overflow: TextOverflow.ellipsis,
     ),
   ),
   TableHeader(
