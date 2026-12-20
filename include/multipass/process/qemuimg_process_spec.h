@@ -22,6 +22,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <filesystem>
+
 namespace multipass
 {
 

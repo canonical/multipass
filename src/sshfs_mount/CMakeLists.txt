@@ -24,7 +24,7 @@ function(add_sshfs_mount_target TARGET_NAME LIBSSH_TARGET)
 
   target_link_libraries(${TARGET_NAME}
     ${LIBSSH_TARGET}
-    fmt::fmt-header-only
+    fmt::fmt
     logger
     platform
     ssh

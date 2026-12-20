@@ -19,7 +19,7 @@
 
 #include "command_messages.h"
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <string>
 
 namespace multipass

@@ -27,18 +27,18 @@ add_library(dns STATIC
             local_dns_provider.cpp)
 
 target_link_libraries(network
-  fmt::fmt-header-only
+  fmt::fmt
   logger
   utils
   Qt6::Core
   Qt6::Network)
 
 target_link_libraries(ip_address
-  fmt::fmt-header-only)
+  fmt::fmt)
 
 target_link_libraries(dns
   Boost::asio
   c-ares::cares
-  fmt::fmt-header-only
+  fmt::fmt
   ip_address
   logger)

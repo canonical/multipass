@@ -61,7 +61,7 @@ target_include_directories(daemon PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(daemon
   cert
   delayed_shutdown
-  fmt::fmt-header-only
+  fmt::fmt
   image_host
   logger
   namegen
@@ -82,7 +82,7 @@ add_library(delayed_shutdown STATIC
   ${CMAKE_SOURCE_DIR}/include/multipass/delayed_shutdown_timer.h)
 
 target_link_libraries(delayed_shutdown
-  fmt::fmt-header-only
+  fmt::fmt
   logger
   ssh_common
   Qt6::Core
@@ -103,7 +103,7 @@ else()
 endif()
 
 target_link_libraries(multipassd
-  fmt::fmt-header-only
+  fmt::fmt
   daemon)
 
 # this TLS plugin is common to all platforms, so we can retrieve it

@@ -22,7 +22,7 @@ add_library(logger STATIC
 
 target_link_libraries(logger
   rust
-  fmt::fmt-header-only
+  fmt::fmt
   Qt6::Core
 )
 

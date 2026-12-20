@@ -50,6 +50,9 @@ struct FormattedExceptionBase : public BaseExceptionType
     static_assert(std::is_base_of<std::exception, BaseExceptionType>::value,
                   "BaseExceptionType must derive from std::exception");
 
+    // Both constructors take the format string by const reference to avoid MSVC C1001
+    // when throwing derived exceptions with compiled fmt.
+
     /**
      * Produces a formatted string using fmt and args.
      *
@@ -61,7 +64,7 @@ struct FormattedExceptionBase : public BaseExceptionType
      * @param [in] args Format arguments
      */
     template <typename... Args>
-    FormattedExceptionBase(fmt::format_string<Args...> fmt, Args&&... args)
+    FormattedExceptionBase(const fmt::format_string<Args...>& fmt, Args&&... args)
         : BaseExceptionType(failsafe_format(fmt, std::forward<Args>(args)...))
     {
     }
@@ -78,7 +81,9 @@ struct FormattedExceptionBase : public BaseExceptionType
      * @param [in] args Format arguments
      */
     template <typename... Args>
-    FormattedExceptionBase(std::error_code ec, fmt::format_string<Args...> fmt, Args&&... args)
+    FormattedExceptionBase(std::error_code ec,
+                           const fmt::format_string<Args...>& fmt,
+                           Args&&... args)
         : BaseExceptionType(ec, failsafe_format(fmt, std::forward<Args>(args)...))
     {
     }

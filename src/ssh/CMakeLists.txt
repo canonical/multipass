@@ -21,7 +21,7 @@ function(add_libssh_target TARGET_NAME)
   target_compile_definitions(${TARGET_NAME} PRIVATE WITH_SERVER)
 
   target_link_libraries(${TARGET_NAME}
-    fmt::fmt-header-only
+    fmt::fmt
     ssh
     utils
     Qt6::Core)
@@ -42,7 +42,7 @@ function(add_ssh_target TARGET_NAME LIBSSH_TARGET)
 
   target_link_libraries(${TARGET_NAME}
     ${LIBSSH_TARGET}
-    fmt::fmt-header-only
+    fmt::fmt
     ssh
     utils
     Qt6::Core)
@@ -62,7 +62,7 @@ function(add_sftp_client_target TARGET_NAME LIBSSH_TARGET)
 
   target_link_libraries(${TARGET_NAME}
     ${LIBSSH_TARGET}
-    fmt::fmt-header-only
+    fmt::fmt
     ssh
     utils
     Qt6::Core)
@@ -81,7 +81,7 @@ function(add_ssh_client_target TARGET_NAME LIBSSH_TARGET)
   target_link_libraries(${TARGET_NAME}
     ${LIBSSH_TARGET}
     console
-    fmt::fmt-header-only
+    fmt::fmt
     ssh
     utils
     Qt6::Core)

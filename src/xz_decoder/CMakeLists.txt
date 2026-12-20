@@ -17,5 +17,5 @@ add_library(xz_image_decoder STATIC
 
 target_link_libraries(xz_image_decoder
   xz-embedded::xz-embedded
-  fmt::fmt-header-only
+  fmt::fmt
   rpc)

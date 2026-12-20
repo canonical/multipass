@@ -25,8 +25,6 @@
 #include <QProcess>
 #include <QString>
 
-#include <multipass/rpc/multipass.grpc.pb.h>
-
 namespace fmt
 {
 template <>
@@ -56,38 +54,6 @@ struct formatter<QProcess::ExitStatus> : formatter<int>
     auto format(const QProcess::ExitStatus& exit_status, FormatContext& ctx) const
     {
         return formatter<int>::format(static_cast<int>(exit_status), ctx);
-    }
-};
-
-template <>
-struct formatter<multipass::MountInfo_MountPaths> : formatter<string_view>
-{
-    template <typename ParseContext>
-    constexpr auto parse(ParseContext& ctx)
-    {
-        return ctx.begin();
-    }
-
-    template <typename FormatContext>
-    auto format(const multipass::MountInfo_MountPaths& mount_path, FormatContext& ctx) const
-    {
-        return format_to(ctx.out(), "{} => {}", mount_path.source_path(), mount_path.target_path());
-    }
-};
-
-template <>
-struct formatter<multipass::MountInfo> : formatter<string_view>
-{
-    template <typename ParseContext>
-    constexpr auto parse(ParseContext& ctx)
-    {
-        return ctx.begin();
-    }
-
-    template <typename FormatContext>
-    auto format(const multipass::MountInfo& mount_info, FormatContext& ctx) const
-    {
-        return fmt::format_to(ctx.out(), "{}", fmt::join(mount_info.mount_paths(), ";"));
     }
 };
 

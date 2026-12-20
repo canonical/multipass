@@ -30,7 +30,7 @@ add_executable(multipass_integration_tests
 target_link_libraries(multipass_integration_tests
   PRIVATE
   GTest::gmock_main
-  Qt6::Core fmt::fmt-header-only
+  Qt6::Core fmt::fmt
   libssh_wrapper
   platform
 )
@@ -163,6 +163,8 @@ add_executable(multipass_cpp_tests
   test_xz_image_decoder.cpp
   test_yaml_node_utils.cpp
 )
+
+target_precompile_headers(multipass_cpp_tests PRIVATE common.h)
 
 # TODO hyperv migration, remove
 if(HCS_ENABLED)

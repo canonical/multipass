@@ -18,5 +18,5 @@ add_library(iso STATIC
   cloud_init_iso.cpp)
 
 target_link_libraries(iso
-  fmt::fmt-header-only
+  fmt::fmt
   utils)
