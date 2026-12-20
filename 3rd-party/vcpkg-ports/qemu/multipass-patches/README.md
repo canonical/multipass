@@ -15,6 +15,7 @@ under which it can be dropped.
 | 0004 | remap legacy `ID_AA64PFR1_EL1` key | See *Suspend/resume compatibility*. |
 | 0005 | disable `-Werror` for dtc subproject | **Upstream candidate** (or adjust build flags). Low effort to carry. |
 | 0006 | accept subset feature-ID-register values | See *Suspend/resume compatibility*. |
+| 0007 | mkvenv: support pip 25.2 | **Upstream backport.** pip 25.2+ no longer vendors `distlib.version`, so QEMU 10.0.3's `mkvenv.py` aborts configure with "found no usable distlib". Drop when updating to QEMU >= 10.1, which contains the fix. |
 
 ## Suspend/resume compatibility (0004 + 0006)
 
