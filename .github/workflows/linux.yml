@@ -16,52 +16,56 @@ concurrency:
 jobs:
   GetMatrix:
     runs-on: ubuntu-slim
-
     outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-
+      matrix: ${{ steps.generate.outputs.matrix }}
     steps:
-    - name: Determine job matrix
-      id: set-matrix
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const matrix = { include: [] };
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts/matrix
+          persist-credentials: false
 
-          matrix.include.push({
-            "build-type": "Debug",
-            "cmake-preset": "ci-snap-debug",
-            "runs-on": "ubuntu-latest"
-          });
+      - name: Generate matrix
+        id: generate
+        env:
+          DISABLED_LINUX_RUNNERS: |
+            ${{ vars.DISABLED_LINUX_RUNNERS }}
+            ${{ vars[format('DISABLED_LINUX_RUNNERS_{0}', github.event_name)] }}
+        shell: node {0}
+        run: |
+          const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
+          const matrix = new Matrix({ linux: process.env.DISABLED_LINUX_RUNNERS });
 
-          let runners = [
-            "ubuntu-latest",
-            "ubuntu-24.04-arm",
-            "self-hosted-linux-ppc64el-resolute-medium",
-            "self-hosted-linux-s390x-resolute-medium"
+          function shouldRunCoverage() {
+            const isUpstream = process.env.GITHUB_REPOSITORY === 'canonical/multipass';
+            const isMergeQueue = process.env.GITHUB_EVENT_NAME === 'merge_group';
+            const isNightly = process.env.GITHUB_EVENT_NAME === 'schedule';
+
+            if (isMergeQueue || isNightly)
+              return false;
+
+            // PRs targeting a release branch still qualify because they use a pull request ref.
+            const isReleaseBranch = process.env.GITHUB_REF.startsWith('refs/heads/release/');
+
+            return isUpstream && !isReleaseBranch;
+          }
+
+          const amd64 = 'ubuntu-latest';
+          const releaseRunners = [
+            amd64,
+            'ubuntu-24.04-arm',
+            'self-hosted-linux-ppc64el-resolute-medium',
+            'self-hosted-linux-s390x-resolute-medium'
           ];
 
-          for (const runner of runners) {
-            matrix.include.push({
-              "build-type": "Release",
-              "cmake-preset": "ci-snap",
-              "runs-on": runner
-            });
-          }
+          matrix.add('linux', amd64, { 'build-type': 'Debug', 'cmake-preset': 'ci-snap-debug' });
 
-          if (context.eventName !== 'merge_group' &&
-              context.eventName !== 'schedule' &&
-              !context.ref.startsWith('refs/heads/release/') &&
-              context.repo.owner === 'canonical' &&
-              context.repo.repo === 'multipass') {
-            matrix.include.push({
-              "build-type": "Coverage",
-              "cmake-preset": "ci-snap-coverage",
-              "runs-on": "ubuntu-latest"
-            });
-          }
+          for (const runner of releaseRunners)
+            matrix.add('linux', runner, { 'build-type': 'Release', 'cmake-preset': 'ci-snap' });
 
-          core.setOutput('matrix', JSON.stringify(matrix));
+          if (shouldRunCoverage())
+            matrix.add('linux', amd64, { 'build-type': 'Coverage', 'cmake-preset': 'ci-snap-coverage' });
+
+          matrix.write();
 
   BuildAndTest:
     needs: GetMatrix
@@ -70,7 +74,7 @@ jobs:
       contents: read
       packages: write
 
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.GetMatrix.outputs.matrix != '' }}
 
     outputs:
       label: ${{ steps.build-params.outputs.label }}
@@ -419,6 +423,8 @@ jobs:
   # Publish the snap to the store if all is good, a channel was determined, and we have access to secrets.
   Publish-Snap:
     needs: BuildAndTest
+    outputs:
+      published_amd64: ${{ steps.published.outputs.published_amd64 }}
     if: ${{
       !cancelled()
       && success()
@@ -471,6 +477,15 @@ jobs:
             echo "$snap" >> "$uploaded"
           done
 
+    - name: Check published snaps
+      id: published
+      run: |
+        if grep -q '_amd64\.snap$' "$RUNNER_TEMP/uploaded-snaps"; then
+          echo "published_amd64=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "published_amd64=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Delete unused artifacts from github
       uses: geekyeggo/delete-artifact@v6
       with:
@@ -479,7 +494,7 @@ jobs:
 
   Report-Workflow-Failure:
     needs: BuildAndTest
-    if: ${{ !cancelled() && !success() && github.event_name == 'schedule' }}
+    if: ${{ !cancelled() && failure() && github.event_name == 'schedule' }}
 
     runs-on: ubuntu-slim
 
@@ -509,6 +524,7 @@ jobs:
       snap-channel: ${{ needs.BuildAndTest.outputs.channel }}
 
   Dispatch-Version-Upgrade-Tests:
+    if: needs.Publish-Snap.outputs.published_amd64 == 'true'
     permissions:
       contents: read
       actions: read

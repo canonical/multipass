@@ -20,33 +20,31 @@ env:
 
 jobs:
   GetMatrix:
-    runs-on: ubuntu-slim
     if: ${{ !cancelled() }}
-
+    runs-on: ubuntu-slim
     outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-
+      matrix: ${{ steps.generate.outputs.matrix }}
     steps:
-    - name: Determine build matrix
-      id: set-matrix
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const matrix = { include: [] };
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts/matrix
+          persist-credentials: false
 
-          matrix.include.push({
-              "name": "Windows Server 2025",
-              "runs-on": "windows-2025",
-              "build-type": "Debug",
-          });
+      - name: Generate matrix
+        id: generate
+        env:
+          DISABLED_WINDOWS_RUNNERS: |
+            ${{ vars.DISABLED_WINDOWS_RUNNERS }}
+            ${{ vars[format('DISABLED_WINDOWS_RUNNERS_{0}', github.event_name)] }}
+        shell: node {0}
+        run: |
+          const { Matrix } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/matrix`);
+          const matrix = new Matrix({ windows: process.env.DISABLED_WINDOWS_RUNNERS });
 
-          matrix.include.push({
-              "name": "Windows Server 2025",
-              "runs-on": "windows-2025",
-              "build-type": "RelWithDebInfo",
-          });
+          for (const buildType of ['Debug', 'RelWithDebInfo'])
+            matrix.add('windows', 'windows-2025', { name: 'Windows Server 2025', 'build-type': buildType });
 
-          core.setOutput('matrix', JSON.stringify(matrix));
+          matrix.write();
 
   BuildAndTest:
     needs: GetMatrix
@@ -55,7 +53,7 @@ jobs:
       contents: read
       packages: write
 
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.GetMatrix.outputs.matrix != '' }}
 
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.matrix) }}
@@ -435,7 +433,7 @@ jobs:
 
   Report-Workflow-Failure:
     needs: [BuildAndTest, PublishWindowsPackage]
-    if: ${{ !cancelled() && !success() && github.event_name == 'schedule' }}
+    if: ${{ !cancelled() && failure() && github.event_name == 'schedule' }}
 
     runs-on: ubuntu-slim
 
