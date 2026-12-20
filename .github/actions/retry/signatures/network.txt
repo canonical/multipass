@@ -22,6 +22,8 @@ A network related operation failed in a context of no network access
 # apt mirrors
 Mirror sync in progress
 File has unexpected size
+# Package removed before the index caught up
+Failed to fetch \S+\s+404\s+Not Found \[IP:
 Failed to refresh package list
 Cannot install all requested build packages
 

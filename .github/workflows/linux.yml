@@ -197,18 +197,33 @@ jobs:
         /snap/bin/lxc profile device add default build disk source=${MULTIPASS_PART} path=/root/parts/multipass
         echo "build=${MULTIPASS_PART}/build" >> $GITHUB_OUTPUT
 
+    # Point Snapcraft's LXD instances at the Azure mirror. Snapcraft copies
+    # this profile when it creates its LXD project, so this must run before
+    # the first Snapcraft call. amd64/i386 only.
+    - name: Use the Azure apt mirror in Snapcraft instances
+      if: ${{ runner.arch == 'X64' }}
+      run: |
+        /snap/bin/lxc profile set default cloud-init.user-data "$(cat <<'EOF'
+        #cloud-config
+        write_files:
+          - path: /etc/apt/apt-mirrors.txt
+            content: |
+              http://azure.archive.ubuntu.com/ubuntu/	priority:1
+              https://archive.ubuntu.com/ubuntu/	priority:2
+              https://security.ubuntu.com/ubuntu/	priority:3
+        apt:
+          sources_list: |
+            Types: deb
+            URIs: mirror+file:/etc/apt/apt-mirrors.txt
+            Suites: $RELEASE $RELEASE-updates $RELEASE-security
+            Components: main restricted universe multiverse
+            Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+        )"
+
     # Each pull retries on network failures and on the snapd auto-refresh race
     # in Snapcraft's LXD integration, which shows up in the first pull.
     # https://github.com/canonical/craft-providers/issues/391
-    - name: Configure (inject-apt-mirrors)
-      uses: ./.github/actions/retry
-      with:
-        label: snapcraft pull inject-apt-mirrors
-        command: /snap/bin/snapcraft pull --use-lxd inject-apt-mirrors
-        signatures: network,snapd-race
-        max-attempts: 5
-        backoff: 30,60,120
-
     - name: Configure (configure-nuget-cache)
       uses: ./.github/actions/retry
       with:
