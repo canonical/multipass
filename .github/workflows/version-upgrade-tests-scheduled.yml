@@ -1,0 +1,19 @@
+name: Version Upgrade Tests (Scheduled)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 3 * * 2'   # Tuesday 03:21 UTC
+    - cron: '21 3 * * 5'   # Friday 03:21 UTC
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  version-upgrade-tests:
+    uses: ./.github/workflows/version-upgrade-tests.yml
+    with:
+      from-snap-channel: stable
+      to-snap-channel: edge

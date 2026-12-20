@@ -1,0 +1,42 @@
+name: Save Test Durations
+
+# Merge and cache the pytest-split timings only if every shard uploaded its table.
+
+on:
+  workflow_call:
+    inputs:
+      durations-key:
+        type: string
+        description: "Cache key prefix of the timing table"
+        required: true
+      splits:
+        type: number
+        description: "Number of shards whose timings must be merged"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download test durations
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs['durations-key'] }}-*
+          path: shards
+
+      # Each shard stores only the tests it ran, so their union is the full table.
+      - name: Merge test durations
+        run: |
+          shopt -s globstar
+          jq -es --argjson expected '${{ inputs.splits }}' \
+            'if length == $expected then add else error("missing shard timings") end' \
+            shards/**/test-durations.json > test-durations.json
+
+      - name: Save test durations
+        uses: actions/cache/save@v6
+        with:
+          path: test-durations.json
+          key: ${{ inputs['durations-key'] }}-${{ github.run_id }}-${{ github.run_attempt }}
