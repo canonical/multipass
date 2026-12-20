@@ -34,15 +34,16 @@ jobs:
             "runs-on": "ubuntu-latest"
           });
 
-          let runners = [
-            "ubuntu-latest",
-            "ubuntu-24.04-arm",
-            "self-hosted-linux-ppc64el-resolute-medium",
-            "self-hosted-linux-s390x-resolute-medium"
-          ];
+          const runners = {
+            amd64: "ubuntu-latest",
+            arm64: "ubuntu-24.04-arm",
+            ppc64el: "self-hosted-linux-ppc64el-resolute-medium",
+            s390x: "self-hosted-linux-s390x-resolute-medium"
+          };
 
-          for (const runner of runners) {
+          for (const [arch, runner] of Object.entries(runners)) {
             matrix.include.push({
+              arch,
               "build-type": "Release",
               "cmake-preset": "ci-snap",
               "runs-on": runner
@@ -65,417 +66,38 @@ jobs:
 
   BuildAndTest:
     needs: GetMatrix
-
     permissions:
       contents: read
       packages: write
-
-    if: ${{ !cancelled() }}
-
-    outputs:
-      label: ${{ steps.build-params.outputs.label }}
-      channel: ${{ steps.build-params.outputs.channel }}
-      snap-file: ${{ steps.build-snap.outputs.snap-file }}
-
+      actions: read
+      checks: write
     strategy:
       matrix: ${{ fromJSON(needs.GetMatrix.outputs.matrix) }}
       fail-fast: ${{ github.event_name == 'merge_group' }}
+    uses: ./.github/workflows/linux-build.yml
+    secrets: inherit
+    with:
+      build-type: ${{ matrix.build-type }}
+      cmake-preset: ${{ matrix.cmake-preset }}
+      runs-on: ${{ matrix.runs-on }}
+      arch: ${{ matrix.arch || '' }}
 
-    runs-on: ${{ matrix.runs-on }}
-
-    env:
-      FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
-      SNAPCRAFT_BUILD_INFO: 1
-      USERNAME: ${{ github.repository_owner }}
-      VCPKG_BINARY_SOURCES: "clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite"
-
-    timeout-minutes: 120
-    steps:
-
-    # Free some disk space to avoid the "No space left on device" error.
-    - name: Free Disk Space
-      uses: jlumbroso/free-disk-space@v2.0.0
-      with:
-        large-packages: false
-        swap-storage: false
-
-    - name: Check out code
-      uses: actions/checkout@v7
-      with:
-        fetch-depth: 0 # Need full history to derive version
-        submodules: 'recursive'
-
-    - name: Install Snapcraft
-      uses: ./.github/actions/snap-install
-      with:
-        name: snapcraft
-        channel: stable
-        classic: true
-
-    # Pre-installation retries the download, but setup-lxd still queries the
-    # Store without retries. Upstream fix: https://github.com/canonical/setup-lxd/pull/51
-    - name: Pre-install LXD
-      uses: ./.github/actions/snap-install
-      with:
-        name: lxd
-        channel: latest/candidate
-        operation: ensure-channel
-        flags: --cohort=+
-
-    - name: Install LXD
-      uses: canonical/setup-lxd@d492474f6c8ceed1b716bb34c8f575a428871c70
-
-    - name: Determine build parameters
-      id: build-params
-      uses: ./.github/actions/build-params
-
-    - name: Read snapcraft.yml parameters
-      uses: ./.github/actions/read-snapcraft-yml-params
-
-    - name: Exclude GUI from unsupported arches
-      if: ${{ matrix.runs-on == 'self-hosted-linux-ppc64el-resolute-medium' || matrix.runs-on == 'self-hosted-linux-s390x-resolute-medium' }}
-      run: |
-        cp packaging/gui-less/snap/snapcraft.yaml snap/snapcraft.yaml
-        yq -i '.parts.multipass.source = "." | .parts.glue.source = "snap-wrappers" | del(.parts.glue."source-type", .parts.glue."source-subdir")' snap/snapcraft.yaml
-
-    - name: Apply snapcraft-ci-override.yaml
-      env:
-        MULTIPASS_BUILD_LABEL:  ${{ steps.build-params.outputs.label }}
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        CMAKE_PRESET: ${{ matrix.cmake-preset }}
-        MP_ALLOW_OPTIONAL_FEATURES: ${{ github.event_name == 'schedule' && 'OFF' || 'ON' }}
-      run: |
-        # Substitute the environment variables in the snapcraft-ci-override.yaml
-        envsubst < snap/local/snapcraft-ci-override.yaml.in | yq eval 'del(.. | select(. == null or . == "")) | del(.. | select((tag == "!!map" or tag == "!!seq") and length == 0))' -P > snap/local/snapcraft-ci-override.yaml
-
-        # Merge / override the original snapcraft.yaml
-        yq eval-all '. as $item ireduce ({}; . *+ $item)' snap/snapcraft.yaml snap/local/snapcraft-ci-override.yaml > snap/snapcraft.yaml.tmp
-        mv snap/snapcraft.yaml.tmp snap/snapcraft.yaml
-
-        # Add CI=true environment variable to all parts' build-environment
-        yq -i '.parts |= with_entries(.value.build-environment += [{"CI": "true"}])' snap/snapcraft.yaml
-
-    - name: Install CCache
-      id: install-ccache
-      continue-on-error: true
-      uses: ./.github/actions/retry
-      with:
-        label: apt-get install ccache
-        command: sudo apt-get install -y ccache
-        signatures: network
-
-    - name: Set up CCache
-      id: setup-ccache
-      if: ${{ steps.install-ccache.outcome == 'success' }}
-      continue-on-error: true
-      run: |
-        ccache --max-size=2G
-        mkdir -p ${HOME}/.ccache
-        /snap/bin/lxc profile device add default ccache disk source=${HOME}/.ccache/ path=/root/.ccache
-
-        # Find common base between main and HEAD to use as cache key.
-        git -c protocol.version=2 fetch --no-tags --prune --progress --no-recurse-submodules origin main
-        echo "cache-key=$( git merge-base origin/main ${{ github.sha }} )" >> $GITHUB_OUTPUT
-
-    - name: Restore CCache
-      id: restore-ccache
-      if: ${{ steps.setup-ccache.outcome == 'success' }}
-      uses: actions/cache/restore@v6
-      continue-on-error: true
-      with:
-        key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.build-type }}-${{ steps.setup-ccache.outputs.cache-key }}
-        restore-keys: |
-          ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.build-type }}-
-        path: ~/.ccache
-
-    - name: Set up coverage
-      id: coverage-setup
-      if: ${{ matrix.build-type == 'Coverage' }}
-      run: |
-        MULTIPASS_PART=${HOME}/multipass_part
-        mkdir --parents ${MULTIPASS_PART}
-        /snap/bin/lxc profile device add default build disk source=${MULTIPASS_PART} path=/root/parts/multipass
-        echo "build=${MULTIPASS_PART}/build" >> $GITHUB_OUTPUT
-
-    # Each pull retries on network failures and on the snapd auto-refresh race
-    # in Snapcraft's LXD integration, which shows up in the first pull.
-    # https://github.com/canonical/craft-providers/issues/391
-    - name: Configure (inject-apt-mirrors)
-      uses: ./.github/actions/retry
-      with:
-        label: snapcraft pull inject-apt-mirrors
-        command: /snap/bin/snapcraft pull --use-lxd inject-apt-mirrors
-        signatures: network,snapd-race
-        max-attempts: 5
-        backoff: 30,60,120
-
-    - name: Configure (configure-nuget-cache)
-      uses: ./.github/actions/retry
-      with:
-        label: snapcraft pull configure-nuget-cache
-        command: /snap/bin/snapcraft pull --use-lxd configure-nuget-cache
-        signatures: network,snapd-race
-        max-attempts: 5
-        backoff: 30,60,120
-
-    - name: Configure (multipass)
-      uses: ./.github/actions/retry
-      with:
-        label: snapcraft pull multipass
-        command: /snap/bin/snapcraft pull --use-lxd multipass
-        signatures: network,snapd-race
-        max-attempts: 5
-        backoff: 30,60,120
-
-    - name: Run clang-tidy through the diff
-      if: ${{ false && matrix.build-type == 'Debug' }}
-      run: |
-        /snap/bin/snapcraft pull --use-lxd run-clang-tidy
-
-    - name: Build
-      uses: ./.github/actions/retry
-      with:
-        label: snapcraft build multipass
-        command: /snap/bin/snapcraft build --use-lxd multipass
-        signatures: network
-
-    - name: Clear CCache stats
-      if: ${{ steps.setup-ccache.outcome == 'success' }}
-      continue-on-error: true
-      run: ccache --show-stats --zero-stats
-
-    - name: Set /proc/sys/kernel/core_pattern
-      if: ${{ matrix.build-type == 'Debug' || matrix.build-type == 'Coverage' }}
-      run : |
-
-        # The LXC container share the same "/proc/sys/kernel/core_pattern"
-        # with the host and it can't be overridden inside the container. Hence
-        # we need to override it at the runner level.
-        sudo bash -c 'echo "/coredump/%e.%p.%t" > /proc/sys/kernel/core_pattern'
-
-    - name: Run unit tests
-      id: test
-      if: ${{ matrix.build-type == 'Debug' }}
-      timeout-minutes: 5
-      run: |
-        source "$GITHUB_WORKSPACE/.github/scripts/coredump-helpers.sh"
-        /snap/bin/lxc --project snapcraft start $instance_name
-        # Let's print the core pattern so we can check if it's successfully propagated to the container.
-        /snap/bin/lxc --project snapcraft exec $instance_name -- bash -c 'cat /proc/sys/kernel/core_pattern'
-        prepare_test_coredumps
-        # Enable coredumps by setting the core dump size to "unlimited", and run the tests.
-        /snap/bin/lxc --project snapcraft exec $instance_name -- bash -c "\
-           cd /root/parts/multipass/build && \
-           ulimit -c unlimited &&        \
-           LD_LIBRARY_PATH=/root/stage/usr/lib/x86_64-linux-gnu/:/root/stage/lib/:/root/parts/multipass/build/lib/ \
-           ctest -V"
-
-    - name: Run integration tests
-      id: integration-tests
-      if: ${{ matrix.build-type == 'Debug' }}
-      timeout-minutes: 2
-      run: |
-        source "$GITHUB_WORKSPACE/.github/scripts/coredump-helpers.sh"
-        /snap/bin/lxc --project snapcraft start "$instance_name" || true
-        # Let's print the core pattern so we can check if it's successfully propagated to the container.
-        /snap/bin/lxc --project snapcraft exec $instance_name -- bash -c 'cat /proc/sys/kernel/core_pattern'
-        prepare_test_coredumps
-        # Enable coredumps by setting the core dump size to "unlimited", and run the tests.
-        /snap/bin/lxc --project snapcraft exec $instance_name -- bash -c "\
-           ulimit -c unlimited &&        \
-           env CTEST_OUTPUT_ON_FAILURE=1 \
-           LD_LIBRARY_PATH=/root/stage/usr/lib/x86_64-linux-gnu/:/root/stage/lib/:/root/parts/multipass/build/lib/ \
-           /root/parts/multipass/build/bin/multipass_integration_tests"
-
-    - name: Measure coverage
-      id: measure-coverage
-      if: ${{ matrix.build-type == 'Coverage' }}
-      timeout-minutes: 20
-      run: |
-        source "$GITHUB_WORKSPACE/.github/scripts/coredump-helpers.sh"
-        /snap/bin/lxc --project snapcraft start $instance_name
-
-        # Wait for snapd to actually finish- in particular, that snaps are mounted
-        timeout 10 sh -c \
-          'while [ "$( /snap/bin/lxc --project snapcraft exec '$instance_name' -- \
-             systemctl show --property=ActiveState snapd )" != "ActiveState=active" ]; do sleep 1; done'
-
-        # Wait for LXD container network to be ready like Snapcraft does
-        timeout 40 sh -c \
-          'while /snap/bin/lxc --project snapcraft exec '$instance_name' -- getent hosts canonical.com ; \
-             [ $? -ne 0 ] ; do sleep 1; done'
-
-        # The following 2 commands workaround the issue in 20.04 where the default parsing of the coverage
-        # JSON file is extremely slow. This makes is use fast parsing.
-        /snap/bin/lxc --project snapcraft exec $instance_name -- apt-get -y install libjson-xs-perl sudo
-        /snap/bin/lxc --project snapcraft exec $instance_name -- \
-           sh -c "sudo sed -i \"s/use JSON::PP/use JSON::XS/\" \`which geninfo\`"
-
-        prepare_test_coredumps
-        /snap/bin/lxc --project snapcraft exec $instance_name -- bash -c "\
-          ulimit -c unlimited && \
-          env CTEST_OUTPUT_ON_FAILURE=1 \
-            cmake --build /root/parts/multipass/build --target covreport"
-
-    - name: Upload coverage
-      if: ${{ matrix.build-type == 'Coverage' }}
-      uses: codecov/codecov-action@v7
-      with:
-        directory: ${{ steps.coverage-setup.outputs.build }}
-      env:
-        CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-    - name: Pull coredump and executable from LXC container
-      if: ${{ failure() && env.MULTIPASS_TESTS_EXIT_CODE != '0' && env.CORE_DUMPS_FOUND }}
-      # do not cause job to fail if there are no coredumps available.
-      continue-on-error: true
-      run: |
-        set -o xtrace
-        # Check whether the test executable is crashed or not.
-        # If so, we'll need to pull the core dump and the executable from the container to the
-        # runner, so we can upload them as artifacts later on.
-        echo "Test executable crashed."
-        # Make a directory in tmp to pull the coredump(s) and the test executable.
-        # We'll need both to debug the crash.
-        mkdir -p /tmp/coredump
-        # Pull the crashed executable from the container
-        /snap/bin/lxc --project snapcraft file pull \
-          -p -r "$instance_name/root/parts/multipass/build/bin/multipass_cpp_tests" /tmp/coredump/multipass_cpp_tests
-        echo "Pulled the executable."
-        # Pull the coredump folder
-        /snap/bin/lxc --project snapcraft file pull -p -r "$instance_name/coredump" /tmp/coredump
-        echo "Pulled the coredumps folder."
-
-        mapfile -t BINS < <(/snap/bin/lxc --project snapcraft exec "$instance_name" -- bash -c "
-          cd /root/parts/multipass/src/rxx
-          cargo test --workspace --no-run --message-format=json --target-dir /root/parts/multipass/build/rxx | \
-          jq -r 'select(.reason == \"compiler-artifact\" and .executable != null) | .executable'
-        ")
-        for bin in "${BINS[@]}"; do
-          /snap/bin/lxc --project snapcraft file pull -p -r "$instance_name/$bin" "/tmp/coredump/$(basename "$bin")"
-        done
-        echo "Pulled the rust executables"
-        set +o xtrace
-
-    - name: Upload test coredump
-      uses: actions/upload-artifact@v7
-      if: ${{ failure() && env.MULTIPASS_TESTS_EXIT_CODE != '0' && env.CORE_DUMPS_FOUND }}
-      with:
-        name: buildandtest-test-crash-${{ runner.os }}-${{ matrix.build-type }}
-        path: /tmp/coredump/**
-
-    - name: Continue on Error comment
-      uses: mainmatter/continue-on-error-comment@v1
-      with:
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-        outcome: ${{ steps.measure-coverage.outcome }}
-        test-id: Error with measuring coverage in ${{ matrix.build-type }} build
-
-    - name: Build the snap
-      if: ${{ matrix.build-type == 'Release' }}
-      uses: ./.github/actions/retry
-      with:
-        label: snapcraft
-        command: /snap/bin/snapcraft --use-lxd
-        signatures: network
-
-    - name: Install review-tools
-      if: ${{ matrix.build-type == 'Release' }}
-      uses: ./.github/actions/snap-install
-      with:
-        name: review-tools
-
-    - name: Verify the snap
-      id: build-snap
-      if: ${{ matrix.build-type == 'Release' }}
-      env:
-        SNAP_ENFORCE_RESQUASHFS: 0
-      run: |
-        /snap/bin/review-tools.snap-review --plugs=snap/local/plugs.json *.snap
-
-        echo "snap-file=$( ls *.snap )" >> $GITHUB_OUTPUT
-
-    - name: Upload the snap
-      uses: actions/upload-artifact@v7
-      if: ${{ matrix.build-type == 'Release' }}
-      with:
-        name: ${{ steps.build-snap.outputs.snap-file }}
-        path: ${{ steps.build-snap.outputs.snap-file }}
-        if-no-files-found: error
-        retention-days: 30
-
-    - name: Save CCache
-      uses: actions/cache/save@v6
-      if: ${{
-        github.ref == 'refs/heads/main'
-        && steps.restore-ccache.outputs.cache-primary-key != ''
-        && steps.restore-ccache.outputs.cache-hit != 'true'
-        }}
-      continue-on-error: true
-      with:
-        key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
-        path: ~/.ccache
-
-  # Publish the snap to the store if all is good, a channel was determined, and we have access to secrets.
-  Publish-Snap:
+  # Unlike temporary edge channels, beta must wait for the entire Linux matrix.
+  Publish-Beta:
     needs: BuildAndTest
     if: ${{
-      !cancelled()
-      && success()
-      && github.repository == 'canonical/multipass'
-      && needs.BuildAndTest.outputs.channel != ''
-      && (github.event_name == 'push'
-          || github.event_name == 'merge_group'
-          || github.event.pull_request.head.repo.full_name == github.repository)
+      github.repository == 'canonical/multipass'
+      && github.event_name == 'push'
+      && needs.BuildAndTest.outputs.channel == 'beta'
       }}
-
-    runs-on: ubuntu-latest
-
-    timeout-minutes: 15
-    steps:
-    # Before the download: checkout cleans the workspace.
-    - name: Check out CI actions
-      uses: actions/checkout@v7
-      with:
-        sparse-checkout: .github/actions
-
-    - name: Download the built snaps
-      uses: actions/download-artifact@v8
-      with:
-        pattern: '*.snap'
-        merge-multiple: true
-
-    - name: Install Snapcraft
-      uses: ./.github/actions/snap-install
-      with:
-        name: snapcraft
-        channel: stable
-        classic: true
-
-    - name: Publish the snaps
-      uses: ./.github/actions/retry
-      env:
-        SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
-      with:
-        label: snapcraft upload
-        signatures: store-upload,network
-        # Snaps uploaded by an earlier attempt are skipped.
-        command: |
-          uploaded="$RUNNER_TEMP/uploaded-snaps"
-          touch "$uploaded"
-          for snap in *.snap; do
-            if grep -qxF "$snap" "$uploaded"; then
-              continue
-            fi
-            snapcraft upload "$snap" --release ${{ needs.BuildAndTest.outputs.channel }}
-            echo "$snap" >> "$uploaded"
-          done
-
-    - name: Delete unused artifacts from github
-      uses: geekyeggo/delete-artifact@v6
-      with:
-        name: '*.snap'
-        failOnError: false
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    uses: ./.github/workflows/linux-publish.yml
+    secrets: inherit
+    with:
+      channel: ${{ needs.BuildAndTest.outputs.channel }}
 
   Report-Workflow-Failure:
     needs: BuildAndTest
@@ -494,33 +116,3 @@ jobs:
           Scheduled [Linux](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) workflow exited before completing.
         MATTERMOST_USERNAME: ${{ github.triggering_actor }}
         MATTERMOST_ICON_URL: https://www.flaticon.com/free-icon/github-logo_25231
-
-  Dispatch-CLI-Tests-Workflow:
-    permissions:
-      contents: read
-      actions: read
-      checks:  write
-    secrets: inherit
-    needs:
-      - BuildAndTest
-      - Publish-Snap
-    uses: ./.github/workflows/cli-tests.yml
-    with:
-      snap-channel: ${{ needs.BuildAndTest.outputs.channel }}
-
-  Dispatch-Version-Upgrade-Tests:
-    permissions:
-      contents: read
-      actions: read
-      checks:  write
-    secrets: inherit
-    needs:
-      - BuildAndTest
-      - Publish-Snap
-    uses: ./.github/workflows/version-upgrade-tests.yml
-    with:
-      # X (before): the latest released Multipass. Y (after): this branch's snap,
-      # published to its channel by Publish-Snap (which `needs` gates this on, so
-      # this only runs when a branch channel exists -- PR / merge_group / release).
-      from-snap-channel: stable
-      to-snap-channel: ${{ needs.BuildAndTest.outputs.channel }}

@@ -8,6 +8,10 @@ on:
         description: "Snap channel to install Multipass from"
         required: false
         default: "<undefined>"
+      snap-arch:
+        type: string
+        description: "Snap test architecture (amd64, s390x or all)"
+        default: all
       macos-pkg-url:
         type: string
         description: "URL to macOS package to install Multipass from"
@@ -37,6 +41,7 @@ permissions:
 
 env:
   SNAP_CHANNEL: ${{ inputs['snap-channel'] }}
+  SNAP_ARCH: ${{ inputs['snap-arch'] }}
   MACOS_PKG_URL: ${{ inputs['macos-pkg-url'] }}
   WINDOWS_PKG_URL: ${{ inputs['windows-pkg-url'] }}
   PYTEST_EXTRA_ARGS: ${{ inputs['pytest-extra-args'] }}
@@ -66,11 +71,15 @@ jobs:
             const shortHash = str => crypto.createHash("sha256").update(str).digest("hex").slice(0, 12);
 
             if (SNAP_CHANNEL !== '<undefined>') {
-              for (const runner of [
-                'ubuntu-latest',
-                // 'self-hosted-linux-arm64-noble-edge',
-                'self-hosted-linux-s390x-resolute-medium'
-                ]) {
+              const runners = {
+                amd64: 'ubuntu-latest',
+                s390x: 'self-hosted-linux-s390x-resolute-medium'
+              };
+              const arch = process.env.SNAP_ARCH;
+              if (arch !== 'all' && !Object.hasOwn(runners, arch))
+                throw new Error(`Unsupported Snap test architecture: ${arch}`);
+
+              for (const runner of arch === 'all' ? Object.values(runners) : [runners[arch]]) {
                 matrix.include.push({
                   os: runner,
                   label: `Snap (${runner})`,

@@ -1,0 +1,90 @@
+name: Publish and test snaps
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      artifact:
+        type: string
+        default: '*.snap'
+      arch:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  Publish-Snap:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    steps:
+    # Before the download: checkout cleans the workspace.
+    - name: Check out CI actions
+      uses: actions/checkout@v7
+      with:
+        sparse-checkout: .github/actions
+
+    - name: Download the built snaps
+      uses: actions/download-artifact@v8
+      with:
+        pattern: ${{ inputs.artifact }}
+        merge-multiple: true
+
+    - name: Install Snapcraft
+      uses: ./.github/actions/snap-install
+      with:
+        name: snapcraft
+        channel: stable
+        classic: true
+
+    - name: Publish the snaps
+      uses: ./.github/actions/retry
+      env:
+        SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_TOKEN }}
+        CHANNEL: ${{ inputs.channel }}
+      with:
+        label: snapcraft upload
+        signatures: store-upload,network
+        # Snaps uploaded by an earlier attempt are skipped.
+        command: |
+          uploaded="$RUNNER_TEMP/uploaded-snaps"
+          touch "$uploaded"
+          for snap in *.snap; do
+            if grep -qxF "$snap" "$uploaded"; then
+              continue
+            fi
+            snapcraft upload "$snap" --release "$CHANNEL"
+            echo "$snap" >> "$uploaded"
+          done
+
+    - name: Delete unused artifacts from github
+      uses: geekyeggo/delete-artifact@v6
+      with:
+        name: ${{ inputs.artifact }}
+        failOnError: false
+
+  Dispatch-CLI-Tests-Workflow:
+    needs: Publish-Snap
+    if: inputs.arch == 'all' || inputs.arch == 'amd64' || inputs.arch == 's390x'
+    uses: ./.github/workflows/cli-tests.yml
+    secrets: inherit
+    with:
+      snap-channel: ${{ inputs.channel }}
+      snap-arch: ${{ inputs.arch }}
+
+  Dispatch-Version-Upgrade-Tests:
+    needs: Publish-Snap
+    if: inputs.arch == 'all' || inputs.arch == 'amd64'
+    uses: ./.github/workflows/version-upgrade-tests.yml
+    secrets: inherit
+    with:
+      from-snap-channel: stable
+      to-snap-channel: ${{ inputs.channel }}
