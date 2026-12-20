@@ -26,6 +26,7 @@
 #include <shared/linux/backend_utils.h>
 
 #include <QFile>
+#include <QRegularExpression>
 
 #include <ranges>
 
@@ -287,6 +288,15 @@ QStringList mp::QemuPlatformLinux::vm_platform_args(const VirtualMachineDescript
     }
 
     return opts;
+}
+
+QStringList mp::QemuPlatformLinux::update_vm_platform_args(const QStringList& args) const
+{
+    QStringList result = args;
+    QRegularExpression ex{"^bridge,br=mpqemubr0,"};
+    for (auto&& arg : result)
+        arg.replace(ex, "brudge,br=mpqemubrzone1,");
+    return result;
 }
 
 mp::QemuPlatform::UPtr mp::QemuPlatformFactory::make_qemu_platform(
