@@ -31,6 +31,20 @@ final runningOnlyProvider = NotifierProvider<RunningOnlyNotifier, bool>(
   RunningOnlyNotifier.new,
 );
 
+final visibleVmInfosProvider = Provider((ref) {
+  final runningOnly = ref.watch(runningOnlyProvider);
+  final searchName = ref.watch(searchNameProvider);
+  return ref
+      .watch(vmInfosProvider)
+      .where((i) => !runningOnly || i.instanceStatus.status == Status.RUNNING)
+      .where((i) => i.name.contains(searchName))
+      .toList();
+});
+
+final visibleVmNamesProvider = Provider((ref) {
+  return ref.watch(visibleVmInfosProvider).map((i) => i.name).toBuiltSet();
+});
+
 final selectedVmsProvider =
     NotifierProvider<SelectedVmsNotifier, BuiltSet<String>>(
   SelectedVmsNotifier.new,
@@ -45,10 +59,11 @@ class SelectedVmsNotifier extends Notifier<BuiltSet<String>> {
     ref.watch(searchNameProvider);
     // if navigating to another page, deselect all
     ref.watch(sidebarKeyProvider);
-    // look for changes in available vms and make sure this set does not contain
-    // vm names that are no longer present
-    ref.listen(vmNamesProvider, (_, availableNames) {
-      state = availableNames.intersection(state);
+    // look for changes in visible vms and make sure this set does not contain
+    // vm names that are no longer shown (deleted, or filtered out because their
+    // status changed)
+    ref.listen(visibleVmNamesProvider, (_, visibleNames) {
+      state = visibleNames.intersection(state);
     });
 
     return BuiltSet();
@@ -89,7 +104,6 @@ class Vms extends ConsumerWidget {
       ],
     );
 
-    final searchName = ref.watch(searchNameProvider);
     final runningOnly = ref.watch(runningOnlyProvider);
     final vmFilters = Row(
       children: [
@@ -109,11 +123,7 @@ class Vms extends ConsumerWidget {
     final enabledHeaders =
         headers.where((h) => enabledHeaderNames[h.name]!).toList();
 
-    final infos = ref
-        .watch(vmInfosProvider)
-        .where((i) => !runningOnly || i.instanceStatus.status == Status.RUNNING)
-        .where((i) => i.name.contains(searchName))
-        .toList();
+    final infos = ref.watch(visibleVmInfosProvider);
 
     int total(Iterable<String> it) => it.map((e) => int.tryParse(e) ?? 0).sum;
     final totalUsedMemory = total(infos.map((i) => i.instanceInfo.memoryUsage));
