@@ -5,6 +5,11 @@ You can set up instances with a customized environment or configuration using th
 
 Below are some common examples of using `cloud-init` with Multipass to create customized instances. The `cloud-init` file is provided by the Multipass team, but users are free to create and use their own personal `cloud-init` configurations.
 
+```{note}
+You cannot configure networking with a top-level `network` key in your `--cloud-init` file. Doing so can result in a schema error such as `'network' was unexpected`.
+To configure an extra interface instead, see {ref}`configure-networking-with-cloud-init`.
+```
+
 ## 📦 anbox-cloud-appliance
 
 Launch with:
