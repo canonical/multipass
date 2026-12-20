@@ -614,6 +614,14 @@ std::optional<IPAddress> HCSVirtualMachine::management_ipv4()
     return std::nullopt;
 }
 
+void HCSVirtualMachine::release_network_leases()
+{
+    if (!release_management_ipv4_lease(primary_network_guid,
+                                       desc.default_mac_address,
+                                       management_ipv4()))
+        mpl::warn(get_name(), "Could not release management IPv4 DHCP lease");
+}
+
 void HCSVirtualMachine::restore_snapshot(const std::string& name, VMSpecs& specs)
 {
     // Restoring replaces the active VHD chain, so discard the system configured for the old chain.

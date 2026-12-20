@@ -486,6 +486,11 @@ std::optional<mp::IPAddress> mp::QemuVirtualMachine::management_ipv4()
     return management_ip;
 }
 
+void mp::QemuVirtualMachine::release_network_leases()
+{
+    qemu_platform->release_network_lease(desc);
+}
+
 void mp::QemuVirtualMachine::wait_until_ssh_up(std::chrono::milliseconds timeout)
 {
     BaseVirtualMachine::wait_until_ssh_up(timeout);

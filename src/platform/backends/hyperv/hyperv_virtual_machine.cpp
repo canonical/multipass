@@ -477,6 +477,14 @@ std::optional<mp::IPAddress> mp::HyperVVirtualMachine::management_ipv4()
     return std::nullopt;
 }
 
+void mp::HyperVVirtualMachine::release_network_leases()
+{
+    const auto switch_interface = resolve_default_switch_interface();
+    if (!switch_interface ||
+        !release_ics_lease(desc.default_mac_address, std::nullopt, to_net_luid(*switch_interface)))
+        mpl::warn(vm_name, "Could not release management IPv4 DHCP lease");
+}
+
 std::optional<std::uint64_t> mp::HyperVVirtualMachine::resolve_default_switch_interface()
 {
     // All AZ networks share the Default Switch's vSwitch, so the switch ID alone is ambiguous.

@@ -84,7 +84,7 @@ First, install Multipass's runtime dependencies. On AMD64 architecture, you can 
 ```
 sudo apt update
 sudo apt install libgl1 libpng16-16 libxml2 dnsmasq-base \
-    dnsmasq-utils qemu-utils libslang2 iproute2 iptables \
+    qemu-utils libslang2 iproute2 iptables \
     iputils-ping libatm1 libxtables12 xterm
 ```
 
@@ -93,7 +93,7 @@ On ARM64 architecture, you can do this by running:
 ```
 sudo apt update
 sudo apt install libgl1 libpng16-16 libxml2 dnsmasq-base \
-    dnsmasq-utils qemu-efi-aarch64 qemu-utils libslang2 \
+    qemu-efi-aarch64 qemu-utils libslang2 \
     iproute2 iptables iputils-ping libatm1 libxtables12 \
     xterm
 ```

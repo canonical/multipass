@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 namespace multipass
 {
@@ -45,6 +46,7 @@ public:
 
     virtual std::optional<IPAddress> get_ip_for(const std::string& hw_addr);
     virtual void release_mac(const std::string& hw_addr, const QString& bridge_name);
+    virtual void reconcile_leases(const std::unordered_set<std::string>& active_macs);
     virtual void check_dnsmasq_running();
 
 protected:

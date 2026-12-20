@@ -163,7 +163,6 @@ parts:
     - librsvg2-common
     - libxml2
     - dnsmasq-base
-    - dnsmasq-utils
     - libkeybinder-3.0-dev
     - libatkmm-1.6-1v5
     - libcairomm-1.0-1v5
