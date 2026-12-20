@@ -348,7 +348,7 @@ jobs:
 
         mapfile -t BINS < <(/snap/bin/lxc --project snapcraft exec "$instance_name" -- bash -c "
           cd /root/parts/multipass/src/rxx
-          cargo test --workspace --no-run --message-format=json --target-dir /root/parts/multipass/build/rxx | \
+          cargo test --workspace --no-run --message-format=json --target-dir /root/parts/multipass/build/rxx-test | \
           jq -r 'select(.reason == \"compiler-artifact\" and .executable != null) | .executable'
         ")
         for bin in "${BINS[@]}"; do
