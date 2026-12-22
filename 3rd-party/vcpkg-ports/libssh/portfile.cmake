@@ -13,6 +13,7 @@ vcpkg_extract_source_archive(SOURCE_PATH
         multipass-patches/0001-connector-stderr.patch
         multipass-patches/0002-sftpserver-increase-handle-count.patch
         multipass-patches/0003-fix-handle-realloc-failure.patch
+        multipass-patches/0004-connector-stop-polling-input-fd-after-eof.patch
 )
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
