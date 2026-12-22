@@ -1,0 +1,88 @@
+From 6b11b107f78d02ae49d58940d4f41febdd9ec16b Mon Sep 17 00:00:00 2001
+From: JC Liang <jcl@nvidia.com>
+Date: Thu, 10 Sep 2026 23:34:19 +0800
+Subject: [PATCH] connector: Preserve pending input when the channel send
+ window is empty
+
+Socket writability can notify the connector while its output channel has
+no remote window. Reading zero bytes from the input socket then returns
+zero, which is incorrectly treated as EOF and stalls native ProxyJump
+uploads.
+
+Clear output readiness and retain pending input until the window reopens.
+Add a socketpair-based CMocka regression that checks both the absence of
+premature EOF and delivery of the queued input after window recovery.
+The test handles short reads under a bounded deadline and uses the common
+unit-test link dependencies without requiring OpenSSH or an SSH server.
+
+packet: Skip channel write notifications with an empty send window
+
+Check the channel send window in the packet control-flow callback before
+notifying writers, as requested in review. Remove the connector callback
+check and recheck the current window before reading input, since another
+writer can consume the window after output readiness was cached.
+
+Register the regression through LIBSSH_UNIT_TESTS, use torture.h and the
+common runner, and free the channel before its session. Exercise packet
+notifications and window-adjust processing, including repeated exhaustion
+and shared-channel writes, while retaining bounded stream reads.
+
+The four regression cases pass without OpenSSH discovery or external tools.
+Unpatched upstream fails all four; the packet-only change fails the
+shared-channel case. Focused packet/channel/callback tests, short-read
+injection, Valgrind and three 50 MiB ProxyJump uploads also pass.
+
+Closes libssh/libssh-mirror#375
+
+Signed-off-by: JC Liang <jcl@nvidia.com>
+Merge-Request: <https://gitlab.com/libssh/libssh-mirror/-/merge_requests/883>
+Reviewed-by: Aris Adamantiadis <aris@0xbadc0de.be>
+Reviewed-by: Jakub Jelen <jjelen@redhat.com>
+---
+ src/connector.c |  7 +++++++
+ src/packet.c    | 14 ++++++++------
+ 2 files changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/src/connector.c b/src/connector.c
+index 2cdfea47..355d3f09 100644
+--- a/src/connector.c
++++ b/src/connector.c
+@@ -406,6 +406,13 @@ static void ssh_connector_fd_in_cb(ssh_connector connector)
+         if (connector->out_channel != NULL) {
+             uint32_t size = ssh_channel_window_size(connector->out_channel);
+ 
++            /* A cached writable flag may outlive the channel window. */
++            if (size == 0) {
++                connector->out_wontblock = 0;
++                connector->in_available = 1;
++                return;
++            }
++
+             /* Don't attempt reading more than the window */
+             toread = MIN(size, CHUNKSIZE);
+         }
+diff --git a/src/packet.c b/src/packet.c
+index 4f39dc4e..9ed29782 100644
+--- a/src/packet.c
++++ b/src/packet.c
+@@ -1663,12 +1663,14 @@ static void ssh_packet_socket_controlflow_callback(int code, void *userdata)
+         it = ssh_list_get_iterator(session->channels);
+         while (it != NULL) {
+             channel = ssh_iterator_value(ssh_channel, it);
+-            ssh_callbacks_execute_list(channel->callbacks,
+-                                       ssh_channel_callbacks,
+-                                       channel_write_wontblock_function,
+-                                       session,
+-                                       channel,
+-                                       channel->remote_window);
++            if (channel->remote_window > 0) {
++                ssh_callbacks_execute_list(channel->callbacks,
++                                           ssh_channel_callbacks,
++                                           channel_write_wontblock_function,
++                                           session,
++                                           channel,
++                                           channel->remote_window);
++            }
+             it = it->next;
+         }
+     }
