@@ -1,0 +1,65 @@
+From 99e5b7a9df923ae901c2d3d1000b7e28193b2527 Mon Sep 17 00:00:00 2001
+From: Liz Fong-Jones <elizabeth@ctyalcove.org>
+Date: Tue, 22 Dec 2026 12:00:00 -0800
+Subject: [PATCH] connector: Stop polling the input fd while it cannot be read
+
+When the connector stops requesting POLLIN on its input fd, at EOF or
+while the channel window is full, the fd stays in the poll set. poll()
+reports POLLHUP for a pipe whose writer has closed even when no events
+are requested, so ssh_event_dopoll() returns immediately and the
+caller spins.
+
+Set the poll entry's fd to -1 while the input is not to be read, and
+restore it when reading resumes. Keep watching after EOF if sending EOF
+failed, so that it is retried. Make bsd_poll() ignore negative fds like
+poll() does.
+
+Backport of https://gitlab.com/libssh/libssh-mirror/-/merge_requests/975
+Addresses canonical/multipass#5735
+---
+ src/connector.c | 7 ++++++-
+ src/poll.c      | 3 ++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/src/connector.c b/src/connector.c
+index 93ac817..848031a 100644
+--- a/src/connector.c
++++ b/src/connector.c
+@@ -209,9 +209,13 @@ static void ssh_connector_except_channel(ssh_connector connector,
+ static void ssh_connector_reset_pollevents(ssh_connector connector)
+ {
+     if (connector->in_fd != SSH_INVALID_SOCKET) {
++        /* poll() reports POLLHUP on a closed pipe even when no events are
++         * requested, so stop watching the fd while it is not to be read */
+         if (connector->in_available) {
++            ssh_poll_set_fd(connector->in_poll, SSH_INVALID_SOCKET);
+             ssh_poll_remove_events(connector->in_poll, POLLIN);
+         } else {
++            ssh_poll_set_fd(connector->in_poll, connector->in_fd);
+             ssh_poll_add_events(connector->in_poll, POLLIN);
+         }
+     }
+@@ -262,7 +266,8 @@ static void ssh_connector_fd_in_cb(ssh_connector connector)
+                     rc = ssh_channel_send_eof(connector->out_channel);
+                     (void)rc; /* TODO Handle rc? */
+                 }
+-                connector->in_available = 1; /* Don't poll on it */
++                /* Don't poll on it, unless sending EOF must be retried */
++                connector->in_available = connector->out_channel->local_eof;
+                 return;
+             } else if (r> 0) {
+                 /* loop around ssh_channel_write in case our window reduced due to a race */
+diff --git a/src/poll.c b/src/poll.c
+index 3c9eb3c..8f4b055 100644
+--- a/src/poll.c
++++ b/src/poll.c
+@@ -312,7 +312,8 @@ static int bsd_poll(ssh_pollfd_t *fds, nfds_t nfds, int timeout)
+                 rc++;
+             }
+         } else {
+-            fds[i].revents = POLLNVAL;
++            /* Like poll(), ignore negative fds */
++            fds[i].revents = 0;
+         }
+     }
+ 
