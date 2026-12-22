@@ -8,13 +8,11 @@ import '../providers.dart';
 class ZoneDropdown extends ConsumerWidget {
   final String value;
   final ValueChanged<String?>? onChanged;
-  final bool enabled;
 
   const ZoneDropdown({
     super.key,
     required this.value,
     required this.onChanged,
-    this.enabled = true,
   });
 
   @override
@@ -24,13 +22,10 @@ class ZoneDropdown extends ConsumerWidget {
     final hasAvailableZones = zones.any((z) => z.available);
 
     // Determine the default zone based on availability
-    String defaultZone = '';
-    for (final zone in zones) {
-      if (zone.available) {
-        defaultZone = zone.name;
-        break;
-      }
-    }
+    final defaultZone = zones
+        .firstWhere((z) => z.available,
+            orElse: () => zones.isNotEmpty ? zones.first : Zone())
+        .name;
 
     // If no zone is selected and we have a default, set it
     if (value.isEmpty && defaultZone.isNotEmpty) {
@@ -68,7 +63,6 @@ class ZoneDropdown extends ConsumerWidget {
         const SizedBox(height: 8),
         Dropdown<String>(
           value: selectedZone,
-          enabled: enabled,
           onChanged: onChanged,
           items: {
             for (final zone in zones)
