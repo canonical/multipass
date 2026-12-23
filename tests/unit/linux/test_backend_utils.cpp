@@ -250,9 +250,8 @@ TEST_F(CreateBridgeTest, throwsIfBusDisconnected)
     EXPECT_CALL(mock_bus, last_error).WillOnce(Return(QDBusError{QDBusError::BadAddress, msg}));
 
     MP_EXPECT_THROW_THAT(MP_BACKEND.create_bridge_with("asdf"),
-                         mp::backend::CreateBridgeException,
-                         mpt::match_what(AllOf(HasSubstr("Could not create bridge"),
-                                               HasSubstr("Failed to connect to D-Bus system bus"),
+                         mp::backend::DBusException,
+                         mpt::match_what(AllOf(HasSubstr("Failed to connect to D-Bus system bus"),
                                                HasSubstr(msg.toStdString()))));
 }
 
@@ -274,7 +273,7 @@ TEST_P(CreateBridgeInvalidInterfaceTest, throwsIfInterfaceInvalid)
         inject_settings_interface();
 
     MP_ASSERT_THROW_THAT(MP_BACKEND.create_bridge_with("whatever"),
-                         mp::backend::CreateBridgeException,
+                         mp::backend::DBusException,
                          mpt::match_what(AllOf(HasSubstr("Could not reach remote D-Bus object"),
                                                HasSubstr(msg.toStdString()))));
 }
@@ -296,7 +295,7 @@ TEST_F(CreateBridgeTest, throwsOnFailureToCreateFirstConnection)
 
     inject_dbus_interfaces();
     MP_ASSERT_THROW_THAT(MP_BACKEND.create_bridge_with("umdolita"),
-                         mp::backend::CreateBridgeException,
+                         mp::backend::DBusException,
                          mpt::match_what(AllOf(HasSubstr(msg.toStdString()),
                                                HasSubstr(ifc.toStdString()),
                                                HasSubstr(obj.toStdString()),
@@ -329,7 +328,7 @@ TEST_F(CreateBridgeTest, throwsOnFailureToCreateSecondConnection)
         .WillOnce(Return(ByMove(std::move(mock_nm_connection))));
 
     MP_ASSERT_THROW_THAT(MP_BACKEND.create_bridge_with("abc"),
-                         mp::backend::CreateBridgeException,
+                         mp::backend::DBusException,
                          mpt::match_what(AllOf(HasSubstr(msg.toStdString()),
                                                HasSubstr(ifc.toStdString()),
                                                HasSubstr(obj.toStdString()),
@@ -373,7 +372,7 @@ TEST_F(CreateBridgeTest, throwsOnFailureToActivateSecondConnection)
         .WillOnce(Return(ByMove(std::move(mock_nm_connection2))));
 
     MP_ASSERT_THROW_THAT(MP_BACKEND.create_bridge_with("kaka"),
-                         mp::backend::CreateBridgeException,
+                         mp::backend::DBusException,
                          mpt::match_what(AllOf(HasSubstr(msg.toStdString()),
                                                HasSubstr(ifc.toStdString()),
                                                HasSubstr(obj.toStdString()),
@@ -406,38 +405,6 @@ TEST_F(CreateBridgeTest, logsOnFailureToRollback)
     logger_scope.mock_logger->expect_log(mpl::Level::error, rollback_error);
     MP_ASSERT_THROW_THAT(MP_BACKEND.create_bridge_with("gigi"), int, Eq(original_error));
 }
-
-struct CreateBridgeExceptionTest : public CreateBridgeTest, WithParamInterface<bool>
-{
-};
-
-TEST_P(CreateBridgeExceptionTest, createBridgeExceptionInfo)
-{
-    auto rollback = GetParam();
-    static constexpr auto specific_info = "specific error details";
-    auto generic_msg = fmt::format("Could not {} bridge", rollback ? "rollback" : "create");
-    EXPECT_THAT((mp::backend::CreateBridgeException{specific_info, QDBusError{}, rollback}),
-                mpt::match_what(AllOf(HasSubstr(generic_msg), HasSubstr(specific_info))));
-}
-
-TEST_P(CreateBridgeExceptionTest, createBridgeExceptionIncludesDbusCauseWhenAvailable)
-{
-    auto msg = QStringLiteral("DBus error msg");
-    QDBusError dbus_error = {QDBusError::Other, msg};
-    ASSERT_TRUE(dbus_error.isValid());
-    EXPECT_THAT((mp::backend::CreateBridgeException{"detail", dbus_error, GetParam()}),
-                mpt::match_what(HasSubstr(msg.toStdString())));
-}
-
-TEST_P(CreateBridgeExceptionTest, createBridgeExceptionMentionsUnknownCauseWhenUnavailable)
-{
-    QDBusError dbus_error{};
-    ASSERT_FALSE(dbus_error.isValid());
-    EXPECT_THAT((mp::backend::CreateBridgeException{"detail", dbus_error, GetParam()}),
-                mpt::match_what(HasSubstr("unknown cause")));
-}
-
-INSTANTIATE_TEST_SUITE_P(CreateBridgeTest, CreateBridgeExceptionTest, Values(true, false));
 } // namespace
 
 TEST(LinuxBackendUtils, checkForKvmSupportNoErrorDoesNotThrow)
