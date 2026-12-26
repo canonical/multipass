@@ -450,6 +450,8 @@ void mp::BaseVirtualMachine::wait_for_cloud_init(std::chrono::milliseconds timeo
         throw CloudInitTimeoutException("timed out waiting for initialization to complete");
     };
     mpu::try_action_for(on_timeout, timeout, action);
+    // Flush guest writes before reporting cloud-init completion.
+    ssh_exec("sync");
 }
 
 int mp::BaseVirtualMachine::get_num_cores() const
