@@ -306,6 +306,22 @@ struct BaseVM : public Test
     static constexpr auto digit_char_class = on_windows ? "\\d" : "[[:digit:]]";
 };
 
+TEST_F(BaseVM, flushesGuestWritesAfterCloudInitCompletes)
+{
+    vm.simulate_state(St::running);
+    vm.simulate_cloud_init();
+
+    InSequence sequence;
+
+    EXPECT_CALL(vm, ssh_exec(
+        "[ -e /var/lib/cloud/instance/boot-finished ]", false))
+        .WillOnce(Return(std::string{}));
+
+    EXPECT_CALL(vm, ssh_exec("sync", false))
+        .WillOnce(Return(std::string{}));
+
+    vm.wait_for_cloud_init(std::chrono::milliseconds{100});
+}
 TEST_F(BaseVM, getAllIpv4WorksWhenSshThrowsOpeningASession)
 {
     vm.simulate_state(St::running);
