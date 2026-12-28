@@ -32,12 +32,17 @@ target_link_libraries(multipass_integration_tests
   GTest::gmock_main
   Qt6::Core fmt::fmt-header-only
   libssh_wrapper
+  platform
 )
 target_include_directories(multipass_integration_tests
   PRIVATE ${CMAKE_SOURCE_DIR}
   PRIVATE ${CMAKE_SOURCE_DIR}/src
   PRIVATE ${CMAKE_SOURCE_DIR}/src/platform/backends
 )
+if(MULTIPASS_ENABLE_INSIGHTS)
+  target_sources(multipass_integration_tests PRIVATE test_libinsights.cpp)
+  target_link_libraries(multipass_integration_tests PRIVATE ubuntu-insights::insights)
+endif()
 add_test(NAME multipass_integration_tests COMMAND multipass_integration_tests)
 ##############################################################################
 
@@ -53,7 +58,6 @@ add_executable(multipass_cpp_tests
   mock_openssl_syscalls.cpp
   mock_process_factory.cpp
   mock_sftp.cpp
-  mock_sftpserver.cpp
   mock_ssh.cpp
   mock_ssh_client.cpp
   mock_standard_paths.cpp
@@ -98,6 +102,7 @@ add_executable(multipass_cpp_tests
   test_daemon_zones.cpp
   test_delayed_shutdown.cpp
   test_disabled_copy_move.cpp
+  test_dns_server.cpp
   test_exception.cpp
   test_file_ops.cpp
   test_format_utils.cpp
@@ -122,6 +127,7 @@ add_executable(multipass_cpp_tests
   test_private_pass_provider.cpp
   test_qemu_img_utils.cpp
   test_qemuimg_process_spec.cpp
+  test_qt_shared_future.cpp
   test_recursive_dir_iter.cpp
   test_remote_settings_handler.cpp
   test_rust_integration.cpp
@@ -150,6 +156,7 @@ add_executable(multipass_cpp_tests
   test_ubuntu_image_host.cpp
   test_url_downloader.cpp
   test_utils.cpp
+  test_virtual_machine_mounts.cpp
   test_vm_image_info.cpp
   test_vm_mount.cpp
   test_with_mocked_bin_path.cpp
@@ -180,6 +187,7 @@ target_link_libraries(multipass_cpp_tests
   client
   daemon
   delayed_shutdown
+  dns
   GTest::gtest_main
   GTest::gmock_main
   ip_address

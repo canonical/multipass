@@ -33,16 +33,27 @@ using namespace testing;
 
 struct TestQemuVMProcessSpec : public Test
 {
-    const mp::VirtualMachineDescription desc{2 /*cores*/,
-                                             mp::MemorySize{"3G"} /*mem_size*/,
-                                             mp::MemorySize{"4G"} /*disk_space*/,
-                                             "vm_name",
-                                             "zone1",
-                                             "00:11:22:33:44:55",
-                                             {},
-                                             "ssh_username",
-                                             {"/path/to/image", "", "", "", "", "", {}}, // VMImage
-                                             mp::Path{"/path/to/cloud_init.iso"}};
+    const mp::VirtualMachineDescription desc{.num_cores = 2,
+                                             .mem_size = mp::MemorySize{"3G"},
+                                             .disk_space = mp::MemorySize{"4G"},
+                                             .vm_name = "vm_name",
+                                             .zone = "zone1",
+                                             .default_mac_address = "00:11:22:33:44:55",
+                                             .extra_interfaces = {},
+                                             .ssh_username = "ssh_username",
+                                             .image = {.image_path = "/path/to/image",
+                                                       .id = "",
+                                                       .original_release = "",
+                                                       .current_release = "",
+                                                       .release_date = "",
+                                                       .os = "",
+                                                       .aliases = {}},
+                                             .cloud_init_iso = mp::Path{"/path/to/cloud_init.iso"},
+                                             .metadata = {},
+                                             .state = {},
+                                             .clone_count = 0,
+                                             .deleted = false,
+                                             .mounts = {}};
     const QStringList platform_args{
         {"--enable-kvm", "-nic", "tap,ifname=tap_device,script=no,downscript=no"}};
     const std::unordered_map<std::string, std::pair<std::string, QStringList>> mount_args{
@@ -97,9 +108,9 @@ TEST_F(TestQemuVMProcessSpec, defaultArgumentsCorrect)
 
 TEST_F(TestQemuVMProcessSpec, resumeArgumentsTakenFromResumedata)
 {
-    const mp::QemuVMProcessSpec::ResumeData resume_data{"suspend_tag",
-                                                        "machine_type",
-                                                        {"-one", "-two"}};
+    const mp::QemuVMProcessSpec::ResumeData resume_data{.suspend_tag = "suspend_tag",
+                                                        .machine_type = "machine_type",
+                                                        .arguments = {"-one", "-two"}};
 
     mp::QemuVMProcessSpec spec(desc, platform_args, mount_args, resume_data);
 
@@ -128,11 +139,42 @@ TEST_F(TestQemuVMProcessSpec, resumeWithMissingMachineTypeGuessesCorrectly)
                   << mount_args.begin()->second.second);
 }
 
+TEST_F(TestQemuVMProcessSpec, resumeRefreshesStaleFirmwarePaths)
+{
+    const mp::QemuVMProcessSpec::ResumeData resume_data{
+        "suspend_tag",
+        "machine_type",
+        {"-L",
+         "/snap/multipass/12345/Resources/qemu",
+         "-drive",
+         "file=/snap/multipass/12345/Resources/qemu/edk2-x86_64-code.fd,if=pflash,readonly=on",
+         "-drive",
+         "file=/path/to/instances/edk2-test/image.img,if=none,format=qcow2"}};
+
+    mp::QemuVMProcessSpec spec(desc, platform_args, mount_args, resume_data);
+
+    EXPECT_EQ(
+        spec.arguments(),
+        QStringList(
+            {"-L",
+             spec.firmware_path(),
+             "-drive",
+             QString("file=%1/edk2-x86_64-code.fd,if=pflash,readonly=on").arg(spec.firmware_path()),
+             "-drive",
+             "file=/path/to/instances/edk2-test/image.img,if=none,format=qcow2",
+             "-loadvm",
+             "suspend_tag",
+             "-machine",
+             "machine_type"})
+            << mount_args.begin()->second.second);
+}
+
 TEST_F(TestQemuVMProcessSpec, resumeFixesVmnetFormat)
 {
-    const mp::QemuVMProcessSpec::ResumeData resume_data{"suspend_tag",
-                                                        "machine_type",
-                                                        {"vmnet-macos,mode=shared,foo"}};
+    const mp::QemuVMProcessSpec::ResumeData resume_data{
+        .suspend_tag = "suspend_tag",
+        .machine_type = "machine_type",
+        .arguments = {"vmnet-macos,mode=shared,foo"}};
 
     mp::QemuVMProcessSpec spec(desc, platform_args, mount_args, resume_data);
 

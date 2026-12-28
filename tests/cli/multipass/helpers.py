@@ -19,18 +19,25 @@
 import sys
 import re
 import os
+import json
+import subprocess
+
 from pathlib import Path
 from functools import lru_cache
 from packaging import version
 
+from cli.utilities import sudo
+from cli.config import cfg
+
+from .basics import determine_data_dir
 from .multipass_cmd import multipass
 
 
-def _retrieve_info_field(name, key):
+def _retrieve_info_field(name, key, runtime_info=True):
     """Run `multipass info` for the given instance and return the specified
     field from the JSON output."""
 
-    info_r = info(name)
+    info_r = info(name, runtime_info=runtime_info)
 
     assert name in info_r, f"`info` output does not contain `{name}` key: {str(info_r)}"
     assert (
@@ -45,11 +52,21 @@ def debug_interactive_shell(name):
         sh.interact()
 
 
-def info(name):
+def info(name, runtime_info=True):
     """
     Get 'multipass info' JSON for instance.
+
+    With runtime_info=False, the in-instance stats (load, disk, memory, IPs, ...) are
+    skipped, so the call doesn't need SSH to be reachable.
     """
-    with multipass("info", "--format=json", f"{name}").json() as output:
+    args = ["info", "--format=json", f"{name}"]
+
+    if not runtime_info:
+        args.append("--no-runtime-information")
+
+    # The guest's ssh connection might bounce during the launch/start.
+    # `retry` is here to alleviate that.
+    with multipass(*args, retry=5).json() as output:
         assert output, f"info({name}) failed ({output.exitstatus}): {str(output)}"
         assert (
             "info" in output
@@ -58,8 +75,11 @@ def info(name):
 
 
 def state(name):
-    """Return the current state (e.g., 'Running', 'Stopped') of the instance."""
-    return _retrieve_info_field(name, "state")
+    """Return the current state (e.g., 'Running', 'Stopped') of the instance.
+
+    Skips runtime info, so this reflects the daemon's view only and doesn't check
+    that SSH is reachable."""
+    return _retrieve_info_field(name, "state", runtime_info=False)
 
 
 def mounts(name):
@@ -229,6 +249,22 @@ def get_boot_id(name):
     assert path_exists(name, "/proc/sys/kernel/random/boot_id")
     return read_file(name, "/proc/sys/kernel/random/boot_id")
 
+def get_instance_metadata(name):
+    """
+    Get the backend metadata the daemon persists for an instance.
+    """
+    data_dir = Path(determine_data_dir())
+    for db_dir in [data_dir, data_dir / "qemu"]:
+        result = subprocess.run(
+            sudo("cat", str(db_dir / "multipassd-vm-instances.json")),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return json.loads(result.stdout)[name]["metadata"]
+    raise FileNotFoundError(f"Cannot find the instance database under {data_dir}")
+
 def get_default_interface_name(name):
     """
     Get default network interface of VM.
@@ -253,8 +289,11 @@ def get_mac_addr_of(name, interface_name):
 @lru_cache(maxsize=None)
 def get_multipass_version():
     """Return the CLI release version (MAJ.MIN.REV), for feature gating."""
-    with multipass("version") as version_output:
-        cli_version, _ = parse_multipass_versions(version_output.content)
+    # Right after install, the CLI fails until multipassd creates its certs.
+    with multipass("version", retry=getattr(cfg.retries, "version", 30)) as out:
+        if not out:
+            pytest.exit(f"ERROR: `multipass version` kept failing: {out.content}", returncode=1)
+        cli_version, _ = parse_multipass_versions(out.content)
         return _release_version(cli_version)
 
 

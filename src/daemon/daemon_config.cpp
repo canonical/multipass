@@ -41,6 +41,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <ranges>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
@@ -146,6 +147,8 @@ std::unique_ptr<const mp::DaemonConfig> mp::DaemonConfigBuilder::build()
                              std::make_unique<StubAvailabilityZoneManager>());
     if (factory == nullptr)
         factory = platform::vm_backend(data_directory, *az_manager);
+    if (dns_provider == nullptr)
+        dns_provider = MP_PLATFORM.make_dns_provider();
     if (update_prompt == nullptr)
         update_prompt = platform::make_update_prompt();
     if (image_hosts.empty())
@@ -175,18 +178,19 @@ std::unique_ptr<const mp::DaemonConfig> mp::DaemonConfigBuilder::build()
     }
     if (vault == nullptr)
     {
-        std::vector<VMImageHost*> hosts;
-        for (const auto& image : image_hosts)
-        {
-            hosts.push_back(image.get());
-        }
+        const auto hosts = image_hosts | std::views::transform([](const auto& image_host) {
+                               return image_host.get();
+                           }) |
+                           std::ranges::to<std::vector<VMImageHost*>>();
 
         vault = factory->create_image_vault(
             hosts,
             url_downloader.get(),
-            MP_UTILS.make_dir(cache_directory, factory->get_backend_directory_name()),
-            mp::utils::backend_directory_path(data_directory,
-                                              factory->get_backend_directory_name()),
+            MP_PLATFORM.qstr_to_path(
+                MP_UTILS.make_dir(cache_directory, factory->get_backend_directory_name())),
+            MP_PLATFORM.qstr_to_path(
+                mp::utils::backend_directory_path(data_directory,
+                                                  factory->get_backend_directory_name())),
             days_to_expire);
     }
     if (name_generator == nullptr)
@@ -228,21 +232,23 @@ std::unique_ptr<const mp::DaemonConfig> mp::DaemonConfigBuilder::build()
                                   fs::perms::others_exec),
             server_name_from(server_address));
 
-    return std::unique_ptr<const DaemonConfig>(new DaemonConfig{std::move(url_downloader),
-                                                                std::move(factory),
-                                                                std::move(image_hosts),
-                                                                std::move(vault),
-                                                                std::move(name_generator),
-                                                                std::move(ssh_key_provider),
-                                                                std::move(cert_provider),
-                                                                std::move(client_cert_store),
-                                                                std::move(update_prompt),
-                                                                multiplexing_logger,
-                                                                std::move(network_proxy),
-                                                                std::move(az_manager),
-                                                                cache_directory,
-                                                                data_directory,
-                                                                server_address,
-                                                                ssh_username,
-                                                                image_refresh_timer});
+    return std::unique_ptr<const DaemonConfig>(
+        new DaemonConfig{.url_downloader = std::move(url_downloader),
+                         .factory = std::move(factory),
+                         .image_hosts = std::move(image_hosts),
+                         .vault = std::move(vault),
+                         .name_generator = std::move(name_generator),
+                         .ssh_key_provider = std::move(ssh_key_provider),
+                         .cert_provider = std::move(cert_provider),
+                         .client_cert_store = std::move(client_cert_store),
+                         .update_prompt = std::move(update_prompt),
+                         .logger = multiplexing_logger,
+                         .network_proxy = std::move(network_proxy),
+                         .az_manager = std::move(az_manager),
+                         .dns_provider = std::move(dns_provider),
+                         .cache_directory = cache_directory,
+                         .data_directory = data_directory,
+                         .server_address = server_address,
+                         .ssh_username = ssh_username,
+                         .image_refresh_timer = image_refresh_timer});
 }

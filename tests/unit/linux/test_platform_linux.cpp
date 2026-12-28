@@ -447,7 +447,7 @@ TEST_F(PlatformLinux, findOsReleaseEtc)
     InSequence seq;
     EXPECT_CALL(
         *mock_file_ops,
-        open(mpt::FileNameMatches(Eq(expected_filename)), QIODevice::ReadOnly | QIODevice::Text))
+        open(mpt::QFileNameMatches(Eq(expected_filename)), QIODevice::ReadOnly | QIODevice::Text))
         .Times(1)
         .WillOnce(Return(true));
     EXPECT_CALL(*mock_file_ops, open(_, _)).Times(0); // no other open attempts
@@ -464,12 +464,12 @@ TEST_F(PlatformLinux, findOsReleaseUsrLib)
 
     InSequence seq;
     EXPECT_CALL(*mock_file_ops,
-                open(mpt::FileNameMatches(Eq("/var/lib/snapd/hostfs/etc/os-release")),
+                open(mpt::QFileNameMatches(Eq("/var/lib/snapd/hostfs/etc/os-release")),
                      QIODevice::ReadOnly | QIODevice::Text))
         .WillOnce(Return(false));
     EXPECT_CALL(
         *mock_file_ops,
-        open(mpt::FileNameMatches(Eq(expected_filename)), QIODevice::ReadOnly | QIODevice::Text))
+        open(mpt::QFileNameMatches(Eq(expected_filename)), QIODevice::ReadOnly | QIODevice::Text))
         .WillOnce(Return(true));
     EXPECT_CALL(*mock_file_ops, open(_, _)).Times(0); // no other open attempts
 
@@ -530,7 +530,9 @@ TEST_F(PlatformLinux, createAliasScriptWorksUnconfined)
 
     EXPECT_NO_THROW(
         MP_PLATFORM.create_alias_script("alias_name",
-                                        mp::AliasDefinition{"instance", "command", "map"}));
+                                        mp::AliasDefinition{.instance = "instance",
+                                                            .command = "command",
+                                                            .working_directory = "map"}));
 
     QFile checked_script(tmp_dir.path() + "/bin/alias_name");
     ASSERT_TRUE(checked_script.open(QFile::ReadOnly));
@@ -558,7 +560,9 @@ TEST_F(PlatformLinux, createAliasScriptWorksConfined)
     qputenv("SNAP_USER_COMMON", tmp_dir.path().toUtf8());
     EXPECT_NO_THROW(
         MP_PLATFORM.create_alias_script("alias_name",
-                                        mp::AliasDefinition{"instance", "command", "map"}));
+                                        mp::AliasDefinition{.instance = "instance",
+                                                            .command = "command",
+                                                            .working_directory = "map"}));
 
     QFile checked_script(tmp_dir.path() + "/bin/alias_name");
     ASSERT_TRUE(checked_script.open(QFile::ReadOnly));
@@ -590,9 +594,11 @@ TEST_F(PlatformLinux, createAliasScriptOverwrites)
     EXPECT_CALL(*mock_platform, set_permissions(_, _, _)).WillOnce(Return(true));
 
     // Calls the platform function directly since MP_PLATFORM is mocked.
-    EXPECT_NO_THROW(MP_PLATFORM.Platform::create_alias_script(
-        "alias_name",
-        mp::AliasDefinition{"instance", "other_command", "map"}));
+    EXPECT_NO_THROW(
+        MP_PLATFORM.Platform::create_alias_script("alias_name",
+                                                  mp::AliasDefinition{.instance = "instance",
+                                                                      .command = "other_command",
+                                                                      .working_directory = "map"}));
 }
 
 TEST_F(PlatformLinux, createAliasScriptThrowsIfCannotCreatePath)
@@ -603,7 +609,9 @@ TEST_F(PlatformLinux, createAliasScriptThrowsIfCannotCreatePath)
 
     MP_EXPECT_THROW_THAT(
         MP_PLATFORM.create_alias_script("alias_name",
-                                        mp::AliasDefinition{"instance", "command", "map"}),
+                                        mp::AliasDefinition{.instance = "instance",
+                                                            .command = "command",
+                                                            .working_directory = "map"}),
         std::runtime_error,
         mpt::match_what(HasSubstr("failed to create dir '")));
 }
@@ -618,7 +626,9 @@ TEST_F(PlatformLinux, createAliasScriptThrowsIfCannotWriteScript)
 
     MP_EXPECT_THROW_THAT(
         MP_PLATFORM.create_alias_script("alias_name",
-                                        mp::AliasDefinition{"instance", "command", "map"}),
+                                        mp::AliasDefinition{.instance = "instance",
+                                                            .command = "command",
+                                                            .working_directory = "map"}),
         std::runtime_error,
         mpt::match_what(HasSubstr("failed to write to file '")));
 }
@@ -634,11 +644,13 @@ TEST_F(PlatformLinux, createAliasScriptThrowsIfCannotSetPermissions)
         .WillOnce(Return(mp::fs::perms::owner_read | mp::fs::perms::owner_write));
     EXPECT_CALL(*mock_platform, set_permissions(_, _, _)).WillOnce(Return(false));
 
-    MP_EXPECT_THROW_THAT(MP_PLATFORM.Platform::create_alias_script(
-                             "alias_name",
-                             mp::AliasDefinition{"instance", "command", "map"}),
-                         std::runtime_error,
-                         mpt::match_what(HasSubstr("cannot set permissions to alias script '")));
+    MP_EXPECT_THROW_THAT(
+        MP_PLATFORM.Platform::create_alias_script("alias_name",
+                                                  mp::AliasDefinition{.instance = "instance",
+                                                                      .command = "command",
+                                                                      .working_directory = "map"}),
+        std::runtime_error,
+        mpt::match_what(HasSubstr("cannot set permissions to alias script '")));
 }
 
 TEST_F(PlatformLinux, removeAliasScriptWorks)
@@ -772,6 +784,14 @@ TEST_F(PlatformLinux, getPreferredSubnetChecksMultipassSubnetFile)
 {
     auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
     EXPECT_CALL(*mock_file_ops, try_read_file).WillOnce(Return("192.168.42"));
+
+    EXPECT_EQ(MP_PLATFORM.get_preferred_subnet("data/dir"), mp::Subnet{"192.168.42.0/16"});
+}
+
+TEST_F(PlatformLinux, getPreferredSubnetAllowsWhitespaceInMultipassSubnetFile)
+{
+    auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
+    EXPECT_CALL(*mock_file_ops, try_read_file).WillOnce(Return("  192.168.42\n"));
 
     EXPECT_EQ(MP_PLATFORM.get_preferred_subnet("data/dir"), mp::Subnet{"192.168.42.0/16"});
 }

@@ -222,7 +222,9 @@ TEST_F(QemuPlatformLinux, getIpForReturnsExpectedInfo)
 TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected)
 {
     mp::VirtualMachineDescription vm_desc;
-    mp::NetworkInterface extra_interface{"br-en0", "52:54:00:98:76:54", true};
+    mp::NetworkInterface extra_interface{.id = "br-en0",
+                                         .mac_address = "52:54:00:98:76:54",
+                                         .auto_mode = true};
 
     const auto& vswitch = switches.front();
     vm_desc.vm_name = vswitch.name;
@@ -249,26 +251,28 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
 
 #if defined Q_PROCESSOR_S390
     const auto network_interface = "virtio-net-ccw";
+    const auto balloon_device = "virtio-balloon-ccw,id=balloon0,free-page-reporting=on";
 #else
     const auto network_interface = "virtio-net-pci";
+    const auto balloon_device = "virtio-balloon-pci,id=balloon0,free-page-reporting=on";
 #endif
 
     // Tests the order and correctness of the arguments returned
     std::vector<QString> expected_platform_args{
     // clang-format off
-#if defined Q_PROCESSOR_X86
+#ifdef Q_PROCESSOR_X86
         "-drive",
         QString("file=%1/edk2-x86_64-code.fd,if=pflash,format=raw,readonly=on,file.locking=off")
-            .arg(mp::QemuPlatform::firmware_path()),
-#elif defined Q_PROCESSOR_ARM
+            .arg(mp::QemuPlatform::stable_firmware_path()),
+#elifdef Q_PROCESSOR_ARM
         "-bios",
         "QEMU_EFI.fd",
         "-machine",
         "virt",
-#elif defined Q_PROCESSOR_S390
+#elifdef Q_PROCESSOR_S390
         "-machine",
         "s390-ccw-virtio",
-#elif defined Q_PROCESSOR_POWER
+#elifdef Q_PROCESSOR_POWER
         "-machine",
         "pseries,cap-large-decr=off",
 #endif
@@ -281,6 +285,8 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
         "host",
 #endif
         // clang-format on
+        "-device",
+        balloon_device,
         "-nic",
         QString::fromStdString(fmt::format("tap,ifname={},script=no,downscript=no,model={},mac={}",
                                            saved_opts.last(),
@@ -313,7 +319,9 @@ TEST_F(QemuPlatformLinux, platformArgsGenerateNetResourcesRemovesWorksAsExpected
 TEST_F(QemuPlatformLinux, tapDevicesAreRemovedOnDestruction)
 {
     mp::VirtualMachineDescription vm_desc;
-    mp::NetworkInterface extra_interface{"br-en0", "52:54:00:98:76:54", true};
+    mp::NetworkInterface extra_interface{.id = "br-en0",
+                                         .mac_address = "52:54:00:98:76:54",
+                                         .auto_mode = true};
 
     const auto& vswitch = switches.front();
     vm_desc.vm_name = vswitch.name;
@@ -446,12 +454,28 @@ TEST_F(QemuPlatformLinux, platformCorrectlySetsAuthorization)
     mp::QemuPlatformLinux qemu_platform_linux{data_dir.path(), stub_az_manager};
 
     std::vector<mp::NetworkInterfaceInfo> networks{
-        mp::NetworkInterfaceInfo{"br-en0", "bridge", "", {"en0"}, false},
-        mp::NetworkInterfaceInfo{"mpbr0", "bridge", "", {}, false}};
-    const auto& bridged_network =
-        networks.emplace_back(mp::NetworkInterfaceInfo{"en0", "ethernet", "", {}, false});
-    const auto& non_bridged_network =
-        networks.emplace_back(mp::NetworkInterfaceInfo{"en1", "ethernet", "", {}, false});
+        mp::NetworkInterfaceInfo{.id = "br-en0",
+                                 .type = "bridge",
+                                 .description = "",
+                                 .links = {"en0"},
+                                 .needs_authorization = false},
+        mp::NetworkInterfaceInfo{.id = "mpbr0",
+                                 .type = "bridge",
+                                 .description = "",
+                                 .links = {},
+                                 .needs_authorization = false}};
+    const auto& bridged_network = networks.emplace_back(
+        mp::NetworkInterfaceInfo{.id = "en0",
+                                 .type = "ethernet",
+                                 .description = "",
+                                 .links = {},
+                                 .needs_authorization = false});
+    const auto& non_bridged_network = networks.emplace_back(
+        mp::NetworkInterfaceInfo{.id = "en1",
+                                 .type = "ethernet",
+                                 .description = "",
+                                 .links = {},
+                                 .needs_authorization = false});
 
     qemu_platform_linux.set_authorization(networks);
 
@@ -466,6 +490,10 @@ TEST_F(QemuPlatformLinux, createBridgeWithCallsExpectedMethods)
     mp::QemuPlatformLinux qemu_platform_linux{data_dir.path(), stub_az_manager};
 
     EXPECT_EQ(qemu_platform_linux.create_bridge_with(
-                  mp::NetworkInterfaceInfo{"en0", "ethernet", "", {}, true}),
+                  mp::NetworkInterfaceInfo{.id = "en0",
+                                           .type = "ethernet",
+                                           .description = "",
+                                           .links = {},
+                                           .needs_authorization = true}),
               "br-en0");
 }

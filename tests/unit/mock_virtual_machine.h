@@ -46,10 +46,11 @@ struct MockVirtualMachineT : public T
     {
     }
 
-    template <typename... Args>
+    explicit MockVirtualMachineT(
+        std::unique_ptr<TempDir>&& tmp_dir,
+        VirtualMachine::State initial_state = VirtualMachine::State::stopped)
         requires(std::same_as<VirtualMachine, T>)
-    explicit MockVirtualMachineT(std::unique_ptr<TempDir>&& tmp_dir, Args&&... args)
-        : T{std::forward<Args>(args)...}, tmp_dir{std::move(tmp_dir)}
+        : tmp_dir{std::move(tmp_dir)}, state{initial_state}
     {
         setup_default_actions();
     }
@@ -65,8 +66,36 @@ struct MockVirtualMachineT : public T
     void setup_default_actions()
     {
         ON_CALL(*this, get_name).WillByDefault(ReturnRefOfCopy(std::string{"mock-vm"}));
-        ON_CALL(*this, current_state)
-            .WillByDefault(Return(multipass::VirtualMachine::State::stopped));
+        if constexpr (std::same_as<VirtualMachine, T>)
+        {
+            ON_CALL(*this, fetch_state).WillByDefault([this] { return state; });
+            ON_CALL(*this, set_running).WillByDefault([this] {
+                state = VirtualMachine::State::running;
+            });
+            ON_CALL(*this, set_delayed_shutdown).WillByDefault([this] {
+                state = VirtualMachine::State::delayed_shutdown;
+            });
+        }
+        else
+        {
+            ON_CALL(*this, fetch_state)
+                .WillByDefault(Return(multipass::VirtualMachine::State::stopped));
+            ON_CALL(*this, set_running).WillByDefault([this] { T::set_running(); });
+            ON_CALL(*this, set_delayed_shutdown).WillByDefault([this] {
+                T::set_delayed_shutdown();
+            });
+            ON_CALL(*this, get_num_cores).WillByDefault([this] { return T::get_num_cores(); });
+            ON_CALL(*this, get_mem_size).WillByDefault([this] { return T::get_mem_size(); });
+            ON_CALL(*this, get_disk_space).WillByDefault([this] { return T::get_disk_space(); });
+            ON_CALL(*this, get_clone_count).WillByDefault([this] { return T::get_clone_count(); });
+            ON_CALL(*this, increment_clone_count).WillByDefault([this] {
+                T::increment_clone_count();
+            });
+            ON_CALL(*this, set_deleted).WillByDefault([this](bool deleted) {
+                T::set_deleted(deleted);
+            });
+            ON_CALL(*this, get_mounts).WillByDefault([this] { return T::get_mounts(); });
+        }
         ON_CALL(*this, ssh_port).WillByDefault(Return(42));
         ON_CALL(*this, ssh_hostname()).WillByDefault(Return("localhost"));
         ON_CALL(*this, ssh_username).WillByDefault(Return("ubuntu"));
@@ -81,7 +110,9 @@ struct MockVirtualMachineT : public T
     MOCK_METHOD(void, shutdown, (VirtualMachine::ShutdownPolicy), (override));
     MOCK_METHOD(void, suspend, (), (override));
     MOCK_METHOD(bool, set_available, (bool), (override));
-    MOCK_METHOD(VirtualMachine::State, current_state, (), (override));
+    MOCK_METHOD(VirtualMachine::State, fetch_state, (), (override));
+    MOCK_METHOD(void, set_running, (), (override));
+    MOCK_METHOD(void, set_delayed_shutdown, (), (override));
     MOCK_METHOD(int, ssh_port, (), (override));
     MOCK_METHOD(std::string, ssh_hostname, (), (override));
     MOCK_METHOD(std::string, ssh_username, (), (const, override));
@@ -96,18 +127,21 @@ struct MockVirtualMachineT : public T
 
     MOCK_METHOD(void, wait_until_ssh_up, (std::chrono::milliseconds), (override));
     MOCK_METHOD(void, wait_for_cloud_init, (std::chrono::milliseconds), (override));
-    MOCK_METHOD(void, handle_state_update, (), (override));
+    MOCK_METHOD(int, get_num_cores, (), (const, override));
+    MOCK_METHOD(MemorySize, get_mem_size, (), (const, override));
+    MOCK_METHOD(MemorySize, get_disk_space, (), (const, override));
+    MOCK_METHOD(int, get_clone_count, (), (const, override));
+    MOCK_METHOD(void, increment_clone_count, (), (override));
+    MOCK_METHOD(void, set_deleted, (bool), (override));
     MOCK_METHOD(void, update_cpus, (int), (override));
     MOCK_METHOD(void, resize_memory, (const MemorySize&), (override));
     MOCK_METHOD(void, resize_disk, (const MemorySize&, UserMessages&), (override));
-    MOCK_METHOD(void,
-                add_network_interface,
-                (int, const std::string&, const NetworkInterface&),
-                (override));
+    MOCK_METHOD(void, add_network_interface, (const NetworkInterface&), (override));
     MOCK_METHOD(std::unique_ptr<MountHandler>,
                 make_native_mount_handler,
                 (const std::string&, const VMMount&),
                 (override));
+    MOCK_METHOD(VMMountMap, get_mounts, (), (const, override));
     MOCK_METHOD(VirtualMachine::SnapshotVista,
                 view_snapshots,
                 (VirtualMachine::SnapshotPredicate),
@@ -152,6 +186,10 @@ struct MockVirtualMachineT : public T
     }
 
     std::unique_ptr<TempDir> tmp_dir;
+
+private:
+    // Only used when mocking the plain VirtualMachine interface; backend mocks use their own state
+    VirtualMachine::State state{VirtualMachine::State::stopped};
 };
 
 using MockVirtualMachine = MockVirtualMachineT<>;

@@ -31,11 +31,6 @@ class UpdateNotifier extends Notifier<UpdateInfo> {
     // Update the state
     state = updateInfo;
   }
-
-  @override
-  bool updateShouldNotify(UpdateInfo previous, UpdateInfo next) {
-    return previous != next;
-  }
 }
 
 final updateProvider = NotifierProvider<UpdateNotifier, UpdateInfo>(

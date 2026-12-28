@@ -101,6 +101,23 @@ TEST(SFTPDirIterator, success)
                                      "dir/dir3/file6"));
 }
 
+TEST(SFTPDirIterator, opensNestedRemotePathsWithForwardSlashes)
+{
+    const auto remote_path = mp::fs::path{"release-a/logs"};
+    std::string opened_remote_path;
+
+    REPLACE(sftp_opendir, [&](auto, auto path) {
+        opened_remote_path = path;
+        return get_dummy_dir("release-a/logs");
+    });
+    REPLACE(sftp_readdir, [](auto...) { return nullptr; });
+    REPLACE(sftp_dir_eof, [](auto...) { return true; });
+
+    mp::SFTPDirIterator iter{nullptr, remote_path};
+
+    EXPECT_EQ(remote_path.generic_string(), opened_remote_path);
+}
+
 TEST(SFTPDirIterator, failOpendir)
 {
     REPLACE(sftp_opendir, [](auto...) { return nullptr; });
@@ -126,4 +143,42 @@ TEST(SFTPDirIterator, failReaddir)
         mp::SFTPError,
         mpt::match_what(
             StrEq("cannot read remote directory 'dir': SFTP server: Permission denied")));
+}
+
+TEST(SFTPDirIterator, rejectsEntryWithSlash)
+{
+    REPLACE(sftp_opendir, [](auto, auto path) { return get_dummy_dir(path); });
+    std::vector<sftp_attributes> entries{
+        get_dummy_attr("a/b", SSH_FILEXFER_TYPE_REGULAR),
+        nullptr,
+    };
+    REPLACE(sftp_readdir, ([&, i = 0](auto...) mutable {
+                return i == (int)entries.size() ? nullptr : entries[i++];
+            }));
+    REPLACE(sftp_dir_eof, [](auto...) { return true; });
+
+    sftp_session_struct sftp{};
+    MP_EXPECT_THROW_THAT(
+        (mp::SFTPDirIterator{&sftp, "dir"}),
+        mp::SFTPError,
+        mpt::match_what(StrEq("remote entry name is not a single path component: \"a/b\"")));
+}
+
+TEST(SFTPDirIterator, rejectsAbsoluteEntry)
+{
+    REPLACE(sftp_opendir, [](auto, auto path) { return get_dummy_dir(path); });
+    std::vector<sftp_attributes> entries{
+        get_dummy_attr("/abs", SSH_FILEXFER_TYPE_REGULAR),
+        nullptr,
+    };
+    REPLACE(sftp_readdir, ([&, i = 0](auto...) mutable {
+                return i == (int)entries.size() ? nullptr : entries[i++];
+            }));
+    REPLACE(sftp_dir_eof, [](auto...) { return true; });
+
+    sftp_session_struct sftp{};
+    MP_EXPECT_THROW_THAT(
+        (mp::SFTPDirIterator{&sftp, "dir"}),
+        mp::SFTPError,
+        mpt::match_what(StrEq("remote entry name is not a single path component: \"/abs\"")));
 }

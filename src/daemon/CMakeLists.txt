@@ -22,9 +22,12 @@ add_library(daemon STATIC
   daemon_rpc.cpp
   default_vm_image_vault.cpp
   instance_settings_handler.cpp
+  db_migration.cpp
   mount_motd_cloud_init.cpp
   runtime_instance_info_helper.cpp
-  snapshot_settings_handler.cpp)
+  snapshot_settings_handler.cpp
+  ${CMAKE_SOURCE_DIR}/include/multipass/qt_shared_future.h
+)
 
 # TODO hyperv migration, remove
 if(HCS_ENABLED)
@@ -67,7 +70,7 @@ target_link_libraries(daemon
   settings
   ssh
   sshfs_mount
-  user_messages
+  ui_wording
   utils
   Qt6::Core
   Qt6::Network

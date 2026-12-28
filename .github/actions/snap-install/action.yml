@@ -1,0 +1,35 @@
+name: Install snap
+description: Install a snap from the store, retrying on failure.
+
+inputs:
+  name:
+    description: Snap to install.
+    required: true
+  channel:
+    description: Channel to install from. Empty uses the store default.
+    default: ''
+  classic:
+    description: Install with classic confinement.
+    default: 'false'
+  operation:
+    description: "install, refresh, or ensure-channel (install if absent, refresh otherwise)."
+    default: 'install'
+  flags:
+    description: Extra flags for `snap install` / `snap refresh`.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install ${{ inputs.name }}
+      uses: ./.github/actions/retry
+      env:
+        SNAP_NAME: ${{ inputs.name }}
+        SNAP_CHANNEL: ${{ inputs.channel }}
+        SNAP_CLASSIC: ${{ inputs.classic }}
+        SNAP_OPERATION: ${{ inputs.operation }}
+        SNAP_ACTION_PATH: ${{ github.action_path }}
+        SNAP_FLAGS: ${{ inputs.flags }}
+      with:
+        label: snap ${{ inputs.operation }} ${{ inputs.name }}
+        command: bash "$SNAP_ACTION_PATH/snap-install.sh"

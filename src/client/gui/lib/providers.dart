@@ -224,14 +224,6 @@ class LaunchingVmsNotifier extends Notifier<BuiltList<DetailedInfoItem>> {
       builder.removeWhere((info) => info.name == name);
     });
   }
-
-  @override
-  bool updateShouldNotify(
-    BuiltList<DetailedInfoItem> previous,
-    BuiltList<DetailedInfoItem> next,
-  ) {
-    return previous != next;
-  }
 }
 
 final launchingVmsProvider =
@@ -265,9 +257,6 @@ class ClientSettingNotifier extends Notifier<String> {
   }
 
   void set(String value) => setSetting(arg, value);
-
-  @override
-  bool updateShouldNotify(String previous, String next) => previous != next;
 }
 
 const primaryNameKey = 'client.primary-name';
@@ -311,14 +300,6 @@ class DaemonSettingNotifier extends AsyncNotifier<String> {
     } finally {
       if (ref.mounted) ref.invalidateSelf();
     }
-  }
-
-  @override
-  bool updateShouldNotify(
-    AsyncValue<String> previous,
-    AsyncValue<String> next,
-  ) {
-    return previous != next;
   }
 }
 
@@ -414,9 +395,6 @@ class GuiSettingNotifier extends Notifier<String?> {
     sharedPreferences.setString(arg, value);
     state = value;
   }
-
-  @override
-  bool updateShouldNotify(String? previous, String? next) => previous != next;
 }
 
 const onAppCloseKey = 'onAppClose';

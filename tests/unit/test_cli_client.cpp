@@ -21,6 +21,7 @@
 #include "disabling_macros.h"
 #include "fake_alias_config.h"
 #include "fake_key_data.h"
+#include "file_operations.h"
 #include "mock_cert_provider.h"
 #include "mock_environment_helpers.h"
 #include "mock_file_ops.h"
@@ -46,6 +47,7 @@
 #include <multipass/constants.h>
 #include <multipass/exceptions/settings_exceptions.h>
 #include <multipass/exceptions/ssh_exception.h>
+#include <multipass/ui_wording/launch_messages.h>
 
 #include <QStringList>
 #include <QTemporaryFile>
@@ -62,6 +64,7 @@ namespace mp = multipass;
 namespace mcp = multipass::cli::platform;
 namespace mpt = multipass::test;
 namespace mpu = multipass::utils;
+namespace fs = mp::fs;
 using namespace testing;
 
 namespace
@@ -243,7 +246,9 @@ struct Client : public Test
 
     int setup_client_and_run(const std::vector<std::string>& command, mp::Terminal& term)
     {
-        mp::ClientConfig client_config{server_address, get_client_cert_provider(), &term};
+        mp::ClientConfig client_config{.server_address = server_address,
+                                       .cert_provider = get_client_cert_provider(),
+                                       .term = &term};
         mp::Client client{client_config};
         QStringList args = QStringList() << "multipass_cpp_test";
 
@@ -479,6 +484,10 @@ struct Client : public Test
     mpt::MockSSHTestFixture mock_ssh_test_fixture;
 };
 
+constexpr auto inactive_context = "secondary";
+constexpr auto inactive_alias = "old_alias";
+constexpr auto no_aliases_msg = "No aliases defined.\n";
+
 struct ClientAlias : public Client, public FakeAliasConfig
 {
     ClientAlias()
@@ -488,6 +497,13 @@ struct ClientAlias : public Client, public FakeAliasConfig
 
         EXPECT_CALL(*mock_platform, create_alias_script(_, _)).WillRepeatedly(Return());
         EXPECT_CALL(*mock_platform, remove_alias_script(_)).WillRepeatedly(Return());
+    }
+
+    std::string aliases_csv()
+    {
+        std::stringstream cout_stream;
+        send_command({"aliases", "--format=csv"}, cout_stream);
+        return cout_stream.str();
     }
 };
 
@@ -578,7 +594,7 @@ mp::SSHInfoReply make_fake_ssh_info_response(const std::string& instance_name)
 
 typedef std::vector<std::pair<std::string, mp::AliasDefinition>> AliasesVector;
 
-const std::string csv_header{"Alias,Instance,Command,Working directory,Context\n"};
+const std::string csv_header{"Alias,Instance,Command,Working directory,Context,Context status\n"};
 
 // Tests for no postional args given
 TEST_F(Client, noCommandIsError)
@@ -674,6 +690,8 @@ TEST_F(Client, transferCmdInstanceSourceLocalTarget)
 
     EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
         .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"foo"}))
+        .WillOnce(Return(std::vector<fs::path>{"foo"}));
     EXPECT_CALL(*mocked_sftp_client_p, pull).WillOnce(Return(true));
     EXPECT_CALL(mock_daemon, ssh_info)
         .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
@@ -685,14 +703,73 @@ TEST_F(Client, transferCmdInstanceSourceLocalTarget)
     EXPECT_EQ(send_command({"transfer", "test-vm:foo", "bar"}), mp::ReturnCode::Ok);
 }
 
+TEST_F(Client, transferCmdExpandsRemoteWildcard)
+{
+    auto [mocked_file_ops, mocked_file_ops_guard] = mpt::MockFileOps::inject();
+    auto [mocked_sftp_utils, mocked_sftp_utils_guard] = mpt::MockSFTPUtils::inject();
+    auto mocked_sftp_client = std::make_unique<mpt::MockSFTPClient>();
+    auto mocked_sftp_client_p = mocked_sftp_client.get();
+
+    EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
+        .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"dir/*.txt"}))
+        .WillOnce(Return(std::vector<fs::path>{"dir/first.txt", "dir/second.txt"}));
+    EXPECT_CALL(*mocked_file_ops, is_directory(fs::path{"target"}, _)).WillOnce(Return(true));
+    EXPECT_CALL(*mocked_sftp_client_p, pull(fs::path{"dir/first.txt"}, fs::path{"target"}, _))
+        .WillOnce(Return(true));
+    EXPECT_CALL(*mocked_sftp_client_p, pull(fs::path{"dir/second.txt"}, fs::path{"target"}, _))
+        .WillOnce(Return(true));
+    EXPECT_CALL(mock_daemon, ssh_info)
+        .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
+            mp::SSHInfoReply reply;
+            reply.mutable_ssh_info()->insert({"test-vm", mp::SSHInfo{}});
+            server->Write(reply);
+            return grpc::Status{};
+        });
+
+    EXPECT_EQ(send_command({"transfer", "test-vm:dir/*.txt", "target"}), mp::ReturnCode::Ok);
+}
+
+TEST_F(Client, transferCmdRemoteWildcardMatchesRequireDirectoryTarget)
+{
+    auto [mocked_file_ops, mocked_file_ops_guard] = mpt::MockFileOps::inject();
+    auto [mocked_sftp_utils, mocked_sftp_utils_guard] = mpt::MockSFTPUtils::inject();
+    auto mocked_sftp_client = std::make_unique<mpt::MockSFTPClient>();
+    auto mocked_sftp_client_p = mocked_sftp_client.get();
+
+    EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
+        .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"dir/*.txt"}))
+        .WillOnce(Return(std::vector<fs::path>{"dir/first.txt", "dir/second.txt"}));
+    EXPECT_CALL(*mocked_file_ops, is_directory(fs::path{"target"}, _)).WillOnce(Return(false));
+    EXPECT_CALL(mock_daemon, ssh_info)
+        .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
+            mp::SSHInfoReply reply;
+            reply.mutable_ssh_info()->insert({"test-vm", mp::SSHInfo{}});
+            server->Write(reply);
+            return grpc::Status{};
+        });
+
+    std::stringstream err;
+    EXPECT_EQ(send_command({"transfer", "test-vm:dir/*.txt", "target"}, trash_stream, err),
+              mp::ReturnCode::CommandFail);
+    EXPECT_THAT(err.str(), HasSubstr("Target \"target\" is not a directory"));
+}
+
 TEST_F(Client, transferCmdInstanceSourcesLocalTargetNotDir)
 {
     auto [mocked_file_ops, mocked_file_ops_guard] = mpt::MockFileOps::inject();
     auto [mocked_sftp_utils, mocked_sftp_utils_guard] = mpt::MockSFTPUtils::inject();
+    auto mocked_sftp_client = std::make_unique<mpt::MockSFTPClient>();
+    auto mocked_sftp_client_p = mocked_sftp_client.get();
 
     EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
-        .WillOnce(Return(std::make_unique<mpt::MockSFTPClient>()));
-    EXPECT_CALL(*mocked_file_ops, is_directory).WillOnce(Return(false));
+        .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"foo"}))
+        .WillOnce(Return(std::vector<fs::path>{"foo"}));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"baz"}))
+        .WillOnce(Return(std::vector<fs::path>{"baz"}));
+    EXPECT_CALL(*mocked_file_ops, is_directory(_, _)).WillOnce(Return(false));
     EXPECT_CALL(mock_daemon, ssh_info)
         .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
             mp::SSHInfoReply reply;
@@ -711,11 +788,17 @@ TEST_F(Client, transferCmdInstanceSourcesLocalTargetCannotAccess)
 {
     auto [mocked_file_ops, mocked_file_ops_guard] = mpt::MockFileOps::inject();
     auto [mocked_sftp_utils, mocked_sftp_utils_guard] = mpt::MockSFTPUtils::inject();
+    auto mocked_sftp_client = std::make_unique<mpt::MockSFTPClient>();
+    auto mocked_sftp_client_p = mocked_sftp_client.get();
 
     EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
-        .WillOnce(Return(std::make_unique<mpt::MockSFTPClient>()));
+        .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"foo"}))
+        .WillOnce(Return(std::vector<fs::path>{"foo"}));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"baz"}))
+        .WillOnce(Return(std::vector<fs::path>{"baz"}));
     auto err = std::make_error_code(std::errc::permission_denied);
-    EXPECT_CALL(*mocked_file_ops, is_directory).WillOnce([&](auto, std::error_code& e) {
+    EXPECT_CALL(*mocked_file_ops, is_directory(_, _)).WillOnce([&](auto, std::error_code& e) {
         e = err;
         return false;
     });
@@ -839,6 +922,8 @@ TEST_F(Client, transferCmdStdoutGoodSourceOk)
 
     EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
         .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"foo"}))
+        .WillOnce(Return(std::vector<fs::path>{"foo"}));
     EXPECT_CALL(*mocked_sftp_client_p, to_cout);
     EXPECT_CALL(mock_daemon, ssh_info)
         .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
@@ -849,6 +934,50 @@ TEST_F(Client, transferCmdStdoutGoodSourceOk)
         });
 
     EXPECT_EQ(send_command({"transfer", "test-vm1:foo", "-"}), mp::ReturnCode::Ok);
+}
+
+TEST_F(Client, transferCmdStdoutExpandsSingleWildcardMatch)
+{
+    auto [mocked_sftp_utils, mocked_sftp_utils_guard] = mpt::MockSFTPUtils::inject();
+    auto mocked_sftp_client = std::make_unique<mpt::MockSFTPClient>();
+    auto mocked_sftp_client_p = mocked_sftp_client.get();
+
+    EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
+        .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"foo/*.txt"}))
+        .WillOnce(Return(std::vector<fs::path>{"foo/only.txt"}));
+    EXPECT_CALL(*mocked_sftp_client_p, to_cout(fs::path{"foo/only.txt"}, _));
+    EXPECT_CALL(mock_daemon, ssh_info)
+        .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
+            mp::SSHInfoReply reply;
+            reply.mutable_ssh_info()->insert({"test-vm", mp::SSHInfo{}});
+            server->Write(reply);
+            return grpc::Status{};
+        });
+
+    EXPECT_EQ(send_command({"transfer", "test-vm1:foo/*.txt", "-"}), mp::ReturnCode::Ok);
+}
+
+TEST_F(Client, transferCmdStdoutRejectsMultipleWildcardMatches)
+{
+    auto [mocked_sftp_utils, mocked_sftp_utils_guard] = mpt::MockSFTPUtils::inject();
+    auto mocked_sftp_client = std::make_unique<mpt::MockSFTPClient>();
+    auto mocked_sftp_client_p = mocked_sftp_client.get();
+
+    EXPECT_CALL(*mocked_sftp_utils, make_SFTPClient)
+        .WillOnce(Return(std::move(mocked_sftp_client)));
+    EXPECT_CALL(*mocked_sftp_client_p, expand_remote_path(fs::path{"foo/*.txt"}))
+        .WillOnce(Return(std::vector<fs::path>{"foo/first.txt", "foo/second.txt"}));
+    EXPECT_CALL(*mocked_sftp_client_p, to_cout).Times(0);
+    EXPECT_CALL(mock_daemon, ssh_info)
+        .WillOnce([](auto, grpc::ServerReaderWriter<mp::SSHInfoReply, mp::SSHInfoRequest>* server) {
+            mp::SSHInfoReply reply;
+            reply.mutable_ssh_info()->insert({"test-vm", mp::SSHInfo{}});
+            server->Write(reply);
+            return grpc::Status{};
+        });
+
+    EXPECT_EQ(send_command({"transfer", "test-vm1:foo/*.txt", "-"}), mp::ReturnCode::CommandFail);
 }
 
 TEST_F(Client, transferCmdStdoutBadSourceFails)
@@ -1346,6 +1475,99 @@ TEST_F(Client, launchCmdWithUnavailableZoneFails)
     EXPECT_THAT(send_command({"launch", "--zone", "zone1"}), Eq(mp::ReturnCode::CommandFail));
 }
 
+struct LaunchServerTimeout
+    : Client,
+      WithParamInterface<std::pair<mp::ReadinessError::ErrorCode, mp::LaunchWording::MountRoutes>>
+{
+    void SetUp() override
+    {
+        Client::SetUp();
+
+        EXPECT_CALL(mock_file_ops, exists(An<const QFileInfo&>())).WillRepeatedly(Return(true));
+        EXPECT_CALL(mock_file_ops, isDir(An<const QFileInfo&>())).WillRepeatedly(Return(true));
+        EXPECT_CALL(mock_file_ops, isReadable(An<const QFileInfo&>())).WillRepeatedly(Return(true));
+    }
+
+    void expect_launch_to_return_readiness_timeout(mp::ReadinessError::ErrorCode readiness_error)
+    {
+        mp::LaunchError launch_error;
+        launch_error.set_readiness_error(readiness_error);
+        grpc::Status status = {grpc::StatusCode::DEADLINE_EXCEEDED,
+                               "readiness timed out",
+                               launch_error.SerializeAsString()};
+        EXPECT_CALL(mock_daemon, launch(_, _)).WillOnce(Return(status));
+        EXPECT_CALL(mock_daemon, mount).Times(0);
+    }
+
+    std::vector<std::string> make_launch_command(const mp::LaunchWording::MountRoutes& mount_routes)
+    {
+        std::vector<std::string> result = {"launch", "--name", instance_name};
+        for (const auto& route : mount_routes)
+        {
+            result.push_back("--mount");
+            result.push_back(fmt::format("{}:{}", route.source, route.target));
+        }
+
+        return result;
+    }
+
+    mpt::MockFileOps::GuardedMock mock_file_ops_injected = mpt::MockFileOps::inject();
+    mpt::MockFileOps& mock_file_ops = *mock_file_ops_injected.first;
+
+    const char* instance_name = "my-vm";
+};
+
+static const mp::LaunchWording::MountRoutes empty_mount_routes = {};
+
+static const mp::LaunchWording::MountRoutes mount_routes = {
+    {"/mount/source", "/mount/target"},
+    {"/other/source", "/other/target"},
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    Client,
+    LaunchServerTimeout,
+    Values(std::make_pair(mp::ReadinessError::SSH_TIMEOUT, empty_mount_routes),
+           std::make_pair(mp::ReadinessError::CLOUD_INIT_TIMEOUT, empty_mount_routes),
+           std::make_pair(mp::ReadinessError::SSH_TIMEOUT, mount_routes),
+           std::make_pair(mp::ReadinessError::CLOUD_INIT_TIMEOUT, mount_routes)));
+
+TEST_P(LaunchServerTimeout, launchServerTimeoutPrintsGuidanceAndReturnsTimeoutFailure)
+{
+    const auto& [readiness_error, mount_routes] = GetParam();
+    expect_launch_to_return_readiness_timeout(readiness_error);
+
+    std::stringstream cerr_stream;
+    EXPECT_THAT(send_command(make_launch_command(mount_routes), trash_stream, cerr_stream),
+                Eq(mp::ReturnCode::TimeoutFailure));
+
+    EXPECT_THAT(
+        cerr_stream.str(),
+        HasSubstr(mp::LaunchWording::server_timeout(readiness_error, instance_name, mount_routes)));
+}
+
+TEST_F(Client, launchCmdWithInvalidNameExplainsRules)
+{
+    const auto request_matcher = Property(&mp::LaunchRequest::instance_name, StrEq("1nvalid-name"));
+    mp::LaunchError launch_error;
+    launch_error.add_error_codes(mp::LaunchError::INVALID_HOSTNAME);
+    const auto failure = grpc::Status{grpc::StatusCode::INVALID_ARGUMENT,
+                                      "msg",
+                                      launch_error.SerializeAsString()};
+    EXPECT_CALL(mock_daemon, launch)
+        .WillOnce(
+            WithArg<1>(check_request_and_return<mp::LaunchReply, mp::LaunchRequest>(request_matcher,
+                                                                                    failure)));
+
+    std::ostringstream cerr_stream;
+    EXPECT_THAT(send_command({"launch", "--name", "1nvalid-name"}, trash_stream, cerr_stream),
+                Eq(mp::ReturnCode::CommandFail));
+    EXPECT_THAT(cerr_stream.str(),
+                AllOf(HasSubstr("Invalid instance name supplied: 1nvalid-name"),
+                      HasSubstr("only alphanumeric characters and hyphens"),
+                      HasSubstr("instance-name-format")));
+}
+
 TEST_F(Client, launchCmdWithTimer)
 {
     EXPECT_CALL(mock_daemon, launch(_, _));
@@ -1374,10 +1596,8 @@ TEST_P(BadCloudInitFile, launchCmdCloudinitOptionFailsWithMissingFile)
 
     EXPECT_THAT(send_command({"launch", "--cloud-init", missing_file}, trash_stream, cerr_stream),
                 Eq(mp::ReturnCode::CommandLineError));
-    EXPECT_NE(std::string::npos, cerr_stream.str().find("Could not load"))
-        << "cerr has: " << cerr_stream.str();
-    EXPECT_NE(std::string::npos, cerr_stream.str().find(missing_file))
-        << "cerr has: " << cerr_stream.str();
+    EXPECT_TRUE(cerr_stream.str().contains("Could not load")) << "cerr has: " << cerr_stream.str();
+    EXPECT_TRUE(cerr_stream.str().contains(missing_file)) << "cerr has: " << cerr_stream.str();
 }
 
 INSTANTIATE_TEST_SUITE_P(Client,
@@ -2374,6 +2594,16 @@ TEST_F(Client, recoverCmdFailsWithNamesAndAll)
 {
     EXPECT_THAT(send_command({"recover", "--all", "foo", "bar"}),
                 Eq(mp::ReturnCode::CommandLineError));
+}
+
+TEST_F(Client, recoverCmdPrintsDeprecationWarning)
+{
+    EXPECT_CALL(mock_daemon, recover(_, _));
+
+    std::stringstream cerr_stream;
+    EXPECT_THAT(send_command({"recover", "foo"}, trash_stream, cerr_stream),
+                Eq(mp::ReturnCode::Ok));
+    EXPECT_THAT(cerr_stream.str(), HasSubstr("`multipass recover` is deprecated"));
 }
 
 // start cli tests
@@ -4081,6 +4311,189 @@ TEST_F(Client, snapshotCmdInvalidOptionFails)
     EXPECT_EQ(send_command({"snapshot", "--snap"}), mp::ReturnCode::CommandLineError);
 }
 
+TEST_F(Client, snapshotCmdRestartOptionAlternativesOk)
+{
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).Times(2).WillRepeatedly([](auto, auto* server) {
+        mp::SnapshotRequest request;
+        EXPECT_TRUE(server->Read(&request));
+        EXPECT_TRUE(request.restart());
+        return grpc::Status{};
+    });
+    EXPECT_EQ(send_command({"snapshot", "--restart", "foo"}), mp::ReturnCode::Ok);
+    EXPECT_EQ(send_command({"snapshot", "-r", "foo"}), mp::ReturnCode::Ok);
+}
+
+TEST_F(Client, snapshotCmdNoRestartOptionDefaultsToFalse)
+{
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).WillOnce([](auto, auto* server) {
+        mp::SnapshotRequest request;
+        EXPECT_TRUE(server->Read(&request));
+        EXPECT_FALSE(request.restart());
+        return grpc::Status{};
+    });
+    EXPECT_EQ(send_command({"snapshot", "foo"}), mp::ReturnCode::Ok);
+}
+
+struct SnapshotCommandClient : public Client
+{
+    SnapshotCommandClient()
+    {
+        EXPECT_CALL(mock_terminal, cout).WillRepeatedly(ReturnRef(cout));
+        EXPECT_CALL(mock_terminal, cerr).WillRepeatedly(ReturnRef(cerr));
+        EXPECT_CALL(mock_terminal, cin).WillRepeatedly(ReturnRef(cin));
+    }
+
+    std::ostringstream cerr, cout;
+    std::istringstream cin;
+    mpt::MockTerminal mock_terminal;
+};
+
+TEST_F(SnapshotCommandClient, snapshotCmdPromptConfirmedRestartsInstance)
+{
+    // "Y" branch: user confirms the prompt, so the client re-sends the request with restart set,
+    // and the daemon proceeds to report a successful snapshot.
+    cin.str("invalid input\nyes\n");
+
+    EXPECT_CALL(mock_terminal, cin_is_live()).WillOnce(Return(true));
+    EXPECT_CALL(mock_terminal, cout_is_live()).WillOnce(Return(true));
+
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).WillOnce([](auto, auto* server) {
+        mp::SnapshotRequest request;
+        server->Read(&request);
+
+        EXPECT_FALSE(request.restart());
+
+        mp::SnapshotReply prompt_reply;
+        prompt_reply.set_needs_prompt(true);
+        server->Write(prompt_reply);
+
+        mp::SnapshotRequest confirmation;
+        EXPECT_TRUE(server->Read(&confirmation));
+        EXPECT_TRUE(confirmation.restart());
+
+        mp::SnapshotReply final_reply;
+        final_reply.set_snapshot("snapshot1");
+        server->Write(final_reply);
+        return grpc::Status{};
+    });
+
+    EXPECT_EQ(setup_client_and_run({"snapshot", "foo"}, mock_terminal), mp::ReturnCode::Ok);
+    EXPECT_NE(cout.str().find("is running. Would you like to stop it"), std::string::npos);
+    EXPECT_NE(cout.str().find("Please answer [y/N]"), std::string::npos);
+    EXPECT_NE(cout.str().find("Snapshot 'snapshot1' of 'foo' created."), std::string::npos);
+}
+
+TEST_F(SnapshotCommandClient, snapshotCmdPromptForSuspendedInstanceShowsSuspendedPrompt)
+{
+    // Same "Y" branch, but when the reply indicates the instance is suspended, the client must
+    // show the suspended-specific prompt text instead of the running one.
+    cin.str("yes\n");
+
+    EXPECT_CALL(mock_terminal, cin_is_live()).WillOnce(Return(true));
+    EXPECT_CALL(mock_terminal, cout_is_live()).WillOnce(Return(true));
+
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).WillOnce([](auto, auto* server) {
+        mp::SnapshotRequest request;
+        server->Read(&request);
+
+        EXPECT_FALSE(request.restart());
+
+        mp::SnapshotReply prompt_reply;
+        prompt_reply.set_needs_prompt(true);
+        prompt_reply.set_is_suspended(true);
+        server->Write(prompt_reply);
+
+        mp::SnapshotRequest confirmation;
+        EXPECT_TRUE(server->Read(&confirmation));
+        EXPECT_TRUE(confirmation.restart());
+
+        mp::SnapshotReply final_reply;
+        final_reply.set_snapshot("snapshot1");
+        server->Write(final_reply);
+        return grpc::Status{};
+    });
+
+    EXPECT_EQ(setup_client_and_run({"snapshot", "foo"}, mock_terminal), mp::ReturnCode::Ok);
+    EXPECT_NE(cout.str().find("is suspended. Would you like to resume and stop it"),
+              std::string::npos);
+    EXPECT_EQ(cout.str().find("is running. Would you like to stop it"), std::string::npos);
+}
+
+TEST_F(SnapshotCommandClient, snapshotCmdPrintsWarningWhenRestartFailsAfterSnapshot)
+{
+    // If the snapshot succeeds but the daemon could not restart the instance afterwards, the
+    // reply's "warnings" field is printed as a warning, the overall command still succeeding.
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).WillOnce([](auto, auto* server) {
+        mp::SnapshotRequest request;
+        server->Read(&request);
+
+        mp::SnapshotReply final_reply;
+        final_reply.set_snapshot("snapshot1");
+        final_reply.set_warnings(
+            "Could not restart 'foo'. Run 'multipass start foo' to restart manually.");
+        server->Write(final_reply);
+        return grpc::Status{};
+    });
+
+    EXPECT_EQ(setup_client_and_run({"snapshot", "--restart", "foo"}, mock_terminal),
+              mp::ReturnCode::Ok);
+    EXPECT_NE(cout.str().find("Snapshot 'snapshot1' of 'foo' created."), std::string::npos);
+    EXPECT_NE(cerr.str().find("Warning: Could not restart 'foo'."), std::string::npos);
+}
+
+TEST_F(SnapshotCommandClient, snapshotCmdPromptDeclinedFailsPrecondition)
+{
+    // "N" branch: user declines the prompt, so the client re-sends the request without restart,
+    // and the daemon fails as it can only snapshot stopped instances.
+    cin.str("invalid input\nno\n");
+
+    EXPECT_CALL(mock_terminal, cin_is_live()).WillOnce(Return(true));
+    EXPECT_CALL(mock_terminal, cout_is_live()).WillOnce(Return(true));
+
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).WillOnce([](auto, auto* server) {
+        mp::SnapshotRequest request;
+        server->Read(&request);
+
+        mp::SnapshotReply prompt_reply;
+        prompt_reply.set_needs_prompt(true);
+        server->Write(prompt_reply);
+
+        mp::SnapshotRequest confirmation;
+        EXPECT_TRUE(server->Read(&confirmation));
+        EXPECT_FALSE(confirmation.restart());
+
+        return grpc::Status{grpc::StatusCode::FAILED_PRECONDITION,
+                            "Multipass can only take snapshots of stopped instances."};
+    });
+
+    EXPECT_EQ(setup_client_and_run({"snapshot", "foo"}, mock_terminal),
+              mp::ReturnCode::CommandFail);
+    EXPECT_NE(cout.str().find("Please answer [y/N]"), std::string::npos);
+    EXPECT_NE(cerr.str().find("Multipass can only take snapshots of stopped instances."),
+              std::string::npos);
+}
+
+TEST_F(SnapshotCommandClient, snapshotCmdNotLiveTermFailsWithHelpfulMessage)
+{
+    EXPECT_CALL(mock_terminal, cin_is_live()).WillOnce(Return(false));
+
+    EXPECT_CALL(mock_daemon, snapshot(_, _)).WillOnce([](auto, auto* server) {
+        mp::SnapshotRequest req;
+        EXPECT_TRUE(server->Read(&req));
+        mp::SnapshotReply reply;
+        reply.set_needs_prompt(true);
+        server->Write(reply);
+
+        EXPECT_FALSE(server->Read(&req));
+        return grpc::Status{grpc::StatusCode::CANCELLED, "dummy_msg"};
+    });
+
+    EXPECT_EQ(setup_client_and_run({"snapshot", "foo"}, mock_terminal),
+              mp::ReturnCode::CommandFail);
+    EXPECT_NE(cerr.str().find("Unable to query client for confirmation"), std::string::npos);
+    EXPECT_NE(cerr.str().find("--restart"), std::string::npos);
+}
+
 // restore cli tests
 TEST_F(Client, restoreCmdHelpOk)
 {
@@ -4174,7 +4587,7 @@ TEST_F(RestoreCommandClient, restoreCmdNotDestructiveNotLiveTermFails)
 
     EXPECT_EQ(setup_client_and_run({"restore", "foo.snapshot1"}, mock_terminal),
               mp::ReturnCode::CommandFail);
-    EXPECT_NE(cerr.str().find("Unable to query client for confirmation"), std::string::npos);
+    EXPECT_TRUE(cerr.str().contains("Unable to query client for confirmation"));
 }
 
 // authenticate cli tests
@@ -4344,15 +4757,20 @@ struct TimeoutSuite : Client, WithParamInterface<std::string>
 
 TEST_P(TimeoutSuite, commandExitsOnTimeout)
 {
-
     EXPECT_CALL(mock_daemon, launch).Times(AtMost(1));
     EXPECT_CALL(mock_daemon, start).Times(AtMost(1));
     EXPECT_CALL(mock_daemon, restart).Times(AtMost(1));
     EXPECT_CALL(mock_daemon, ssh_info).Times(AtMost(1));
     EXPECT_CALL(mock_daemon, wait_ready).Times(AtMost(1));
-    EXPECT_CALL(*mock_utils, exit(mp::timeout_exit_code));
+    EXPECT_CALL(*mock_utils, exit(mp::ReturnCode::TimeoutFailure));
 
-    send_command({GetParam(), "--timeout", "1"});
+    std::stringstream cerr_stream;
+    send_command({GetParam(), "--timeout", "1"}, trash_stream, cerr_stream);
+
+    if (GetParam() == "launch")
+    {
+        EXPECT_THAT(cerr_stream.str(), HasSubstr(mp::LaunchWording::client_timeout({}, {})));
+    }
 }
 
 TEST_P(TimeoutSuite, commandCompletesWithoutTimeout)
@@ -4432,7 +4850,9 @@ TEST_F(ClientAlias, aliasCreatesAlias)
 {
     EXPECT_CALL(mock_daemon, info(_, _)).Times(AtMost(1)).WillRepeatedly(make_info_function());
 
-    populate_db_file(AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}}});
 
     EXPECT_EQ(
         send_command(
@@ -4443,8 +4863,8 @@ TEST_F(ClientAlias, aliasCreatesAlias)
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_THAT(cout_stream.str(),
-                csv_header + "an_alias,an_instance,a_command,map,default*\n"
-                             "another_alias,primary,another_command,default,default*\n");
+                csv_header + "an_alias,an_instance,a_command,map,default*,active\n"
+                             "another_alias,primary,another_command,default,default*,active\n");
 }
 
 struct ClientAliasNameSuite
@@ -4469,7 +4889,7 @@ TEST_P(ClientAliasNameSuite, createsCorrectDefaultAliasName)
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_THAT(cout_stream.str(),
-                fmt::format(fmt::runtime(csv_header + "{},primary,{}{},default,default*\n"),
+                fmt::format(fmt::runtime(csv_header + "{},primary,{}{},default,default*,active\n"),
                             command,
                             path,
                             command));
@@ -4524,18 +4944,21 @@ TEST_F(ClientAlias, aliasDoesNotOverwriteAlias)
 {
     EXPECT_CALL(mock_daemon, info(_, _)).Times(AtMost(1)).WillRepeatedly(make_info_function());
 
-    populate_db_file(AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}}});
 
     std::stringstream cerr_stream;
     EXPECT_EQ(
         send_command({"alias", "primary:another_command", "an_alias"}, trash_stream, cerr_stream),
         mp::ReturnCode::CommandLineError);
-    EXPECT_EQ(cerr_stream.str(), "Alias 'an_alias' already exists in current context\n");
+    EXPECT_EQ(cerr_stream.str(), "Alias 'an_alias' already exists\n");
 
     std::stringstream cout_stream;
     send_command({"aliases", "--format=csv"}, cout_stream);
 
-    EXPECT_THAT(cout_stream.str(), csv_header + "an_alias,an_instance,a_command,map,default*\n");
+    EXPECT_THAT(cout_stream.str(),
+                csv_header + "an_alias,an_instance,a_command,map,default*,active\n");
 }
 
 struct ArgumentCheckTestsuite
@@ -4617,7 +5040,7 @@ TEST_F(ClientAlias, emptyAliases)
     std::stringstream cout_stream;
     send_command({"aliases"}, cout_stream);
 
-    EXPECT_THAT(cout_stream.str(), "No aliases defined.\n");
+    EXPECT_THAT(cout_stream.str(), no_aliases_msg);
 }
 
 TEST_F(ClientAlias, badAliasesFormat)
@@ -4638,7 +5061,9 @@ TEST_F(ClientAlias, tooManyAliasesArguments)
 
 TEST_F(ClientAlias, executeExistingAlias)
 {
-    populate_db_file(AliasesVector{{"some_alias", {"some_instance", "some_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"some_alias",
+         {.instance = "some_instance", .command = "some_command", .working_directory = "map"}}});
 
     EXPECT_CALL(mock_daemon, info(_, _)).WillOnce(make_info_function());
     EXPECT_CALL(mock_daemon, ssh_info(_, _));
@@ -4648,7 +5073,9 @@ TEST_F(ClientAlias, executeExistingAlias)
 
 TEST_F(ClientAlias, executeNonexistentAlias)
 {
-    populate_db_file(AliasesVector{{"some_alias", {"some_instance", "some_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"some_alias",
+         {.instance = "some_instance", .command = "some_command", .working_directory = "map"}}});
 
     EXPECT_CALL(mock_daemon, ssh_info(_, _)).Times(0);
 
@@ -4660,7 +5087,9 @@ TEST_F(ClientAlias, executeNonexistentAlias)
 
 TEST_F(ClientAlias, executeAliasWithArguments)
 {
-    populate_db_file(AliasesVector{{"some_alias", {"some_instance", "some_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"some_alias",
+         {.instance = "some_instance", .command = "some_command", .working_directory = "map"}}});
 
     EXPECT_CALL(mock_daemon, info(_, _)).WillOnce(make_info_function());
     EXPECT_CALL(mock_daemon, ssh_info(_, _));
@@ -4670,7 +5099,9 @@ TEST_F(ClientAlias, executeAliasWithArguments)
 
 TEST_F(ClientAlias, failsExecutingAliasWithoutSeparator)
 {
-    populate_db_file(AliasesVector{{"some_alias", {"some_instance", "some_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"some_alias",
+         {.instance = "some_instance", .command = "some_command", .working_directory = "map"}}});
 
     EXPECT_CALL(mock_daemon, ssh_info(_, _)).Times(0);
 
@@ -4686,7 +5117,9 @@ TEST_F(ClientAlias, aliasRefusesCreationNonexistentInstance)
 {
     EXPECT_CALL(mock_daemon, info(_, _)).Times(AtMost(1)).WillRepeatedly(make_info_function());
 
-    populate_db_file(AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}}});
 
     std::stringstream cout_stream, cerr_stream;
     send_command({"alias", "foo:another_command", "another_alias"}, cout_stream, cerr_stream);
@@ -4696,7 +5129,8 @@ TEST_F(ClientAlias, aliasRefusesCreationNonexistentInstance)
 
     send_command({"aliases", "--format=csv"}, cout_stream);
 
-    EXPECT_THAT(cout_stream.str(), csv_header + "an_alias,an_instance,a_command,map,default*\n");
+    EXPECT_THAT(cout_stream.str(),
+                csv_header + "an_alias,an_instance,a_command,map,default*,active\n");
 }
 
 TEST_F(ClientAlias, aliasRefusesCreationRpcError)
@@ -4704,7 +5138,9 @@ TEST_F(ClientAlias, aliasRefusesCreationRpcError)
     EXPECT_CALL(mock_daemon, info(_, _))
         .WillOnce(Return(grpc::Status{grpc::StatusCode::NOT_FOUND, "msg"}));
 
-    populate_db_file(AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}}});
 
     std::stringstream cout_stream, cerr_stream;
     send_command({"alias", "foo:another_command", "another_alias"}, cout_stream, cerr_stream);
@@ -4714,7 +5150,8 @@ TEST_F(ClientAlias, aliasRefusesCreationRpcError)
 
     send_command({"aliases", "--format=csv"}, cout_stream);
 
-    EXPECT_THAT(cout_stream.str(), csv_header + "an_alias,an_instance,a_command,map,default*\n");
+    EXPECT_THAT(cout_stream.str(),
+                csv_header + "an_alias,an_instance,a_command,map,default*,active\n");
 }
 
 // zones cli tests
@@ -5056,47 +5493,204 @@ TEST_F(ClientAlias, aliasRefusesCreateDuplicateAlias)
 {
     EXPECT_CALL(mock_daemon, info(_, _)).Times(AtMost(1)).WillRepeatedly(make_info_function());
 
-    populate_db_file(AliasesVector{{"an_alias", {"primary", "a_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias", {.instance = "primary", .command = "a_command", .working_directory = "map"}}});
 
     std::stringstream cout_stream, cerr_stream;
     send_command({"alias", "primary:another_command", "an_alias"}, cout_stream, cerr_stream);
 
     EXPECT_EQ(cout_stream.str(), "");
-    EXPECT_EQ(cerr_stream.str(), "Alias 'an_alias' already exists in current context\n");
+    EXPECT_EQ(cerr_stream.str(), "Alias 'an_alias' already exists\n");
 
     send_command({"aliases", "--format=csv"}, cout_stream);
 
-    EXPECT_THAT(cout_stream.str(), csv_header + "an_alias,primary,a_command,map,default*\n");
+    EXPECT_THAT(cout_stream.str(), csv_header + "an_alias,primary,a_command,map,default*,active\n");
 }
 
-TEST_F(ClientAlias, aliasCreatesAliasThatExistsInAnotherContext)
+TEST_F(ClientAlias, aliasCreatesInDefaultDespiteInactiveContext)
 {
     EXPECT_CALL(mock_daemon, info(_, _)).Times(AtMost(1)).WillRepeatedly(make_info_function());
 
-    populate_db_file(AliasesVector{{"an_alias", {"primary", "a_command", "map"}}});
-
-    EXPECT_EQ(send_command({"prefer", "new_context"}), mp::ReturnCode::Ok);
+    const std::string alias_name{"an_alias"}, instance{"primary"}, old_command{"a_command"},
+        new_command{"another_command"}, context{inactive_context};
+    populate_db_file(AliasesVector{{alias_name, {instance, old_command, "map"}}}, context);
+    EXPECT_CALL(*mock_platform, create_alias_script("default." + alias_name, _)).Times(1);
+    EXPECT_CALL(*mock_platform, create_alias_script(alias_name, _)).Times(1);
 
     std::stringstream cout_stream, cerr_stream;
     EXPECT_EQ(
-        send_command({"alias", "primary:another_command", "an_alias"}, cout_stream, cerr_stream),
+        send_command({"alias", instance + ":" + new_command, alias_name}, cout_stream, cerr_stream),
         mp::ReturnCode::Ok);
 
     EXPECT_EQ(cout_stream.str(), "");
-    EXPECT_EQ(cerr_stream.str(), "");
+    EXPECT_THAT(cerr_stream.str(),
+                HasSubstr(fmt::format("aliases in the '{}' context are inactive", context)));
 
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_THAT(cout_stream.str(),
-                csv_header + "an_alias,primary,a_command,map,default\nan_alias,primary,another_"
-                             "command,map,new_context*\n");
+                csv_header +
+                    fmt::format("{0},{1},{2},map,default*,active\n{0},{1},{3},map,{4},inactive\n",
+                                alias_name,
+                                instance,
+                                new_command,
+                                old_command,
+                                context));
+}
+
+TEST_F(ClientAlias, failedLegacyMigrationFailsCommands)
+{
+    populate_db_file(AliasesVector{{inactive_alias, {"primary", "whoami", "map"}}},
+                     inactive_context);
+    const auto filename = QString::fromStdString(db_filename());
+    const auto original_file = mpt::load(filename).toStdString();
+    auto [mock_file_ops, guard] = mpt::MockFileOps::inject();
+    EXPECT_CALL(*mock_file_ops, try_read_file(_)).WillOnce(Return(original_file));
+    EXPECT_CALL(*mock_file_ops, write_transactionally(_, _))
+        .WillOnce(Throw(std::runtime_error("read-only filesystem")));
+
+    MP_EXPECT_THROW_THAT(send_command({"help", "prefer"}),
+                         std::runtime_error,
+                         mpt::match_what(StrEq("read-only filesystem")));
+    EXPECT_EQ(mpt::load(filename).toStdString(), original_file);
+}
+
+TEST_F(ClientAlias, aliasesReportsNoAliasesWithEmptyInactiveContext)
+{
+    populate_db_file(AliasesVector{}, inactive_context);
+
+    std::stringstream cout_stream;
+    EXPECT_EQ(send_command({"aliases"}, cout_stream, trash_stream), mp::ReturnCode::Ok);
+    EXPECT_EQ(cout_stream.str(), no_aliases_msg);
+}
+
+TEST_F(ClientAlias, inactiveAliasesCannotExecute)
+{
+    const std::string qualified_alias = std::string{inactive_context} + "." + inactive_alias;
+    const std::string dotted_alias{"com.mand"};
+    const mp::AliasDefinition definition{"primary", "whoami", "map"};
+    populate_db_file(AliasesVector{{inactive_alias, definition}, {dotted_alias, definition}},
+                     inactive_context);
+    EXPECT_CALL(mock_daemon, info(_, _)).Times(0);
+    EXPECT_CALL(mock_daemon, ssh_info(_, _)).Times(0);
+
+    for (const auto& arguments :
+         std::vector<std::vector<std::string>>{{inactive_alias},
+                                               {qualified_alias},
+                                               {dotted_alias},
+                                               {std::string{inactive_context} + "." + dotted_alias},
+                                               {qualified_alias, "--", "argument"}})
+    {
+        std::stringstream cout_stream, cerr_stream;
+        EXPECT_EQ(send_command(arguments, cout_stream, cerr_stream),
+                  mp::ReturnCode::CommandLineError);
+        EXPECT_THAT(cout_stream.str(), IsEmpty());
+        EXPECT_THAT(cerr_stream.str(),
+                    HasSubstr("Warning: the alias contexts feature is deprecated"));
+        EXPECT_THAT(cerr_stream.str(),
+                    HasSubstr("belongs to an inactive context and cannot be run"));
+        EXPECT_THAT(cerr_stream.str(), HasSubstr("multipass aliases"));
+        EXPECT_THAT(cerr_stream.str(),
+                    HasSubstr("multipass alias <instance>:<command> <new-name>"));
+    }
+}
+
+TEST_F(ClientAlias, inactiveAliasCanBeRecreatedWithNewName)
+{
+    const std::string old_alias{inactive_alias}, new_alias{"new_alias"}, instance{"primary"},
+        command{"whoami"}, context{inactive_context};
+    populate_db_file(AliasesVector{{old_alias, {instance, command, "map"}}}, context);
+    EXPECT_CALL(mock_daemon, info(_, _)).Times(2).WillRepeatedly(make_info_function());
+    EXPECT_CALL(mock_daemon, ssh_info(_, _));
+    EXPECT_CALL(*mock_platform, create_alias_script("default." + new_alias, _)).Times(1);
+    EXPECT_CALL(*mock_platform, create_alias_script(new_alias, _)).Times(1);
+
+    EXPECT_EQ(send_command({"alias", instance + ":" + command, new_alias}), mp::ReturnCode::Ok);
+    EXPECT_EQ(send_command({new_alias}), mp::ReturnCode::Ok);
+
+    EXPECT_EQ(aliases_csv(),
+              csv_header +
+                  fmt::format("{0},{2},{3},map,default*,active\n{1},{2},{3},map,{4},inactive\n",
+                              new_alias,
+                              old_alias,
+                              instance,
+                              command,
+                              context));
+}
+
+struct ClientLaunchAlias : public ClientAlias, public WithParamInterface<bool>
+{
+};
+
+TEST_P(ClientLaunchAlias, createsAliasesInDefaultAndReportsFailures)
+{
+    const auto fail_script = GetParam();
+    const std::string alias_name{"generated"}, instance{"aliased-vm"};
+    mp::LaunchReply reply;
+    reply.set_vm_instance_name(instance);
+    auto alias = reply.add_aliases_to_be_created();
+    alias->set_name(alias_name);
+    alias->set_instance(instance);
+    alias->set_command("whoami");
+    alias->set_working_directory("map");
+
+    EXPECT_CALL(mock_daemon, launch(_, _))
+        .WillOnce(
+            WithArg<1>(check_request_and_return<mp::LaunchReply, mp::LaunchRequest>(_, ok, reply)));
+    EXPECT_CALL(*mock_platform, create_alias_script("default." + alias_name, _)).Times(1);
+    if (fail_script)
+    {
+        EXPECT_CALL(*mock_platform, create_alias_script(alias_name, _))
+            .WillOnce(Throw(std::runtime_error("cannot create script")));
+        EXPECT_CALL(*mock_platform, remove_alias_script("default." + alias_name)).Times(1);
+    }
+    else
+    {
+        EXPECT_CALL(*mock_platform, create_alias_script(alias_name, _)).Times(1);
+    }
+
+    std::stringstream cerr_stream;
+    EXPECT_EQ(send_command({"launch", "--name", instance}, trash_stream, cerr_stream),
+              mp::ReturnCode::Ok);
+    if (fail_script)
+        EXPECT_THAT(cerr_stream.str(),
+                    HasSubstr("Warning: unable to create alias " + alias_name + "."));
+    else
+        EXPECT_THAT(cerr_stream.str(), IsEmpty());
+
+    EXPECT_EQ(aliases_csv(),
+              fail_script
+                  ? csv_header
+                  : csv_header +
+                        fmt::format("{},{},whoami,map,default*,active\n", alias_name, instance));
+}
+
+INSTANTIATE_TEST_SUITE_P(ClientAlias, ClientLaunchAlias, Bool());
+
+TEST_F(ClientAlias, unaliasRemovesInactiveAliasWithDots)
+{
+    const std::string dotted_alias{"com.mand"};
+    const auto qualified_alias = std::string{inactive_context} + "." + dotted_alias;
+    populate_db_file(AliasesVector{{dotted_alias, {"primary", "whoami", "map"}}}, inactive_context);
+    EXPECT_CALL(*mock_platform, remove_alias_script(qualified_alias)).Times(1);
+    EXPECT_CALL(*mock_platform, remove_alias_script(dotted_alias)).Times(1);
+
+    EXPECT_EQ(send_command({"unalias", qualified_alias}), mp::ReturnCode::Ok);
+
+    std::stringstream cout_stream;
+    EXPECT_EQ(send_command({"aliases"}, cout_stream), mp::ReturnCode::Ok);
+    EXPECT_EQ(cout_stream.str(), no_aliases_msg);
 }
 
 TEST_F(ClientAlias, unaliasRemovesExistingAlias)
 {
-    populate_db_file(
-        AliasesVector{{"an_alias", {"an_instance", "a_command", "default"}},
-                      {"another_alias", {"another_instance", "another_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "default"}},
+        {"another_alias",
+         {.instance = "another_instance",
+          .command = "another_command",
+          .working_directory = "map"}}});
 
     EXPECT_EQ(send_command({"unalias", "another_alias"}), mp::ReturnCode::Ok);
 
@@ -5104,7 +5698,7 @@ TEST_F(ClientAlias, unaliasRemovesExistingAlias)
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_THAT(cout_stream.str(),
-                csv_header + "an_alias,an_instance,a_command,default,default*\n");
+                csv_header + "an_alias,an_instance,a_command,default,default*,active\n");
 }
 
 TEST_F(ClientAlias, unaliasSucceedsEvenIfScriptCannotBeRemoved)
@@ -5113,9 +5707,13 @@ TEST_F(ClientAlias, unaliasSucceedsEvenIfScriptCannotBeRemoved)
         .Times(1)
         .WillRepeatedly(Throw(std::runtime_error("bbb")));
 
-    populate_db_file(
-        AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}},
-                      {"another_alias", {"another_instance", "another_command", "default"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}},
+        {"another_alias",
+         {.instance = "another_instance",
+          .command = "another_command",
+          .working_directory = "default"}}});
 
     std::stringstream cerr_stream;
     EXPECT_EQ(send_command({"unalias", "another_alias"}, trash_stream, cerr_stream),
@@ -5126,14 +5724,19 @@ TEST_F(ClientAlias, unaliasSucceedsEvenIfScriptCannotBeRemoved)
     std::stringstream cout_stream;
     send_command({"aliases", "--format=csv"}, cout_stream);
 
-    EXPECT_THAT(cout_stream.str(), csv_header + "an_alias,an_instance,a_command,map,default*\n");
+    EXPECT_THAT(cout_stream.str(),
+                csv_header + "an_alias,an_instance,a_command,map,default*,active\n");
 }
 
 TEST_F(ClientAlias, unaliasDoesNotRemoveNonexistentAlias)
 {
-    populate_db_file(
-        AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}},
-                      {"another_alias", {"another_instance", "another_command", "default"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}},
+        {"another_alias",
+         {.instance = "another_instance",
+          .command = "another_command",
+          .working_directory = "default"}}});
 
     std::stringstream cerr_stream;
     EXPECT_EQ(send_command({"unalias", "nonexistent_alias"}, trash_stream, cerr_stream),
@@ -5144,41 +5747,53 @@ TEST_F(ClientAlias, unaliasDoesNotRemoveNonexistentAlias)
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_EQ(cout_stream.str(),
-              csv_header + "an_alias,an_instance,a_command,map,default*\n"
-                           "another_alias,another_instance,another_command,default,default*\n");
+              csv_header +
+                  "an_alias,an_instance,a_command,map,default*,active\n"
+                  "another_alias,another_instance,another_command,default,default*,active\n");
 }
 
 TEST_F(ClientAlias, unaliasDoesNotRemoveNonexistentAliases)
 {
-    populate_db_file(
-        AliasesVector{{"an_alias", {"an_instance", "a_command", "default"}},
-                      {"another_alias", {"another_instance", "another_command", "map"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "default"}},
+        {"another_alias",
+         {.instance = "another_instance",
+          .command = "another_command",
+          .working_directory = "map"}}});
+
+    const std::string nonexistent_alias{"nonexistent_alias"},
+        another_nonexistent_alias{"another_nonexistent_alias"};
 
     std::stringstream cerr_stream;
-    EXPECT_EQ(send_command({"unalias", "nonexistent_alias", "another_nonexistent_alias"},
+    EXPECT_EQ(send_command({"unalias", nonexistent_alias, another_nonexistent_alias},
                            trash_stream,
                            cerr_stream),
               mp::ReturnCode::CommandLineError);
     // Since the container for bad aliases is unordered, we cannot expect an ordered output.
     EXPECT_THAT(cerr_stream.str(), HasSubstr("Nonexistent aliases: "));
-    EXPECT_THAT(cerr_stream.str(), HasSubstr("nonexistent_alias"));
+    EXPECT_THAT(cerr_stream.str(), HasSubstr(nonexistent_alias));
     EXPECT_THAT(cerr_stream.str(), HasSubstr(", "));
-    EXPECT_THAT(cerr_stream.str(), HasSubstr("another_nonexistent_alias"));
+    EXPECT_THAT(cerr_stream.str(), HasSubstr(another_nonexistent_alias));
     EXPECT_THAT(cerr_stream.str(), HasSubstr(".\n"));
 
     std::stringstream cout_stream;
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_EQ(cout_stream.str(),
-              csv_header + "an_alias,an_instance,a_command,default,default*\n"
-                           "another_alias,another_instance,another_command,map,default*\n");
+              csv_header + "an_alias,an_instance,a_command,default,default*,active\n"
+                           "another_alias,another_instance,another_command,map,default*,active\n");
 }
 
 TEST_F(ClientAlias, unaliasDashDashAllWorks)
 {
-    populate_db_file(
-        AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}},
-                      {"another_alias", {"another_instance", "another_command", "default"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}},
+        {"another_alias",
+         {.instance = "another_instance",
+          .command = "another_command",
+          .working_directory = "default"}}});
 
     std::stringstream cerr_stream;
     EXPECT_EQ(send_command({"unalias", "--all"}, trash_stream, cerr_stream), mp::ReturnCode::Ok);
@@ -5190,11 +5805,30 @@ TEST_F(ClientAlias, unaliasDashDashAllWorks)
     EXPECT_EQ(cout_stream.str(), csv_header);
 }
 
+TEST_F(ClientAlias, unaliasDashDashAllRemovesAliasesFromInactiveContexts)
+{
+    populate_db_file(AliasesVector{{inactive_alias, {"primary", "whoami", "map"}}},
+                     inactive_context);
+    EXPECT_CALL(*mock_platform,
+                remove_alias_script(std::string{inactive_context} + "." + inactive_alias))
+        .Times(1);
+    EXPECT_CALL(*mock_platform, remove_alias_script(inactive_alias)).Times(1);
+
+    std::stringstream cerr_stream;
+    EXPECT_EQ(send_command({"unalias", "--all"}, trash_stream, cerr_stream), mp::ReturnCode::Ok);
+
+    EXPECT_EQ(aliases_csv(), csv_header);
+}
+
 TEST_F(ClientAlias, unaliasDashDashAllClashesWithOtherArguments)
 {
-    populate_db_file(
-        AliasesVector{{"an_alias", {"an_instance", "a_command", "map"}},
-                      {"another_alias", {"another_instance", "another_command", "default"}}});
+    populate_db_file(AliasesVector{
+        {"an_alias",
+         {.instance = "an_instance", .command = "a_command", .working_directory = "map"}},
+        {"another_alias",
+         {.instance = "another_instance",
+          .command = "another_command",
+          .working_directory = "default"}}});
 
     std::stringstream cerr_stream;
     EXPECT_EQ(send_command({"unalias", "arg", "--all"}, trash_stream, cerr_stream),
@@ -5205,8 +5839,9 @@ TEST_F(ClientAlias, unaliasDashDashAllClashesWithOtherArguments)
     send_command({"aliases", "--format=csv"}, cout_stream);
 
     EXPECT_EQ(cout_stream.str(),
-              csv_header + "an_alias,an_instance,a_command,map,default*\n"
-                           "another_alias,another_instance,another_command,default,default*\n");
+              csv_header +
+                  "an_alias,an_instance,a_command,map,default*,active\n"
+                  "another_alias,another_instance,another_command,default,default*,active\n");
 }
 
 TEST_F(ClientAlias, failsIfUnableToCreateDirectory)
@@ -5287,7 +5922,8 @@ TEST_F(ClientAlias, execAliasRewritesMountedDir)
 
     EXPECT_CALL(mock_daemon, info(_, _)).WillOnce(make_info_function(source_dir, target_dir));
 
-    populate_db_file(AliasesVector{{alias_name, {instance_name, cmd, "map"}}});
+    populate_db_file(AliasesVector{
+        {alias_name, {.instance = instance_name, .command = cmd, .working_directory = "map"}}});
 
     REPLACE(ssh_channel_get_exit_state, [](ssh_channel_struct*, unsigned int* val, char**, int*) {
         *val = 0;
@@ -5338,8 +5974,10 @@ TEST_P(NotDirRewriteTestsuite, execAliasDoesNotRewriteMountedDir)
     else
         EXPECT_CALL(mock_daemon, info(_, _)).Times(0);
 
-    populate_db_file(
-        AliasesVector{{alias_name, {instance_name, cmd, map_dir ? "map" : "default"}}});
+    populate_db_file(AliasesVector{{alias_name,
+                                    {.instance = instance_name,
+                                     .command = cmd,
+                                     .working_directory = map_dir ? "map" : "default"}}});
 
     REPLACE(ssh_channel_get_exit_state, [](ssh_channel_struct*, unsigned int* val, char**, int*) {
         *val = 0;
@@ -5388,24 +6026,70 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_F(ClientAliasNameSuite, preferWithNoArgumentFails)
 {
-    EXPECT_EQ(send_command({"prefer"}), mp::ReturnCode::CommandLineError);
+    std::stringstream cerr_stream;
+    EXPECT_EQ(send_command({"prefer"}, trash_stream, cerr_stream),
+              mp::ReturnCode::CommandLineError);
+    EXPECT_THAT(cerr_stream.str(), Not(HasSubstr("is deprecated")));
 }
 
 TEST_F(ClientAliasNameSuite, preferWithManyArgumentsFails)
 {
-    EXPECT_EQ(send_command({"prefer", "arg", "arg"}), mp::ReturnCode::CommandLineError);
+    std::stringstream cerr_stream;
+    EXPECT_EQ(send_command({"prefer", "arg", "arg"}, trash_stream, cerr_stream),
+              mp::ReturnCode::CommandLineError);
+    EXPECT_THAT(cerr_stream.str(), Not(HasSubstr("is deprecated")));
 }
 
-TEST_F(ClientAliasNameSuite, preferWorks)
+TEST_F(ClientAliasNameSuite, preferHelpDoesNotPrintDeprecationWarning)
 {
+    std::stringstream cerr_stream;
+    EXPECT_EQ(send_command({"prefer", "--help"}, trash_stream, cerr_stream), mp::ReturnCode::Ok);
+    EXPECT_THAT(cerr_stream.str(), IsEmpty());
+}
+
+TEST_F(ClientAliasNameSuite, preferPrintsDeprecationWarning)
+{
+    std::stringstream cout_stream, cerr_stream;
+    EXPECT_EQ(send_command({"prefer", "new_context"}, cout_stream, cerr_stream),
+              mp::ReturnCode::CommandLineError);
+    EXPECT_THAT(cout_stream.str(), IsEmpty());
+    EXPECT_THAT(cerr_stream.str(), HasSubstr("`multipass prefer` is deprecated"));
+    EXPECT_THAT(cerr_stream.str(), HasSubstr("Use unique alias names instead."));
+}
+
+TEST_F(ClientAliasNameSuite, preferDoesNotCreateOrActivateContext)
+{
+    const std::string new_context{"new_context"};
+    const std::string active_context_line{"active_context: default\n"};
+
     std::stringstream cout_stream;
     send_command({"aliases", "--format=yaml"}, cout_stream);
-    EXPECT_THAT(cout_stream.str(), HasSubstr("active_context: default\n"));
+    EXPECT_THAT(cout_stream.str(), HasSubstr(active_context_line));
 
-    EXPECT_EQ(send_command({"prefer", "new_context"}), mp::ReturnCode::Ok);
+    std::stringstream cerr_stream;
+    EXPECT_EQ(send_command({"prefer", new_context}, trash_stream, cerr_stream),
+              mp::ReturnCode::CommandLineError);
+    EXPECT_THAT(cerr_stream.str(), HasSubstr("only the default context is active"));
 
     cout_stream.str(std::string());
     send_command({"aliases", "--format=yaml"}, cout_stream);
-    EXPECT_THAT(cout_stream.str(), HasSubstr("active_context: new_context\n"));
+    EXPECT_THAT(cout_stream.str(), HasSubstr(active_context_line));
+    EXPECT_THAT(cout_stream.str(), Not(HasSubstr(new_context)));
+}
+
+TEST_F(ClientAliasNameSuite, preferCannotReactivateExistingContext)
+{
+    const std::string alias_name{inactive_alias}, instance{"primary"}, command{"whoami"},
+        context{inactive_context};
+    populate_db_file(AliasesVector{{alias_name, {instance, command, "map"}}}, context);
+
+    EXPECT_EQ(send_command({"prefer", context}), mp::ReturnCode::CommandLineError);
+    EXPECT_EQ(send_command({"prefer", "default"}), mp::ReturnCode::CommandLineError);
+    EXPECT_EQ(send_command({context + "." + alias_name}), mp::ReturnCode::CommandLineError);
+
+    EXPECT_EQ(
+        aliases_csv(),
+        csv_header +
+            fmt::format("{},{},{},map,{},inactive\n", alias_name, instance, command, context));
 }
 } // namespace

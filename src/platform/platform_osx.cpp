@@ -39,6 +39,7 @@
 #include "shared/sshfs_server_process_spec.h"
 #include <daemon/default_vm_image_vault.h>
 #include <default_update_prompt.h>
+#include <network/stub_dns_provider.h>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -154,19 +155,19 @@ std::optional<mp::NetworkInterfaceInfo> get_net_info(const QString& nsetup_entry
 
         // bridges first, so we match on things like "thunderbolt bridge" here
         if (name.contains(br_nomenclature) || desc.contains(br_nomenclature, Qt::CaseInsensitive))
-            return mp::NetworkInterfaceInfo{id,
-                                            br_nomenclature,
-                                            describe_bridge(name, ifconfig_output)};
+            return mp::NetworkInterfaceInfo{.id = id,
+                                            .type = br_nomenclature,
+                                            .description = describe_bridge(name, ifconfig_output)};
 
         // simple cases next
         auto description = desc.toStdString();
         for (const auto& type : {"thunderbolt", "ethernet", "usb"})
             if (desc.contains(type, Qt::CaseInsensitive))
-                return mp::NetworkInterfaceInfo{id, type, description};
+                return mp::NetworkInterfaceInfo{.id = id, .type = type, .description = description};
 
         // finally wifi, which we report without a dash in the middle
         if (desc.contains("wi-fi", Qt::CaseInsensitive))
-            return mp::NetworkInterfaceInfo{id, "wifi", description};
+            return mp::NetworkInterfaceInfo{.id = id, .type = "wifi", .description = description};
 
         mpl::warn(category, "Unsupported device \"{}\" ({})", id, description);
     }
@@ -266,6 +267,12 @@ QString mp::platform::Platform::default_privileged_mounts() const
 std::string mp::platform::Platform::bridge_nomenclature() const
 {
     return br_nomenclature;
+}
+
+mp::DnsProvider::UPtr mp::platform::Platform::make_dns_provider() const
+{
+    // TODO: a LocalDnsProvider, routing the domain through /etc/resolver/<domain>
+    return std::make_unique<StubDnsProvider>();
 }
 
 bool mp::platform::Platform::subnet_used_locally(mp::Subnet subnet) const

@@ -107,9 +107,9 @@ TEST_F(TestSettings, keysReturnsKeysFromMultipleHandlers)
     auto all_keys = std::reduce(std::begin(some_keychains),
                                 std::end(some_keychains),
                                 std::set<QString>{},
-                                [](auto&& a, auto&& b) {
-                                    a.merge(std::forward<decltype(b)>(b));
-                                    return std::forward<decltype(a)>(a);
+                                []<typename A, typename B>(A&& a, B&& b) {
+                                    a.merge(std::forward<B>(b));
+                                    return std::forward<A>(a);
                                 });
     EXPECT_THAT(MP_SETTINGS.keys(), UnorderedElementsAreArray(all_keys));
 }
@@ -327,7 +327,7 @@ TEST_P(TestSettingsSetMultipleHandlers, setDelegatesOnMultipleHandlers)
         auto mock_handler = std::make_unique<MockSettingsHandler>();
         auto& expectation = EXPECT_CALL(*mock_handler, set(Eq(key), Eq(val), _));
 
-        if (std::find(hit_indices.begin(), hit_indices.end(), i) == hit_indices.end())
+        if (!std::ranges::contains(hit_indices, i))
             expectation.WillOnce(Throw(mp::UnrecognizedSettingException{key}));
 
         MP_SETTINGS.register_handler(std::move(mock_handler));

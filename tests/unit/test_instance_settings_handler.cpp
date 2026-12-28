@@ -86,8 +86,16 @@ struct TestInstanceSettingsHandler : public Test
     std::function<std::vector<mp::NetworkInterfaceInfo>()> make_fake_host_networks()
     {
         std::vector<mp::NetworkInterfaceInfo> ret;
-        ret.push_back(mp::NetworkInterfaceInfo{"eth8", "ethernet", "Ethernet device", {}, true});
-        ret.push_back(mp::NetworkInterfaceInfo{"virbr0", "bridge", "Network bridge", {}, false});
+        ret.push_back(mp::NetworkInterfaceInfo{.id = "eth8",
+                                               .type = "ethernet",
+                                               .description = "Ethernet device",
+                                               .links = {},
+                                               .needs_authorization = true});
+        ret.push_back(mp::NetworkInterfaceInfo{.id = "virbr0",
+                                               .type = "bridge",
+                                               .description = "Network bridge",
+                                               .links = {},
+                                               .needs_authorization = false});
 
         return [ret] { return ret; };
     }
@@ -117,7 +125,9 @@ struct TestInstanceSettingsHandler : public Test
         return [this](const std::string& n) {
             if (!make_fake_is_bridged()(n))
                 specs[n].extra_interfaces.push_back(
-                    mp::NetworkInterface{"eth8", mpu::generate_mac_address(), true});
+                    mp::NetworkInterface{.id = "eth8",
+                                         .mac_address = mpu::generate_mac_address(),
+                                         .auto_mode = true});
         };
     }
 
@@ -126,6 +136,11 @@ struct TestInstanceSettingsHandler : public Test
     {
         auto ret = std::make_shared<MockCharacter<mpt::MockVirtualMachine>>();
         EXPECT_CALL(*ret, get_name).WillRepeatedly(ReturnRefOfCopy(name));
+        ON_CALL(*ret, get_num_cores).WillByDefault([this, name] { return specs[name].num_cores; });
+        ON_CALL(*ret, get_mem_size).WillByDefault([this, name] { return specs[name].mem_size; });
+        ON_CALL(*ret, get_disk_space).WillByDefault([this, name] {
+            return specs[name].disk_space;
+        });
 
         auto& vm_collection = deleted ? deleted_vms : vms;
         vm_collection.emplace(name, ret);
@@ -217,22 +232,24 @@ TEST_F(TestInstanceSettingsHandler, keysDoesNotPersistInstances)
 TEST_F(TestInstanceSettingsHandler, getFetchesInstanceCPUs)
 {
     constexpr auto target_instance_name = "foo";
-    specs.insert({{target_instance_name, {}}, {"bar", {}}, {"baz", {}}});
-    specs[target_instance_name].num_cores = 78;
+    constexpr auto num_cores = 78;
+    mock_vm("bar");
+    EXPECT_CALL(mock_vm(target_instance_name), get_num_cores).WillOnce(Return(num_cores));
 
     auto got = make_handler().get(make_key(target_instance_name, "cpus"));
-    EXPECT_EQ(got, QString::number(specs[target_instance_name].num_cores));
+    EXPECT_EQ(got, QString::number(num_cores));
 }
 
 TEST_F(TestInstanceSettingsHandler, getFetchesInstanceMemory)
 {
     constexpr auto target_instance_name = "elsa";
-    specs.insert({{"hugo", {}}, {target_instance_name, {}}, {"flint", {}}});
-    specs[target_instance_name].mem_size = mp::MemorySize{"789MiB"};
+    const auto mem_size = mp::MemorySize{"789MiB"};
+    mock_vm("hugo");
+    EXPECT_CALL(mock_vm(target_instance_name), get_mem_size).WillOnce(Return(mem_size));
 
     auto got = make_handler().get(make_key(target_instance_name, "memory"));
     got.remove(".0"); // TODO drop decimal removal once MemorySize accepts it as input
-    EXPECT_EQ(mp::MemorySize{got.toStdString()}, specs[target_instance_name].mem_size); /* note that
+    EXPECT_EQ(mp::MemorySize{got.toStdString()}, mem_size); /* note that
     this doesn't work for all values, because the value is returned in human readable format, which
     approximates (unless and until --raw is used/implemented) */
 }
@@ -240,12 +257,22 @@ TEST_F(TestInstanceSettingsHandler, getFetchesInstanceMemory)
 TEST_F(TestInstanceSettingsHandler, getFetchesInstanceDisk)
 {
     constexpr auto target_instance_name = "blue";
-    specs.insert({{"rhapsody", {}}, {"in", {}}, {target_instance_name, {}}});
-    specs[target_instance_name].disk_space = mp::MemorySize{"123G"};
+    const auto disk_space = mp::MemorySize{"123G"};
+    mock_vm("rhapsody");
+    EXPECT_CALL(mock_vm(target_instance_name), get_disk_space).WillOnce(Return(disk_space));
 
     auto got = make_handler().get(make_key(target_instance_name, "disk"));
-    got.remove(".0"); // TODO idem
-    EXPECT_EQ(mp::MemorySize{got.toStdString()}, specs[target_instance_name].disk_space); // idem
+    got.remove(".0");                                         // TODO idem
+    EXPECT_EQ(mp::MemorySize{got.toStdString()}, disk_space); // idem
+}
+
+TEST_F(TestInstanceSettingsHandler, getFetchesPropertiesOfDeletedInstance)
+{
+    constexpr auto target_instance_name = "vague";
+    auto& instance = mock_vm(target_instance_name, /*deleted=*/true);
+    EXPECT_CALL(instance, get_num_cores).WillOnce(Return(3));
+
+    EXPECT_EQ(make_handler().get(make_key(target_instance_name, "cpus")), "3");
 }
 
 TEST_F(TestInstanceSettingsHandler, getReturnsMemorySizesInHumanReadableFormat)
@@ -253,6 +280,7 @@ TEST_F(TestInstanceSettingsHandler, getReturnsMemorySizesInHumanReadableFormat)
     constexpr auto target_instance_name = "tinkerbell-hates-goatees";
     specs[target_instance_name].disk_space = mp::MemorySize{"12345KiB"};
     specs[target_instance_name].mem_size = mp::MemorySize{"345678"};
+    mock_vm(target_instance_name);
 
     const auto handler = make_handler();
 
@@ -274,7 +302,9 @@ TEST_P(TestBridgedInstanceSettings, getFetchesBridged)
     constexpr auto target_instance_name = "lemmy";
     specs.insert({{"mikkey", {}}, {"phil", {}}, {target_instance_name, {}}});
 
-    specs[target_instance_name].extra_interfaces = {{br_interface, "52:54:00:12:34:56", true}};
+    specs[target_instance_name].extra_interfaces = {
+        {.id = br_interface, .mac_address = "52:54:00:12:34:56", .auto_mode = true}};
+    mock_vm(target_instance_name);
 
     const auto got = make_handler().get(make_key(target_instance_name, "bridged"));
     EXPECT_EQ(got, bridged ? "true" : "false");
@@ -287,36 +317,16 @@ INSTANTIATE_TEST_SUITE_P(getFetchesBridged,
                                 std::make_pair("eth9", false),
                                 std::make_pair("br-eth9", false)));
 
-TEST_F(TestInstanceSettingsHandler, getFetchesPropertiesOfInstanceInSpecialState)
-{
-    constexpr auto preparing_instance = "nouvelle", deleted_instance = "vague";
-    specs[preparing_instance];
-    specs[deleted_instance];
-
-    fake_instance_state(preparing_instance, SpecialInstanceState::preparing);
-    fake_instance_state(deleted_instance, SpecialInstanceState::deleted);
-
-    const auto handler = make_handler();
-
-    for (const auto* instance : {preparing_instance, deleted_instance})
-    {
-        for (const auto& property : properties)
-        {
-            EXPECT_NO_THROW(handler.get(make_key(instance, property)));
-        }
-    }
-}
-
 TEST_F(TestInstanceSettingsHandler, getDoesNotPersistInstances)
 {
-    constexpr auto ready_instance = "asdf", preparing_instance = "sdfg", deleted_instance = "dfgh";
-    constexpr auto instances = std::array{ready_instance, preparing_instance, deleted_instance};
+    constexpr auto ready_instance = "asdf", deleted_instance = "dfgh";
+    constexpr auto instances = std::array{ready_instance, deleted_instance};
 
     for (const auto& instance : instances)
         specs[instance];
 
-    fake_instance_state(preparing_instance, SpecialInstanceState::preparing);
-    fake_instance_state(deleted_instance, SpecialInstanceState::deleted);
+    mock_vm(ready_instance);
+    mock_vm(deleted_instance, /*deleted=*/true);
 
     const auto handler = make_handler();
 
@@ -347,7 +357,7 @@ outside the handler (only references held there) */
 
     for (const auto* name : {"toto", "tata", "fuzz"})
     {
-        vms[name];
+        mock_vm(name);
         specs.emplace(name, spec);
         spec.mem_size = make_mem_size(++gigs);
         ++spec.num_cores;
@@ -368,7 +378,7 @@ TEST_F(TestInstanceSettingsHandler, getThrowsOnWrongProperty)
 {
     constexpr auto target_instance_name = "asdf";
     constexpr auto wrong_property = "wrong";
-    specs[target_instance_name];
+    mock_vm(target_instance_name);
 
     MP_EXPECT_THROW_THAT(make_handler().get(make_key(target_instance_name, wrong_property)),
                          mp::UnrecognizedSettingException,
@@ -551,7 +561,8 @@ TEST_F(TestInstanceSettingsHandler, setRefusesToUnbridge)
 {
     constexpr auto target_instance_name = "hendrix";
     specs.insert({{"voodoo", {}}, {"chile", {}}, {target_instance_name, {}}});
-    specs[target_instance_name].extra_interfaces = {{"eth8", "52:54:00:78:90:12", true}};
+    specs[target_instance_name].extra_interfaces = {
+        {.id = "eth8", .mac_address = "52:54:00:78:90:12", .auto_mode = true}};
 
     mock_vm(target_instance_name); // TODO: make this an expectation.
 
@@ -566,7 +577,8 @@ TEST_F(TestInstanceSettingsHandler, setAddsInterface)
 {
     constexpr auto target_instance_name = "pappo";
     specs.insert({{"blues", {}}, {"local", {}}, {target_instance_name, {}}});
-    specs[target_instance_name].extra_interfaces = {{"id", "52:54:00:45:67:89", true}};
+    specs[target_instance_name].extra_interfaces = {
+        {.id = "id", .mac_address = "52:54:00:45:67:89", .auto_mode = true}};
 
     mock_vm(target_instance_name); // TODO: make this an expectation.
 
@@ -582,7 +594,8 @@ TEST_F(TestInstanceSettingsHandler, setDoesNotAddTwoInterfaces)
 {
     constexpr auto target_instance_name = "vitico";
     specs.insert({{"viticus", {}}, {"super", {}}, {target_instance_name, {}}});
-    specs[target_instance_name].extra_interfaces = {{"br-eth8", "52:54:00:45:67:90", true}};
+    specs[target_instance_name].extra_interfaces = {
+        {.id = "br-eth8", .mac_address = "52:54:00:45:67:90", .auto_mode = true}};
 
     mock_vm(target_instance_name); // TODO: make this an expectation.
 
@@ -611,7 +624,7 @@ TEST_P(TestInstanceModOnNonStoppedInstance, setRefusesToModifyNonStoppedInstance
     const auto original_specs = specs[target_instance_name];
 
     auto& target_instance = mock_vm<StrictMock>(target_instance_name);
-    EXPECT_CALL(target_instance, current_state).WillOnce(Return(state));
+    EXPECT_CALL(target_instance, fetch_state).WillOnce(Return(state));
 
     mp::UserMessages messages{};
     MP_EXPECT_THROW_THAT(
@@ -646,7 +659,7 @@ TEST_P(TestInstanceModOnStoppedInstance, setWorksOnStoppedState)
     const auto property = GetParam();
     const auto& target_specs = specs[target_instance_name];
 
-    EXPECT_CALL(mock_vm(target_instance_name), current_state).WillOnce(Return(VMSt::stopped));
+    EXPECT_CALL(mock_vm(target_instance_name), fetch_state).WillOnce(Return(VMSt::stopped));
 
     mp::UserMessages messages{};
     EXPECT_NO_THROW(make_handler().set(make_key(target_instance_name, property), val, messages));

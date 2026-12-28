@@ -120,10 +120,8 @@ try
         const auto release_title = lookup_or<std::string>(product, "release_title", "");
         const auto release_codename = lookup_or<std::string>(product, "release_codename", "");
 
-        // TODO(C++23): Use `std::ranges::contains` instead of `std::ranges::find`.
         const auto supported = lookup_or<bool>(product, "supported", false) ||
-                               std::ranges::find(product_aliases, "devel") !=
-                                   product_aliases.end() ||
+                               std::ranges::contains(product_aliases, "devel") ||
                                (os == "ubuntu-core" && image_type == "stable");
 
         const auto* versions = if_contains_object(product, "versions");
@@ -169,18 +167,18 @@ try
             const auto& aliases = version_qstring == latest_version ? product_aliases
                                                                     : std::vector<std::string>{};
 
-            VMImageInfo info{aliases,
-                             "Ubuntu",
-                             release,
-                             release_title,
-                             release_codename,
-                             supported,
-                             image_location,
-                             sha256,
-                             host_url.toStdString(),
-                             version_string,
-                             size,
-                             true};
+            VMImageInfo info{.aliases = aliases,
+                             .os = "Ubuntu",
+                             .release = release,
+                             .release_title = release_title,
+                             .release_codename = release_codename,
+                             .supported = supported,
+                             .image_location = image_location,
+                             .id = sha256,
+                             .stream_location = host_url.toStdString(),
+                             .version = version_string,
+                             .size = size,
+                             .verify = true};
 
             if (mutator(info))
             {

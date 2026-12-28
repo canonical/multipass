@@ -24,22 +24,19 @@
 #include <multipass/delayed_shutdown_timer.h>
 #include <multipass/format.h>
 #include <multipass/mount_handler.h>
+#include <multipass/qt_shared_future.h>
 #include <multipass/virtual_machine.h>
 #include <multipass/vm_specs.h>
 #include <multipass/vm_status_monitor.h>
 
 #include <atomic>
 #include <chrono>
-#include <future>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-
-#include <QFutureWatcher>
 
 namespace multipass
 {
@@ -69,7 +66,7 @@ protected:
     void on_restart(const std::string& name) override;
     void persist_state_for(const std::string& name, const VirtualMachine::State& state) override;
     void update_metadata_for(const std::string& name, const boost::json::object& metadata) override;
-    boost::json::object retrieve_metadata_for(const std::string& name) override;
+    void on_mounts_changed(const std::string& name, const VMMountMap& mounts) override;
 
 public slots:
     virtual void create(const CreateRequest* request,
@@ -214,6 +211,20 @@ private:
     grpc::Status make_vm_unavailable(VirtualMachine& vm);
     grpc::Status cancel_vm_shutdown(const VirtualMachine& vm);
     grpc::Status get_ssh_info_for_vm(VirtualMachine& vm, SSHInfoReply& response);
+    void snapshot_finish(const std::string& instance_name,
+                         const SnapshotRequest& request,
+                         bool restart,
+                         grpc::ServerReaderWriterInterface<SnapshotReply, SnapshotRequest>* server,
+                         DaemonRpcContext* context);
+    grpc::Status snapshot_shutdown_vm(
+        VirtualMachine& vm,
+        grpc::ServerReaderWriterInterface<SnapshotReply, SnapshotRequest>* server);
+    void snapshot_restart_vm(
+        VirtualMachine& vm,
+        SnapshotReply& final_reply,
+        DaemonRpcContext* context,
+        grpc::Status& final_status,
+        grpc::ServerReaderWriterInterface<SnapshotReply, SnapshotRequest>* server);
 
     // Starts the suspended targets (main thread only); returns the VMs that were started
     grpc::Status restart_start_suspended_instances(
@@ -225,47 +236,59 @@ private:
 
     // This returns whether any specs were updated (and need persisting)
     bool update_mounts(VMSpecs& vm_specs,
-                       std::unordered_map<std::string, MountHandler::UPtr>& vm_mounts,
+                       std::unordered_map<std::string, MountHandler::ShPtr>& vm_mounts,
                        VirtualMachine* vm);
 
     // This returns whether all required mount handlers were successfully created
     bool create_missing_mounts(std::unordered_map<std::string, VMMount>& mount_specs,
-                               std::unordered_map<std::string, MountHandler::UPtr>& vm_mounts,
+                               std::unordered_map<std::string, MountHandler::ShPtr>& vm_mounts,
                                VirtualMachine* vm);
 
-    MountHandler::UPtr make_mount(VirtualMachine* vm,
-                                  const std::string& target,
-                                  const VMMount& mount);
+    MountHandler::ShPtr make_mount(VirtualMachine* vm,
+                                   const std::string& target,
+                                   const VMMount& mount);
 
-    struct AsyncOperationStatus
-    {
-        grpc::Status status;
-        DaemonRpcContext* context;
-    };
+    void apply_mounts_for(const std::string& name, const VMMountMap& mounts);
+    const VirtualMachine* find_registered_vm(const std::string& name) const;
 
     // These async_* methods need to operate on instance names and look up the VMs again, lest they
     // be gone or moved.
     template <typename Reply, typename Request>
-    ReadinessResult async_wait_vm_ready(const std::string& name,
-                                        const std::chrono::seconds& timeout,
-                                        grpc::ServerReaderWriterInterface<Reply, Request>* server);
+    QFuture<ReadinessResult>
+    async_wait_vm_ready(const std::string& name,
+                        const std::chrono::seconds& timeout,
+                        grpc::ServerReaderWriterInterface<Reply, Request>* server);
     template <typename Reply, typename Request>
-    AsyncOperationStatus
+    QFuture<ReadinessResult>
+    async_wait_vm_ready_impl(const std::string& name,
+                             const std::chrono::seconds& timeout,
+                             grpc::ServerReaderWriterInterface<Reply, Request>* server);
+    template <typename Reply, typename Request>
+    QFuture<std::vector<ReadinessResult>>
     async_wait_multiple_vms_ready(grpc::ServerReaderWriterInterface<Reply, Request>* server,
                                   const std::vector<std::string>& vms,
-                                  const std::chrono::seconds& timeout,
-                                  DaemonRpcContext* context,
-                                  const std::string& errors);
-    void finish_async_operation(const std::string& async_future_key);
-    QFutureWatcher<AsyncOperationStatus>* create_future_watcher(
-        std::function<void()> const& finished_op = []() {});
+                                  const std::chrono::seconds& timeout);
+    template <typename Reply>
+    void finish_readiness_operation(DaemonRpcContext* context,
+                                    const std::string& errors,
+                                    QFuture<std::vector<ReadinessResult>> future);
+    template <typename T>
+    void register_async_operation(QFuture<T> future);
+
+    template <typename Reply>
+    auto make_finish_readiness_operation_cb(DaemonRpcContext* context,
+                                            const std::string& errors = {});
+
+    template <typename Reply, typename Request>
+    auto make_write_update_info_cb(grpc::ServerReaderWriterInterface<Reply, Request>* server);
+
     void update_manifests_all(const bool force_update = false);
     void wait_update_manifests_all_and_optionally_applied_force(
         const bool force_manifest_network_download);
 
-    template <typename Reply, typename Request>
+    template <typename Reply, typename Request, typename Message>
     void reply_msg(grpc::ServerReaderWriterInterface<Reply, Request>* server,
-                   std::string&& msg,
+                   Message&& msg,
                    bool sticky = false);
 
     void populate_instance_info(VirtualMachine& vm,
@@ -310,15 +333,15 @@ private:
         &Daemon::update_manifests_all,
         this,
         false};
-    std::unordered_map<std::string, std::unique_ptr<QFutureWatcher<AsyncOperationStatus>>>
-        async_future_watchers;
-    std::unordered_map<std::string, QFuture<ReadinessResult>> async_running_futures;
+    std::unordered_map<std::string, QtSharedFuture<ReadinessResult>*> async_running_futures;
     std::mutex start_mutex;
     std::unordered_set<std::string> preparing_instances;
     QFuture<void> image_update_future;
     SettingsHandler* instance_mod_handler;
     SettingsHandler* snapshot_mod_handler;
-    std::unordered_map<std::string, std::unordered_map<std::string, MountHandler::UPtr>> mounts;
+    std::unordered_map<std::string, std::unordered_map<std::string, MountHandler::ShPtr>> mounts;
     std::unordered_set<std::string> user_authorized_bridges;
+
+    std::atomic<size_t> pending_async_operations{0};
 };
 } // namespace multipass

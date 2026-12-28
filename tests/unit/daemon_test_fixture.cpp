@@ -22,6 +22,7 @@
 #include "file_operations.h"
 #include "mock_cert_provider.h"
 #include "mock_daemon_rpc_context.h"
+#include "mock_dns_provider.h"
 #include "mock_server_reader_writer.h"
 #include "mock_standard_paths.h"
 #include "mock_virtual_machine_factory.h"
@@ -44,6 +45,8 @@
 #include <multipass/daemon_rpc_context.h>
 
 #include <chrono>
+
+#include <QCoreApplication>
 
 namespace mp = multipass;
 namespace mpt = multipass::test;
@@ -334,6 +337,7 @@ mpt::DaemonTestFixture::DaemonTestFixture()
     config_builder.client_cert_store = std::make_unique<StubCertStore>();
     config_builder.logger = std::make_unique<StubLogger>();
     config_builder.update_prompt = std::make_unique<DisabledUpdatePrompt>();
+    config_builder.dns_provider = std::make_unique<NiceMock<MockDnsProvider>>();
 }
 
 void mpt::DaemonTestFixture::SetUp()
@@ -370,9 +374,9 @@ mpt::MockVirtualMachineFactory* mpt::DaemonTestFixture::use_a_mock_vm_factory()
     ON_CALL(*mock_factory_ptr, supports_availability_zones()).WillByDefault(Return(true));
 
     ON_CALL(*mock_factory_ptr, networks())
-        .WillByDefault(
-            Return(std::vector<NetworkInterfaceInfo>{{"eth0", "ethernet", "wired adapter"},
-                                                     {"wlan0", "wi-fi", "wireless adapter"}}));
+        .WillByDefault(Return(std::vector<NetworkInterfaceInfo>{
+            {.id = "eth0", .type = "ethernet", .description = "wired adapter"},
+            {.id = "wlan0", .type = "wi-fi", .description = "wireless adapter"}}));
 
     config_builder.factory = std::move(mock_factory);
     return mock_factory_ptr;
@@ -401,7 +405,9 @@ void mpt::DaemonTestFixture::send_commands(std::vector<std::vector<std::string>>
         std::unique_ptr<CertProvider> cert_provider;
         cert_provider = std::make_unique<NiceMock<MockCertProvider>>();
 
-        ClientConfig client_config{server_address, std::move(cert_provider), &term};
+        ClientConfig client_config{.server_address = server_address,
+                                   .cert_provider = std::move(cert_provider),
+                                   .term = &term};
         TestClient client{client_config};
         for (const auto& command : commands)
         {
@@ -570,8 +576,20 @@ std::pair<std::unique_ptr<mpt::TempDir>, QString> mpt::DaemonTestFixture::plant_
 template <typename R>
 bool mpt::DaemonTestFixture::is_ready(std::future<R> const& f) const
 {
+    static constexpr auto poll_interval = std::chrono::milliseconds{50};
+    static constexpr auto process_interval = std::chrono::milliseconds{100};
+
     // 5 seconds should be plenty of time for the work to be complete
-    return f.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    do
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, process_interval);
+
+        if (f.wait_for(poll_interval) == std::future_status::ready)
+            return true;
+    } while (std::chrono::steady_clock::now() < deadline);
+
+    return f.wait_for(std::chrono::seconds{0}) == std::future_status::ready;
 }
 
 template <typename DaemonSlotPtr, typename Request, typename Server>
@@ -588,19 +606,24 @@ grpc::Status mpt::DaemonTestFixture::call_daemon_slot(Daemon& daemon,
         status_promise.set_value(std::move(status));
     });
 
-    auto thread = QThread::create([&daemon, slot, &request, &server, &ctx] {
-        QEventLoop inner_loop;
-        (daemon.*slot)(&request, &server, &ctx);
-        inner_loop.exec();
-    });
-    QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    // Queue the daemon slot function call into the event loop
+    QMetaObject::invokeMethod(
+        &daemon,
+        [&daemon, slot, &request, &server, &ctx] { (daemon.*slot)(&request, &server, &ctx); },
+        Qt::QueuedConnection);
 
-    thread->start();
+    // is_ready keeps processing the event loop until the promise is set
+    const bool ready = is_ready(status_future);
+    EXPECT_TRUE(ready) << "Timed-out waiting for the daemon to finish processing a slot";
 
-    EXPECT_TRUE(is_ready(status_future));
-
-    thread->quit();
-    thread->wait();
+    if (!ready)
+    {
+        // We have to wait for the daemon to finish processing now or later at its destruction.
+        // So let's do it now.
+        while (!is_ready(status_future))
+        {
+        }
+    }
 
     return status_future.get();
 }
@@ -638,6 +661,7 @@ MP_INSTANTIATE_CALL_DAEMON_SLOTS(List)
 MP_INSTANTIATE_CALL_DAEMON_SLOTS(Mount)
 MP_INSTANTIATE_CALL_DAEMON_SLOTS(Networks)
 MP_INSTANTIATE_CALL_DAEMON_SLOTS(Purge)
+MP_INSTANTIATE_CALL_DAEMON_SLOTS(Recover)
 MP_INSTANTIATE_CALL_DAEMON_SLOTS(Remotes)
 MP_INSTANTIATE_CALL_DAEMON_SLOTS(Restart)
 MP_INSTANTIATE_CALL_DAEMON_SLOTS(Restore)

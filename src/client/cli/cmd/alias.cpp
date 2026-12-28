@@ -149,7 +149,7 @@ mp::ParseCode cmd::Alias::parse_args(mp::ArgParser* parser)
 
     if (aliases.get_alias_from_current_context(alias_name))
     {
-        cerr << fmt::format("Alias '{}' already exists in current context\n", alias_name);
+        cerr << fmt::format("Alias '{}' already exists\n", alias_name);
         return ParseCode::CommandLineError;
     }
 
@@ -159,7 +159,9 @@ mp::ParseCode cmd::Alias::parse_args(mp::ArgParser* parser)
         return ParseCode::CommandLineError;
     }
 
-    alias_definition = AliasDefinition{instance, command, working_directory};
+    alias_definition = AliasDefinition{.instance = instance,
+                                       .command = command,
+                                       .working_directory = working_directory};
 
     return ParseCode::Ok;
 }

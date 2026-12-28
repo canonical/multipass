@@ -35,9 +35,6 @@
 
 #include <boost/json.hpp>
 #include <fmt/xchar.h>
-#include <ztd/out_ptr.hpp>
-
-using ztd::out_ptr::out_ptr;
 
 namespace multipass::hyperv::hcs
 {
@@ -107,7 +104,7 @@ OperationResult wait_for_operation_result(
 
     UniqueHlocalString result_msg{};
     const auto hresult_code = ResultCode{
-        API().HcsWaitForOperationResult(op.get(), timeout.count(), out_ptr(result_msg))};
+        API().HcsWaitForOperationResult(op.get(), timeout.count(), std::out_ptr(result_msg))};
     mpl::debug(log_category,
                "wait_for_operation_result(...) > finished ({}), result_code: {}",
                fmt::ptr(op.get()),
@@ -170,13 +167,13 @@ OperationResult HCSWrapper::open_compute_system(const std::string& name,
     mpl::debug(log_category, "open_compute_system(...) > name: ({})", name);
 
     // Windows API uses wide strings.
-    const std::wstring name_w = to_wstring(name);
+    const std::wstring name_w = utf8_to_wchar(name);
     constexpr auto requested_access_level = GENERIC_ALL;
 
     UniqueHcsSystem system{};
     const ResultCode result = API().HcsOpenComputeSystem(name_w.c_str(),
                                                          requested_access_level,
-                                                         out_ptr(system));
+                                                         std::out_ptr(system));
     if (!result.success())
     {
         mpl::debug(log_category,
@@ -215,7 +212,7 @@ OperationResult HCSWrapper::create_compute_system(const CreateComputeSystemParam
         }
     }
 
-    const std::wstring name_w = to_wstring(params.name);
+    const std::wstring name_w = utf8_to_wchar(params.name);
     // Render the template
     const auto vm_settings = fmt::to_wstring(params);
 
@@ -231,7 +228,7 @@ OperationResult HCSWrapper::create_compute_system(const CreateComputeSystemParam
                                                                 vm_settings.c_str(),
                                                                 operation.get(),
                                                                 nullptr,
-                                                                out_ptr(system))};
+                                                                std::out_ptr(system))};
 
     if (!result.success())
     {
@@ -383,7 +380,7 @@ OperationResult HCSWrapper::grant_vm_access(const std::string& compute_system_na
                file_path);
 
     const auto path_as_wstring = file_path.wstring();
-    const std::wstring csname_as_wstring = to_wstring(compute_system_name);
+    const std::wstring csname_as_wstring = utf8_to_wchar(compute_system_name);
     const auto result = API().HcsGrantVmAccess(csname_as_wstring.c_str(), path_as_wstring.c_str());
     return {result, FAILED(result) ? L"GrantVmAccess failed!" : L""};
 }
@@ -399,7 +396,7 @@ OperationResult HCSWrapper::revoke_vm_access(const std::string& compute_system_n
                file_path);
 
     const auto path_as_wstring = file_path.wstring();
-    const std::wstring csname_as_wstring = to_wstring(compute_system_name);
+    const std::wstring csname_as_wstring = utf8_to_wchar(compute_system_name);
     const auto result = API().HcsRevokeVmAccess(csname_as_wstring.c_str(), path_as_wstring.c_str());
     return {result, FAILED(result) ? L"RevokeVmAccess failed!" : L""};
 }
@@ -434,11 +431,7 @@ OperationResult HCSWrapper::get_compute_system_state(const HcsSystemHandle& targ
             const auto state = obj["State"];
             const auto state_str = state.toString();
             const auto ccs = compute_system_state_from_string(state_str.toStdString());
-            if (ccs)
-            {
-                return ccs.value();
-            }
-            return ComputeSystemState::unknown;
+            return ccs.value_or(ComputeSystemState::unknown);
         }
         return ComputeSystemState::stopped;
     }();

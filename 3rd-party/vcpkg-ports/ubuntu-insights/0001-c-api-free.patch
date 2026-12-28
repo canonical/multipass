@@ -1,0 +1,186 @@
+From 32948e1df438ff46977b5c8af6ca6eac16a35d49 Mon Sep 17 00:00:00 2001
+From: Ahmed Essam <aessam.dahy@gmail.com>
+Date: Tue, 24 Nov 2026 15:34:17 +0200
+Subject: [PATCH] feat(insights): add insights_free_string to C API
+
+Add insights_free_string(char* str) to libinsights so callers release C strings
+returned by the library using the library's own allocator rather than calling
+free directly, which might be unsafe when caller and library use different C
+runtimes, which might happen on Windows specifically.
+
+See https://learn.microsoft.com/en-us/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries
+---
+ .../C/integration-tests/test-driver/main.c    | 14 +++++-----
+ insights/C/libinsights.go                     | 28 +++++++++++++------
+ insights/C/libinsightstest.h                  |  1 +
+ insights/debian/libinsights1.symbols          |  1 +
+ 4 files changed, 29 insertions(+), 15 deletions(-)
+
+diff --git a/insights/C/integration-tests/test-driver/main.c b/insights/C/integration-tests/test-driver/main.c
+index b4191858..bbfada58 100644
+--- a/insights/C/integration-tests/test-driver/main.c
++++ b/insights/C/integration-tests/test-driver/main.c
+@@ -88,7 +88,7 @@ int cmd_set_consent(int argc, char** argv, int idx, insights_config* cfg) {
+   char* err = insights_set_consent_state(cfg, source, state);
+   if (err) {
+     fprintf(stderr, "Error: %s\n", err);
+-    free(err);
++    insights_free_string(err);
+     return 1;
+   }
+   return 0;
+@@ -128,13 +128,13 @@ int cmd_collect(int argc, char** argv, int idx, insights_config* cfg) {
+   char* err = insights_collect(cfg, source, &flags, &report);
+   if (err) {
+     fprintf(stderr, "Error: %s\n", err);
+-    free(err);
++    insights_free_string(err);
+     return 1;
+   }
+   if (should_print_report) {
+     print_report(report);
+   }
+-  free(report);
++  insights_free_string(report);
+   return 0;
+ }
+ 
+@@ -156,13 +156,13 @@ int cmd_compile(int argc, char** argv, int idx, insights_config* cfg) {
+   char* err = insights_compile(cfg, &flags, &report);
+   if (err) {
+     fprintf(stderr, "Error: %s\n", err);
+-    free(err);
++    insights_free_string(err);
+     return 1;
+   }
+   if (should_print_report) {
+     print_report(report);
+   }
+-  free(report);
++  insights_free_string(report);
+   return 0;
+ }
+ 
+@@ -187,7 +187,7 @@ int cmd_write(int argc, char** argv, int idx, insights_config* cfg) {
+   free(report_content);
+   if (err) {
+     fprintf(stderr, "Error: %s\n", err);
+-    free(err);
++    insights_free_string(err);
+     return 1;
+   }
+   return 0;
+@@ -230,7 +230,7 @@ int cmd_upload(int argc, char** argv, int idx, insights_config* cfg) {
+   char* err = insights_upload(cfg, sources, sources_len, &flags);
+   if (err) {
+     fprintf(stderr, "Error: %s\n", err);
+-    free(err);
++    insights_free_string(err);
+     return 1;
+   }
+   return 0;
+diff --git a/insights/C/libinsights.go b/insights/C/libinsights.go
+index b265e128..3494dccc 100644
+--- a/insights/C/libinsights.go
++++ b/insights/C/libinsights.go
+@@ -32,8 +32,8 @@ import (
+  * If the consent state is determined to be false, an OptOut report
+  * will be written to disk, but the full compiled report will still be returned.
+  *
+- * The out_report must be freed by the caller.
+- * The error string must be freed.
++ * The out_report must be freed by the caller using insights_free_string.
++ * The error string must be freed using insights_free_string.
+  **/
+ //export insights_collect
+ func insights_collect(config *C.insights_const_config, source *C.insights_const_char, flags *C.insights_const_collect_flags, out_report **C.char) *C.char { //nolint:revive // Exported for C
+@@ -100,8 +100,8 @@ func collectCustomInsights(config *C.insights_const_config, source *C.insights_c
+  * If out_report is not NULL, the pretty printed report is
+  * returned via out_report as a null-terminated C string.
+  *
+- * The out_report must be freed by the caller.
+- * The error string must be freed.
++ * The out_report must be freed by the caller using insights_free_string.
++ * The error string must be freed using insights_free_string.
+  **/
+ //export insights_compile
+ func insights_compile(config *C.insights_const_config, flags *C.insights_const_compile_flags, out_report **C.char) *C.char { //nolint:revive // Exported for C
+@@ -154,7 +154,7 @@ func compileCustomInsights(config *C.insights_const_config, flags *C.insights_co
+  * If "report" is not a valid Insights report, an error string is returned.
+  * If "flags" is NULL, defaults are used.
+  * If writing fails, an error string is returned.
+- * Any error string returned must be freed.
++ * Any error string returned must be freed using insights_free_string.
+  **/
+ //export insights_write
+ func insights_write(config *C.insights_const_config, source *C.insights_const_char, report *C.insights_const_char, flags *C.insights_const_write_flags) *C.char {
+@@ -202,7 +202,7 @@ func writeCustomInsights(config *C.insights_const_config, source *C.insights_con
+  * flags may be NULL.
+  * If uploading fails, an error string is returned.
+  * Otherwise, this returns NULL.
+- * The error string must be freed.
++ * The error string must be freed using insights_free_string.
+  **/
+ //export insights_upload
+ func insights_upload(config *C.insights_const_config, sources **C.insights_const_char, sources_len C.size_t, flags *C.insights_const_upload_flags) *C.char { //nolint:revive // Exported for C
+@@ -288,7 +288,7 @@ func getCustomConsentState(config *C.insights_const_config, source *C.insights_c
+  * source may be NULL or "" to affect the platform source consent state.
+  * If the state could not be set, this function returns an error string.
+  * Otherwise, it returns NULL
+- * The error string must be freed.
++ * The error string must be freed using insights_free_string.
+  **/
+ //export insights_set_consent_state
+ func insights_set_consent_state(config *C.insights_const_config, source *C.insights_const_char, new_state C.bool) *C.char { //nolint:revive // Exported for C
+@@ -318,7 +318,7 @@ func insights_get_system_opt_out_state(config *C.insights_const_config) C.bool {
+  * If config is NULL, defaults are used.
+  * If the state could not be set, this function returns an error string.
+  * Otherwise, it returns NULL.
+- * The error string must be freed.
++ * The error string must be freed using insights_free_string.
+  **/
+ //export insights_set_system_opt_out_state
+ func insights_set_system_opt_out_state(config *C.insights_const_config, state C.bool) *C.char {
+@@ -341,6 +341,18 @@ func insights_set_log_callback(callback C.insights_logger_callback) {
+ 	setLogCallbackImpl(callback)
+ }
+ 
++/**
++ * insights_free_string frees a C string returned by the libinsights C API
++ * (such as error strings or compiled reports) using the library's allocator.
++ * This should be used instead of calling free directly, especially when the
++ * caller may use a different C runtime.
++ * Passing a NULL pointer is safe and has no effect.
++ **/
++//export insights_free_string
++func insights_free_string(str *C.char) {
++	C.free(unsafe.Pointer(str))
++}
++
+ // consentSetter is a function that sets the consent state using the given parameters.
+ type consentSetter = func(conf insights.Config, source string, newState bool) error
+ 
+diff --git a/insights/C/libinsightstest.h b/insights/C/libinsightstest.h
+index 2a1b7251..95702ce2 100644
+--- a/insights/C/libinsightstest.h
++++ b/insights/C/libinsightstest.h
+@@ -23,6 +23,7 @@ extern char* insights_set_consent_state(const insights_config*, const char*,
+ extern bool insights_get_system_opt_out_state(const insights_config*);
+ extern char* insights_set_system_opt_out_state(const insights_config*, bool);
+ extern void insights_set_log_callback(insights_logger_callback);
++extern void insights_free_string(char*);
+ 
+ // Test helpers
+ insights_logger_callback get_test_callback();
+diff --git a/insights/debian/libinsights1.symbols b/insights/debian/libinsights1.symbols
+index f4e0745a..42322cd6 100644
+--- a/insights/debian/libinsights1.symbols
++++ b/insights/debian/libinsights1.symbols
+@@ -14,6 +14,7 @@ libinsights.so.1 libinsights1 #MINVER#
+  init_wayland@Base 1.0.0
+  insights_collect@Base 1.0.0
+  insights_compile@Base 1.0.0
++ insights_free_string@Base 1.0.2
+  insights_get_consent_state@Base 1.0.0
+  insights_get_system_opt_out_state@Base 1.0.0
+  insights_set_consent_state@Base 1.0.0

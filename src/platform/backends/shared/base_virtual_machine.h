@@ -27,6 +27,7 @@
 #include <multipass/virtual_machine.h>
 #include <multipass/virtual_machine_description.h>
 
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -68,18 +69,25 @@ public:
     void wait_until_ssh_up(std::chrono::milliseconds timeout) override;
     void wait_for_cloud_init(std::chrono::milliseconds timeout) override;
 
+    [[nodiscard]] int get_num_cores() const override;
+    [[nodiscard]] MemorySize get_mem_size() const override;
+    [[nodiscard]] MemorySize get_disk_space() const override;
+    [[nodiscard]] int get_clone_count() const override;
+    void increment_clone_count() override;
+    void set_deleted(bool deleted) override;
     void update_cpus(int num_cores) override;
     void resize_memory(const MemorySize& new_size) override;
     void resize_disk(const MemorySize& new_size, UserMessages& messages) override;
     [[nodiscard]] std::vector<IPAddress> get_all_ipv4() override;
-    void add_network_interface(int, const std::string&, const NetworkInterface&) override
-    {
-        throw NotImplementedOnThisBackendException("networks");
-    }
+    void add_network_interface(const NetworkInterface& extra_interface) override;
     std::unique_ptr<MountHandler> make_native_mount_handler(const std::string&,
                                                             const VMMount&) override
     {
         throw NotImplementedOnThisBackendException("native mounts");
+    }
+    [[nodiscard]] VMMountMap get_mounts() const override
+    {
+        return {};
     }
 
     [[nodiscard]] SnapshotVista view_snapshots(SnapshotPredicate predicate = {}) const override;
@@ -109,6 +117,10 @@ public:
     const std::string& get_name() const noexcept override;
     const AvailabilityZone& get_zone() const noexcept override;
 
+    [[nodiscard]] State fetch_state() override;
+    void set_running() override;
+    void set_delayed_shutdown() override;
+
 protected:
     virtual std::shared_ptr<Snapshot> make_specific_snapshot(const QString& filename);
     virtual std::shared_ptr<Snapshot> make_specific_snapshot(const std::string& snapshot_name,
@@ -131,6 +143,7 @@ protected:
     virtual void update_cpus_impl(int /*num_cores*/) {};
     virtual void resize_memory_impl(const MemorySize& /*new_size*/) {};
     virtual void resize_disk_impl(const MemorySize& new_size) = 0;
+    virtual void add_network_interface_impl(const NetworkInterface& /*extra_interface*/) {};
 
     /**
      * Refresh the VM, if possible, when the startup appears stuck.
@@ -155,6 +168,13 @@ protected:
     virtual std::string get_instance_id_from_the_cloud_init() const;
 
     void check_state_for_shutdown(ShutdownPolicy shutdown_policy) const;
+
+    // Backend state fetching and conversion to VM::State
+    [[nodiscard]] virtual std::optional<State> fetch_backend_state() = 0;
+    // Direct fetch to avoid infinite recursion in fetch_state()
+    State cached_state() const;
+    void set_state(State state);
+    virtual void handle_state_update();
 
 private:
     using SnapshotMap = std::unordered_map<std::string, std::shared_ptr<Snapshot>>;
@@ -189,7 +209,8 @@ private:
     void restore_rollback_helper(const Path& head_path,
                                  const std::shared_ptr<Snapshot>& old_head,
                                  const VMSpecs& old_specs,
-                                 VMSpecs& specs);
+                                 VMSpecs& specs,
+                                 const VirtualMachineDescription& old_desc);
 
     bool updated_deleted_head(std::shared_ptr<Snapshot>& snapshot, const Path& head_path);
     auto make_deleted_head_rollback(const Path& head_path, const bool& wrote_head);
@@ -217,8 +238,11 @@ protected:
     const QDir instance_dir;
     std::optional<IPAddress> management_ip;
     bool shutdown_while_starting = false;
+    std::condition_variable state_wait;
+    std::mutex state_mutex;
 
 private:
+    VirtualMachine::State state;
     std::string saved_error_msg = "";
     std::unique_ptr<SSHSession> ssh_session = nullptr;
     SnapshotMap snapshots;
@@ -281,7 +305,7 @@ inline void multipass::BaseVirtualMachine::refresh_start()
 
 inline bool multipass::BaseVirtualMachine::is_core() const
 {
-    return desc.image.original_release.find("Core") != std::string::npos;
+    return desc.image.original_release.contains("Core");
 }
 
 inline std::string multipass::BaseVirtualMachine::core_image_disk_resize_message()
@@ -295,4 +319,9 @@ inline std::string multipass::BaseVirtualMachine::core_image_disk_resize_message
                        "/dev/<disk_device><partition_number>\n\n"
                        "Check the resize status with the command below:\n\n"
                        "        multipass info <instance>\n");
+}
+
+inline multipass::VirtualMachine::State multipass::BaseVirtualMachine::cached_state() const
+{
+    return state;
 }

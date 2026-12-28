@@ -19,6 +19,7 @@
 #include "dummy_ssh_key_provider.h"
 #include "file_operations.h"
 #include "mock_cloud_init_file_ops.h"
+#include "mock_file_ops.h"
 #include "mock_logger.h"
 #include "mock_snapshot.h"
 #include "mock_ssh_test_fixture.h"
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <future>
 #include <thread>
+#include <ranges>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
@@ -111,19 +113,22 @@ struct MockBaseVirtualMachine : public mpt::MockVirtualMachineT<mp::BaseVirtualM
     MOCK_METHOD(void, update_cpus_impl, (int), (override));
     MOCK_METHOD(void, resize_memory_impl, (const mp::MemorySize&), (override));
     MOCK_METHOD(void, resize_disk_impl, (const mp::MemorySize&), (override));
+    MOCK_METHOD(void, add_network_interface_impl, (const mp::NetworkInterface&), (override));
 
     MOCK_METHOD(std::unique_ptr<mp::SSHProcess>,
                 make_ssh_process,
                 (const std::string& cmd, bool whisper),
                 (override));
+    MOCK_METHOD(std::optional<St>, fetch_backend_state, (), (override));
+    MOCK_METHOD(void, handle_state_update, (), (override));
 
     using mp::BaseVirtualMachine::desc;
     using mp::BaseVirtualMachine::renew_ssh_session; // promote to public
 
     void simulate_state(St state)
     {
-        this->state = state;
-        ON_CALL(*this, current_state).WillByDefault(Return(state));
+        mp::BaseVirtualMachine::set_state(state);
+        ON_CALL(*this, fetch_state).WillByDefault(Return(state));
     }
 
     // TODO@rewiressh replace premock where possible?
@@ -176,22 +181,22 @@ struct StubBaseVirtualMachine : public mp::BaseVirtualMachine
 
     void start() override
     {
-        state = St::running;
+        set_state(St::running);
     }
 
     void shutdown(ShutdownPolicy = ShutdownPolicy::Powerdown) override
     {
-        state = St::stopped;
+        set_state(St::stopped);
     }
 
     void suspend() override
     {
-        state = St::suspended;
+        set_state(St::suspended);
     }
 
-    St current_state() override
+    std::optional<St> fetch_backend_state() override
     {
-        return state;
+        return std::nullopt;
     }
 
     int ssh_port() override
@@ -354,15 +359,6 @@ TEST_F(BaseVM, providesInstanceDirectory)
     EXPECT_EQ(vm.instance_directory().absolutePath(), vm_path);
 }
 
-TEST_F(BaseVM, addNetworkInterfaceThrows)
-{
-    StubBaseVirtualMachine base_vm(zone, St::stopped);
-
-    MP_EXPECT_THROW_THAT(base_vm.add_network_interface(1, "", {"eth1", "52:54:00:00:00:00", true}),
-                         mp::NotImplementedOnThisBackendException,
-                         mpt::match_what(HasSubstr("networks")));
-}
-
 struct IpTestParams
 {
     int exit_status;
@@ -423,20 +419,20 @@ TEST_P(IpExecution, getAllIpv4WorksWhenSshWorks)
 INSTANTIATE_TEST_SUITE_P(
     BaseVM,
     IpExecution,
-    Values(IpTestParams{0,
-                        "eth0             UP             192.168.2.168/24 \n",
-                        {mp::IPAddress{"192.168.2.168"}}},
-           IpTestParams{0,
-                        "eth1             UP             192.168.2.169/24 metric 100 \n",
-                        {mp::IPAddress{"192.168.2.169"}}},
-           IpTestParams{0,
-                        "wlp4s0           UP             192.168.2.8/24 \n"
-                        "virbr0           DOWN           192.168.3.1/24 \n"
-                        "tun0             UNKNOWN        10.172.66.5/18 \n",
-                        {mp::IPAddress{"192.168.2.8"},
-                         mp::IPAddress{"192.168.3.1"},
-                         mp::IPAddress{"10.172.66.5"}}},
-           IpTestParams{0, "", {}}));
+    Values(IpTestParams{.exit_status = 0,
+                        .output = "eth0             UP             192.168.2.168/24 \n",
+                        .expected_ips = {mp::IPAddress{"192.168.2.168"}}},
+           IpTestParams{.exit_status = 0,
+                        .output = "eth1             UP             192.168.2.169/24 metric 100 \n",
+                        .expected_ips = {mp::IPAddress{"192.168.2.169"}}},
+           IpTestParams{.exit_status = 0,
+                        .output = "wlp4s0           UP             192.168.2.8/24 \n"
+                                  "virbr0           DOWN           192.168.3.1/24 \n"
+                                  "tun0             UNKNOWN        10.172.66.5/18 \n",
+                        .expected_ips = {mp::IPAddress{"192.168.2.8"},
+                                         mp::IPAddress{"192.168.3.1"},
+                                         mp::IPAddress{"10.172.66.5"}}},
+           IpTestParams{.exit_status = 0, .output = "", .expected_ips = {}}));
 
 TEST_F(BaseVM, startsWithNoSnapshots)
 {
@@ -551,11 +547,10 @@ TEST_F(BaseVM, providesSnapshotsView)
 
         EXPECT_THAT(snapshots, SizeIs(4));
 
-        std::vector<int> snapshot_indices{};
-        std::transform(snapshots.begin(),
-                       snapshots.end(),
-                       std::back_inserter(snapshot_indices),
-                       [](const auto& snapshot) { return snapshot->get_index(); });
+        const auto snapshot_indices = snapshots | std::views::transform([](const auto& snapshot) {
+                                          return snapshot->get_index();
+                                      }) |
+                                      std::ranges::to<std::vector<int>>();
 
         EXPECT_THAT(snapshot_indices, UnorderedElementsAre(2, 5, 6, 8));
     }
@@ -582,11 +577,10 @@ TEST_F(BaseVM, providesSnapshotsView)
 
         EXPECT_THAT(snapshots, SizeIs(2));
 
-        std::vector<int> snapshot_indices{};
-        std::transform(snapshots.begin(),
-                       snapshots.end(),
-                       std::back_inserter(snapshot_indices),
-                       [](const auto& snapshot) { return snapshot->get_index(); });
+        const auto snapshot_indices = snapshots | std::views::transform([](const auto& snapshot) {
+                                          return snapshot->get_index();
+                                      }) |
+                                      std::ranges::to<std::vector<int>>();
 
         EXPECT_THAT(snapshot_indices, UnorderedElementsAre(2, 5));
     }
@@ -848,18 +842,18 @@ TEST_F(BaseVM, restoresSnapshots)
     boost::json::object metadata = {{"meta", "data"}};
 
     const mp::VMSpecs original_specs{
-        2,
-        mp::MemorySize{"3.5G"},
-        mp::MemorySize{"15G"},
-        "12:12:12:12:12:12",
-        {},
-        "user",
-        St::stopped,
-        {{"dst", mount}},
-        false,
-        metadata,
-        0,
-        "zone1",
+        .num_cores = 2,
+        .mem_size = mp::MemorySize{"3.5G"},
+        .disk_space = mp::MemorySize{"15G"},
+        .default_mac_address = "12:12:12:12:12:12",
+        .extra_interfaces = {},
+        .ssh_username = "user",
+        .state = St::stopped,
+        .mounts = {{"dst", mount}},
+        .deleted = false,
+        .metadata = metadata,
+        .clone_count = 0,
+        .zone = "zone1",
     };
 
     const auto* snapshot_name = "shoot";
@@ -906,8 +900,8 @@ TEST_F(BaseVM, restoresSnapshotsWithExtraInterfaceDiff)
 
     mp::VMSpecs new_specs = original_specs;
     new_specs.extra_interfaces = std::vector<mp::NetworkInterface>{
-        {"id", "52:54:00:56:78:91", true},
-        {"id", "52:54:00:56:78:92", true}};
+        {.id = "id", .mac_address = "52:54:00:56:78:91", .auto_mode = true},
+        {.id = "id", .mac_address = "52:54:00:56:78:92", .auto_mode = true}};
 
     // the ref return functions can not use the default mock behavior, so they need to be specified
     EXPECT_CALL(snapshot, get_mounts).WillOnce(ReturnRef(original_specs.mounts));
@@ -1241,12 +1235,15 @@ TEST_F(BaseVM, removesGenericSnapshotInfoFilesOnFirstFailure)
     ASSERT_FALSE(QFileInfo{head_path}.exists());
     ASSERT_FALSE(QFileInfo{count_path}.exists());
 
-    MP_DELEGATE_MOCK_CALLS_ON_BASE_WITH_MATCHERS(mock_utils,
-                                                 make_file_with_content,
-                                                 mp::Utils,
-                                                 (EndsWith(head_filename), _, Eq(true)));
-    EXPECT_CALL(mock_utils, make_file_with_content(EndsWith(head_filename), _, Eq(true)));
-    EXPECT_CALL(mock_utils, make_file_with_content(EndsWith(count_filename), _, Eq(true)))
+    MP_DELEGATE_MOCK_CALLS_ON_BASE_WITH_MATCHERS(
+        mock_utils,
+        make_file_with_content,
+        mp::Utils,
+        (mpt::FileNameMatches(head_filename), _, Eq(true)));
+    EXPECT_CALL(mock_utils,
+                make_file_with_content(mpt::FileNameMatches(head_filename), _, Eq(true)));
+    EXPECT_CALL(mock_utils,
+                make_file_with_content(mpt::FileNameMatches(count_filename), _, Eq(true)))
         .WillOnce(Throw(std::runtime_error{"intentional"}));
 
     EXPECT_ANY_THROW(vm.take_snapshot({}, "", ""));
@@ -1276,8 +1273,11 @@ TEST_F(BaseVM, restoresGenericSnapshotInfoFileContents)
                                                  make_file_with_content,
                                                  mp::Utils,
                                                  (_, _, Eq(true)));
-    EXPECT_CALL(mock_utils, make_file_with_content(EndsWith(head_filename), _, Eq(true))).Times(2);
-    EXPECT_CALL(mock_utils, make_file_with_content(EndsWith(count_filename), _, Eq(true)))
+    EXPECT_CALL(mock_utils,
+                make_file_with_content(mpt::FileNameMatches(head_filename), _, Eq(true)))
+        .Times(2);
+    EXPECT_CALL(mock_utils,
+                make_file_with_content(mpt::FileNameMatches(count_filename), _, Eq(true)))
         .WillOnce(Throw(std::runtime_error{"intentional"}))
         .WillOnce(DoDefault());
 
@@ -1317,18 +1317,18 @@ TEST_F(BaseVM, rollsbackFailedRestore)
     mock_snapshotting();
 
     const mp::VMSpecs original_specs{
-        1,
-        mp::MemorySize{"1.5G"},
-        mp::MemorySize{"4G"},
-        "ab:ab:ab:ab:ab:ab",
-        {},
-        "me",
-        St::stopped,
-        {},
-        false,
-        {},
-        0,
-        "zone1",
+        .num_cores = 1,
+        .mem_size = mp::MemorySize{"1.5G"},
+        .disk_space = mp::MemorySize{"4G"},
+        .default_mac_address = "ab:ab:ab:ab:ab:ab",
+        .extra_interfaces = {},
+        .ssh_username = "me",
+        .state = St::stopped,
+        .mounts = {},
+        .deleted = false,
+        .metadata = {},
+        .clone_count = 0,
+        .zone = "zone1",
     };
 
     vm.take_snapshot(original_specs, "", "");
@@ -1372,10 +1372,43 @@ TEST_F(BaseVM, rollsbackFailedRestore)
     EXPECT_EQ(vm.take_snapshot(current_specs, "", "")->get_parent().get(), &last_snapshot);
 }
 
+TEST_F(BaseVM, rollsBackDescriptionOnFailedRestore)
+{
+    mock_snapshotting();
+
+    const mp::VMSpecs specs{};
+    const auto* snapshot_name = "snapshot1";
+    vm.take_snapshot(specs, snapshot_name, "");
+
+    ASSERT_EQ(snapshot_album.size(), 1);
+    auto& snapshot = *snapshot_album[0];
+
+    const std::vector<mp::NetworkInterface> snapshot_interfaces{{"id", "52:54:00:56:78:91", true}};
+    const auto orig_num_cores = vm.desc.num_cores;
+    const auto orig_interfaces = vm.desc.extra_interfaces;
+
+    EXPECT_CALL(snapshot, get_mounts).WillRepeatedly(ReturnRef(specs.mounts));
+    EXPECT_CALL(snapshot, get_metadata).WillRepeatedly(ReturnRef(specs.metadata));
+    EXPECT_CALL(snapshot, get_extra_interfaces).WillRepeatedly(Return(snapshot_interfaces));
+    EXPECT_CALL(snapshot, apply).WillOnce([this, orig_num_cores, &snapshot_interfaces] {
+        vm.desc.num_cores = orig_num_cores + 1;
+        vm.desc.extra_interfaces = snapshot_interfaces;
+    });
+    EXPECT_CALL(*mock_cloud_init_file_ops_injection.first,
+                update_cloud_init_with_new_extra_interfaces_and_new_id)
+        .WillOnce(Throw(std::runtime_error{"intentional"}));
+
+    auto current_specs = specs;
+    EXPECT_ANY_THROW(vm.restore_snapshot(snapshot_name, current_specs));
+
+    EXPECT_EQ(vm.desc.num_cores, orig_num_cores);
+    EXPECT_EQ(vm.desc.extra_interfaces, orig_interfaces);
+}
+
 TEST_F(BaseVM, waitForCloudInitNoErrorsAndDoneDoesNotThrow)
 {
     vm.simulate_cloud_init();
-    EXPECT_CALL(vm, current_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
     EXPECT_CALL(vm, ssh_exec).WillOnce(DoDefault());
 
     std::chrono::milliseconds timeout(1);
@@ -1385,7 +1418,7 @@ TEST_F(BaseVM, waitForCloudInitNoErrorsAndDoneDoesNotThrow)
 TEST_F(BaseVM, waitForCloudInitErrorTimesOutThrows)
 {
     vm.simulate_cloud_init();
-    EXPECT_CALL(vm, current_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::running));
     EXPECT_CALL(vm, ssh_exec).WillOnce(Throw(mp::SSHExecFailure{"no worky", 1}));
 
     std::chrono::milliseconds timeout(1);
@@ -1398,7 +1431,7 @@ TEST_F(BaseVM, waitForCloudInitErrorTimesOutThrows)
 TEST_F(BaseVM, waitForCloudInitVMDownReconnects)
 {
     vm.simulate_cloud_init();
-    EXPECT_CALL(vm, current_state)
+    EXPECT_CALL(vm, fetch_state)
         .WillOnce(Return(mp::VirtualMachine::State::running))    // when 1st waiting for cloud-init
         .WillOnce(Return(mp::VirtualMachine::State::restarting)) // when retrying to ssh
         .WillOnce(Return(mp::VirtualMachine::State::running));   // back waiting for cloud-init
@@ -1423,7 +1456,7 @@ TEST_P(TestWaitForSSHExceptions, waitForSSHUpRetriesOnExpectedException)
     static constexpr auto thrower = [](const auto& e) { throw e; };
 
     vm.simulate_waiting_for_ssh();
-    EXPECT_CALL(vm, current_state).WillRepeatedly(Return(mp::VirtualMachine::State::starting));
+    EXPECT_CALL(vm, fetch_state).WillRepeatedly(Return(mp::VirtualMachine::State::starting));
     EXPECT_CALL(vm, handle_state_update).WillRepeatedly(Return());
 
     auto timeout = std::chrono::milliseconds{100};
@@ -1594,7 +1627,7 @@ TEST_F(BaseVM, sshExecProcessPropagatesNonSSHExceptions)
 TEST_F(BaseVM, newSshSessionThrowsIfNotRunning)
 {
     StubBaseVirtualMachine stub{zone};
-    ASSERT_EQ(stub.current_state(), mp::VirtualMachine::State::stopped);
+    ASSERT_EQ(stub.fetch_state(), mp::VirtualMachine::State::stopped);
 
     try
     {
@@ -1647,7 +1680,7 @@ TEST_F(BaseVM, sshExecThrowsSSHExecFailureOnNonZeroExitCode)
 
 TEST_F(BaseVM, setUnavailableShutsdownRunning)
 {
-    ON_CALL(vm, current_state).WillByDefault(Return(St::running));
+    ON_CALL(vm, fetch_state).WillByDefault(Return(St::running));
     EXPECT_CALL(vm, shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff)).Times(1);
 
     vm.set_available(false);
@@ -1658,13 +1691,13 @@ TEST_F(BaseVM, setAvailableRemembersRunning)
     StubBaseVirtualMachine base_vm(zone, St::running);
 
     EXPECT_FALSE(base_vm.set_available(false));
-    ASSERT_EQ(base_vm.current_state(), St::unavailable);
+    ASSERT_EQ(base_vm.fetch_state(), St::unavailable);
 
     EXPECT_FALSE(base_vm.set_available(false));
-    ASSERT_EQ(base_vm.current_state(), St::unavailable);
+    ASSERT_EQ(base_vm.fetch_state(), St::unavailable);
 
     EXPECT_TRUE(base_vm.set_available(true));
-    EXPECT_EQ(base_vm.current_state(), St::stopped);
+    EXPECT_EQ(base_vm.fetch_state(), St::stopped);
 }
 
 TEST_F(BaseVM, setAvailableRemembersStopped)
@@ -1672,10 +1705,10 @@ TEST_F(BaseVM, setAvailableRemembersStopped)
     StubBaseVirtualMachine base_vm(zone, St::stopped);
 
     EXPECT_FALSE(base_vm.set_available(false));
-    ASSERT_EQ(base_vm.current_state(), St::unavailable);
+    ASSERT_EQ(base_vm.fetch_state(), St::unavailable);
 
     EXPECT_FALSE(base_vm.set_available(true));
-    EXPECT_EQ(base_vm.current_state(), St::stopped);
+    EXPECT_EQ(base_vm.fetch_state(), St::stopped);
 }
 
 TEST_F(BaseVM, coreImageDiskResizeReturnsAMessage)
@@ -1734,6 +1767,34 @@ TEST_F(BaseVM, resizeMemoryLeavesDescriptionWhenImplThrows)
     EXPECT_THROW(vm.mp::BaseVirtualMachine::resize_memory(new_size), std::runtime_error);
 
     EXPECT_EQ(vm.desc.mem_size, orig_mem_size);
+}
+
+TEST_F(BaseVM, addNetworkInterfaceCallsImplAndUpdatesDescription)
+{
+    const mp::NetworkInterface existing{"eth0", "52:54:00:00:00:01", true};
+    const mp::NetworkInterface new_if{"eth1", "52:54:00:00:00:02", false};
+    vm.desc.default_mac_address = "52:54:00:00:00:00";
+    vm.desc.extra_interfaces = {existing};
+
+    EXPECT_CALL(vm, add_network_interface_impl(new_if));
+    EXPECT_CALL(*mock_cloud_init_file_ops_injection.first,
+                add_extra_interface_to_cloud_init("52:54:00:00:00:00", new_if, _));
+
+    vm.mp::BaseVirtualMachine::add_network_interface(new_if);
+
+    EXPECT_THAT(vm.desc.extra_interfaces, ElementsAre(existing, new_if));
+}
+
+TEST_F(BaseVM, addNetworkInterfaceLeavesDescriptionWhenImplThrows)
+{
+    EXPECT_CALL(vm, add_network_interface_impl).WillOnce(Throw(std::runtime_error{"intentional"}));
+    EXPECT_CALL(*mock_cloud_init_file_ops_injection.first, add_extra_interface_to_cloud_init)
+        .Times(0);
+
+    EXPECT_THROW(vm.mp::BaseVirtualMachine::add_network_interface({"eth1", "", true}),
+                 std::runtime_error);
+
+    EXPECT_THAT(vm.desc.extra_interfaces, IsEmpty());
 }
 
 } // namespace

@@ -33,6 +33,7 @@
 #include <multipass/exceptions/ssh_exception.h>
 #include <multipass/utils.h>
 #include <multipass/vm_mount.h>
+#include <shared/virtual_machine_mounts.h>
 
 namespace mp = multipass;
 namespace mpt = multipass::test;
@@ -183,7 +184,7 @@ struct QemuMountHandlerFailCommand : public QemuMountHandlerTest,
 
 TEST_F(QemuMountHandlerTest, mountFailsWhenVmNotStopped)
 {
-    EXPECT_CALL(vm, current_state()).WillOnce(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(vm, fetch_state()).WillOnce(Return(mp::VirtualMachine::State::running));
     MP_EXPECT_THROW_THAT(mp::QemuMountHandler(&vm, &key_provider, default_target, mount),
                          mp::NativeMountNeedsStoppedVMException,
                          mpt::match_what(AllOf(HasSubstr("Please stop the instance"),
@@ -215,15 +216,56 @@ TEST_F(QemuMountHandlerTest, mountHandlesMountArgs)
         const auto gid_arg = QString{"gid_map=%1:%2,"}
                                  .arg(gid_mappings.front().first)
                                  .arg(gid_mappings.front().second);
+        const auto tag = tag_from_target(default_target);
+#if defined Q_PROCESSOR_S390
+        EXPECT_EQ(mount_args.begin()->second.second.join(' ').toStdString(),
+                  fmt::format("-fsdev local,security_model=passthrough,{}{}path={},id={} "
+                              "-device virtio-9p-ccw,fsdev={},mount_tag={}",
+                              uid_arg,
+                              gid_arg,
+                              mount.get_source_path(),
+                              tag,
+                              tag,
+                              tag));
+#else
         EXPECT_EQ(mount_args.begin()->second.second.join(' ').toStdString(),
                   fmt::format("-virtfs local,security_model=passthrough,{}{}path={},mount_tag={}",
                               uid_arg,
                               gid_arg,
                               mount.get_source_path(),
-                              tag_from_target(default_target)));
+                              tag));
+#endif
     }
 
     EXPECT_EQ(mount_args.size(), 0);
+}
+
+TEST_F(QemuMountHandlerTest, replacingMountPreservesReplacementArguments)
+{
+    mp::VirtualMachineMounts mounts{
+        "vm",
+        [&](const std::string& target, const mp::VMMount& spec) {
+            return std::make_unique<mp::QemuMountHandler>(&vm, &key_provider, target, spec);
+        },
+        [](const auto&) {}};
+    mounts.load({{default_target, mount}});
+
+    EXPECT_CALL(mock_file_ops, status)
+        .WillOnce(Return(mp::fs::file_status{mp::fs::file_type::directory, mp::fs::perms::all}));
+    EXPECT_CALL(vm, modifiable_mount_args).WillOnce(ReturnRef(mount_args));
+    EXPECT_CALL(mock_file_ops, weakly_canonical).WillOnce(Return(mp::fs::path{"new-source"}));
+    const mp::VMMount replacement{"new-source",
+                                  gid_mappings,
+                                  uid_mappings,
+                                  mp::VMMount::MountType::Native};
+
+    mounts.replace({{default_target, replacement}});
+
+    EXPECT_EQ(mounts.specs().at(default_target), replacement);
+    const auto tag = tag_from_target(default_target);
+    ASSERT_TRUE(mount_args.contains(tag));
+    EXPECT_EQ(mount_args.at(tag).first, replacement.get_source_path());
+    mounts.unload();
 }
 
 TEST_F(QemuMountHandlerTest, mountLogsInit)
@@ -239,7 +281,7 @@ TEST_F(QemuMountHandlerTest, mountLogsInit)
 TEST_F(QemuMountHandlerTest, recoverFromSuspended)
 {
     mount_args[tag_from_target(default_target)] = {};
-    EXPECT_CALL(vm, current_state()).WillOnce(Return(mp::VirtualMachine::State::suspended));
+    EXPECT_CALL(vm, fetch_state()).WillOnce(Return(mp::VirtualMachine::State::suspended));
     logger_scope.mock_logger->expect_log(
         mpl::Level::info,
         fmt::format("Found native mount {} => {} in '{}' while suspended",
@@ -385,12 +427,16 @@ TEST_P(QemuMountHandlerFailCommand, throwOnFail)
         std::string ok_output;
     };
     const std::vector<Step> sequence = {
-        {command_get_existing_parent("/home/ubuntu/target"), "P=\"/home/ubuntu/target\"", parent},
-        {"id -u", "id -u", "1000"},
-        {"id -g", "id -g", "1000"},
-        {command_mkdir(parent, missing), "mkdir", ""},
-        {command_chown(parent, missing, 1000, 1000), "chown", ""},
-        {command_mount("target"), "mount -t 9p", ""},
+        {.full_cmd = command_get_existing_parent("/home/ubuntu/target"),
+         .pattern = "P=\"/home/ubuntu/target\"",
+         .ok_output = parent},
+        {.full_cmd = "id -u", .pattern = "id -u", .ok_output = "1000"},
+        {.full_cmd = "id -g", .pattern = "id -g", .ok_output = "1000"},
+        {.full_cmd = command_mkdir(parent, missing), .pattern = "mkdir", .ok_output = ""},
+        {.full_cmd = command_chown(parent, missing, 1000, 1000),
+         .pattern = "chown",
+         .ok_output = ""},
+        {.full_cmd = command_mount("target"), .pattern = "mount -t 9p", .ok_output = ""},
     };
 
     for (const auto& [full_cmd, pattern, ok_output] : sequence)

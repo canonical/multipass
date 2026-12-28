@@ -25,19 +25,22 @@
 #include <hcs/hcs_virtual_machine.h>
 #include <hcs/hcs_virtual_machine_exceptions.h>
 #include <hcs/hcs_virtual_machine_resources.h>
-#include <hcs/util/string_conversion.h>
 
 #include <multipass/constants.h>
 #include <multipass/platform.h>
 #include <multipass/top_catch_all.h>
 #include <multipass/utils.h>
 #include <multipass/vm_specs.h>
+#include <shared/windows/file_utils.h>
 #include <shared/windows/net_io_api.h>
+#include <shared/windows/wchar_conversion.h>
 #include <shared/windows/windows_feature_status.h>
 
 #include <computenetwork.h>
 
 #include <fmt/std.h> // for the std::filesystem::path formatter
+
+#include <algorithm>
 
 namespace
 {
@@ -45,19 +48,15 @@ void update_adapter_authorizations(std::vector<multipass::NetworkInterfaceInfo>&
                                    const std::vector<multipass::NetworkInterfaceInfo>& switches)
 {
     for (auto& adapter : adapters)
-        adapter.needs_authorization = std::none_of(
-            switches.cbegin(),
-            switches.cend(),
-            [&adapter](const auto& switch_) {
-                return std::find(switch_.links.cbegin(), switch_.links.cend(), adapter.id) !=
-                       switch_.links.cend();
-            });
+        adapter.needs_authorization = std::ranges::none_of(switches, [&adapter](const auto& s) {
+            return std::ranges::contains(s.links, adapter.id);
+        });
 }
 
 NET_LUID luid_for_hcn_network(const std::string& network_name)
 {
     using namespace multipass::hyperv;
-    const auto alias = fmt::format(L"vEthernet ({})", to_wstring(network_name));
+    const auto alias = fmt::format(L"vEthernet ({})", multipass::utf8_to_wchar(network_name));
 
     NET_LUID luid{};
     if (const auto ret = MP_NETIOAPI.ConvertInterfaceAliasToLuid(alias.c_str(), &luid);
@@ -169,6 +168,15 @@ VMImage HCSVirtualMachineFactory::prepare_source_image(const VMImage& source_ima
 void HCSVirtualMachineFactory::prepare_instance_image(const VMImage& instance_image,
                                                       const VirtualMachineDescription& desc)
 {
+    // qemu-img creates sparse files, which the virtdisk API refuses to open. Images copied from
+    // the cache aren't sparse; for those, this is a no-op.
+    if (const auto ec = clear_sparse_flag(instance_image.image_path))
+    {
+        throw ImageResizeException{"Failed to clear sparse flag of VHDX file `{}`: {}",
+                                   instance_image.image_path,
+                                   ec.message()};
+    }
+
     // Resize the instance image to the desired size
     const auto resize_result = VirtDisk().resize_virtual_disk(instance_image.image_path,
                                                               desc.disk_space.in_bytes());

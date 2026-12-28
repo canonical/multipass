@@ -34,6 +34,7 @@ public:
 
     void read_console() override {};
     void write_console() override {};
+    void signal_session_finished() override {};
     void exit_console() override {};
 
     void handle_runtime_events() override;

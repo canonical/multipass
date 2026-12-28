@@ -1,0 +1,3 @@
+# Store-side failures while processing a `snapcraft upload`.
+Error checking upload uniqueness
+\[500\] Internal Server Error

@@ -4,7 +4,7 @@ import 'copyable_text.dart';
 
 class DisplayField extends StatelessWidget {
   final String? label;
-  final TextStyle labelStyle;
+  final TextStyle? labelStyle;
   final String? text;
   final double width;
   final bool copyable;
@@ -12,7 +12,7 @@ class DisplayField extends StatelessWidget {
   const DisplayField({
     super.key,
     this.label,
-    this.labelStyle = const TextStyle(fontSize: 16),
+    this.labelStyle,
     this.text,
     this.width = 360,
     this.copyable = false,

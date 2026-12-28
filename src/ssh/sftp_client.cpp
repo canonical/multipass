@@ -27,17 +27,91 @@
 #include <multipass/ssh/throw_on_error.h>
 #include <multipass/utils.h>
 
+#include <algorithm>
 #include <array>
 #include <fcntl.h>
 #include <fmt/std.h>
 #include <functional>
+#include <iterator>
+#include <string_view>
+
+#include <QRegularExpression>
 
 constexpr int file_mode = 0664;
 const std::string stream_file_name{"stream_output.dat"};
 const char* log_category = "sftp";
 
+namespace
+{
+bool has_wildcards(const std::string_view value)
+{
+    return value.find_first_of("*?[") != std::string_view::npos;
+}
+
+std::vector<std::string> split_remote_path(const std::string_view path)
+{
+    std::vector<std::string> components;
+    for (std::size_t begin = 0; begin < path.size();)
+    {
+        begin = path.find_first_not_of('/', begin);
+        if (begin == std::string_view::npos)
+            break;
+
+        const auto end = path.find('/', begin);
+        components.emplace_back(path.substr(begin, end - begin));
+        begin = end;
+    }
+    return components;
+}
+
+std::string append_remote_component(const std::string_view path, const std::string_view component)
+{
+    if (path.empty())
+        return std::string{component};
+    if (path == "/")
+        return fmt::format("/{}", component);
+    return fmt::format("{}/{}", path, component);
+}
+
+bool wildcard_matches(const std::string_view pattern,
+                      const std::string_view name,
+                      const QRegularExpression& expression)
+{
+    if (name.starts_with('.') && !pattern.starts_with('.'))
+        return false;
+
+    return expression.match(QString::fromStdString(std::string{name})).hasMatch();
+}
+} // namespace
+
 namespace multipass
 {
+namespace
+{
+enum class RemoteEntryType
+{
+    missing,
+    non_directory,
+    directory,
+};
+
+RemoteEntryType remote_entry_type(sftp_session sftp, const std::string& path)
+{
+    if (auto attr = mp_sftp_stat(sftp, path.c_str()))
+        return attr->type == SSH_FILEXFER_TYPE_DIRECTORY ? RemoteEntryType::directory
+                                                         : RemoteEntryType::non_directory;
+
+    // A missing entry simply stops matching; other failures, such as permission problems,
+    // must not silently truncate the transfer.
+    if (MP_LIBSSH.sftp_get_error(sftp) != SSH_FX_NO_SUCH_FILE)
+        throw SFTPError{"cannot access remote path '{}': {}",
+                        path,
+                        MP_LIBSSH.ssh_get_error(sftp->session)};
+
+    return RemoteEntryType::missing;
+}
+} // namespace
+
 namespace mpl = logging;
 
 SFTPSessionUPtr make_sftp_session(ssh_session session)
@@ -72,8 +146,110 @@ SFTPClient::SFTPClient(SSHSessionUPtr ssh_session)
 
 bool SFTPClient::is_remote_dir(const fs::path& path)
 {
-    auto attr = mp_sftp_stat(sftp.get(), path.string().c_str());
+    const auto remote_path = path.generic_string();
+    auto attr = mp_sftp_stat(sftp.get(), remote_path.c_str());
     return attr && attr->type == SSH_FILEXFER_TYPE_DIRECTORY;
+}
+
+std::vector<fs::path> SFTPClient::expand_remote_path(const fs::path& path)
+{
+    const auto remote_path = path.generic_string();
+
+    // A literal path takes precedence, so names containing wildcard characters (such as
+    // "a_[0].txt") can still be transferred without escaping the brackets.
+    if (!has_wildcards(remote_path) || mp_sftp_stat(sftp.get(), remote_path.c_str()))
+        return {path};
+
+    auto candidates = std::vector<std::string>{remote_path.starts_with('/') ? "/" : ""};
+    auto expanded_pattern = false;
+
+    for (const auto& component : split_remote_path(remote_path))
+    {
+        if (!has_wildcards(component))
+        {
+            std::transform(candidates.begin(),
+                           candidates.end(),
+                           candidates.begin(),
+                           [&component](const auto& candidate) {
+                               return append_remote_component(candidate, component);
+                           });
+
+            if (expanded_pattern)
+            {
+                std::erase_if(candidates, [this](const auto& candidate) {
+                    return remote_entry_type(sftp.get(), candidate) == RemoteEntryType::missing;
+                });
+                if (candidates.empty())
+                    throw SFTPError{"no matches found: {}", path};
+            }
+            continue;
+        }
+
+        std::vector<std::string> matches;
+        const QRegularExpression expression{
+            QRegularExpression::wildcardToRegularExpression(QString::fromStdString(component))};
+        for (const auto& candidate : candidates)
+        {
+            const auto directory_path = candidate.empty() ? "." : candidate;
+            auto directory = mp_sftp_opendir(sftp.get(), directory_path.c_str());
+            if (!directory)
+            {
+                // Once a wildcard has been expanded, a candidate may be a regular file that
+                // matched it; descending into it then legitimately fails. OpenSSH reports
+                // ENOTDIR as SSH_FX_NO_SUCH_FILE, so only that error is treated as a
+                // non-matching branch. Permission or connection failures must fail the
+                // transfer instead of silently dropping matches.
+                // TODO: distinguish a vanished entry from a non-directory; SFTP v3 reports
+                // both as SSH_FX_NO_SUCH_FILE.
+                if (expanded_pattern && MP_LIBSSH.sftp_get_error(sftp.get()) == SSH_FX_NO_SUCH_FILE)
+                    continue;
+
+                throw SFTPError{"cannot open remote directory '{}': {}",
+                                directory_path,
+                                MP_LIBSSH.ssh_get_error(sftp->session)};
+            }
+
+            while (auto entry = mp_sftp_readdir(sftp.get(), directory.get()))
+            {
+                const std::string_view name{entry->name};
+                if (name != "." && name != ".." && wildcard_matches(component, name, expression))
+                    matches.emplace_back(append_remote_component(candidate, name));
+            }
+
+            if (!MP_LIBSSH.sftp_dir_eof(directory.get()))
+                throw SFTPError{"cannot read remote directory '{}': {}",
+                                directory_path,
+                                MP_LIBSSH.ssh_get_error(sftp->session)};
+        }
+
+        if (matches.empty())
+            throw SFTPError{"no matches found: {}", path};
+
+        std::sort(matches.begin(), matches.end());
+        matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
+        candidates = std::move(matches);
+        expanded_pattern = true;
+    }
+
+    // Splitting the pattern drops a trailing slash, so restore its meaning here: a source
+    // ending in '/' only matches directories.
+    if (remote_path.ends_with('/'))
+    {
+        std::erase_if(candidates, [this](const auto& candidate) {
+            return remote_entry_type(sftp.get(), candidate) != RemoteEntryType::directory;
+        });
+
+        if (candidates.empty())
+            throw SFTPError{"no matches found: {}", path};
+    }
+
+    std::vector<fs::path> paths;
+    paths.reserve(candidates.size());
+    std::transform(candidates.begin(),
+                   candidates.end(),
+                   std::back_inserter(paths),
+                   [](auto& candidate) { return fs::path{std::move(candidate)}; });
+    return paths;
 }
 
 bool SFTPClient::push(const fs::path& source_path, const fs::path& target_path, const Flags flags)
@@ -117,9 +293,8 @@ catch (const SFTPError& e)
 bool SFTPClient::pull(const fs::path& source_path, const fs::path& target_path, const Flags flags)
 try
 {
-    auto source = source_path.string();
-    utils::trim_end(source,
-                    [](char ch) { return ch == '/' || ch == fs::path::preferred_separator; });
+    auto source = source_path.generic_string();
+    utils::trim_end(source, [](char ch) { return ch == '/'; });
 
     if (is_remote_dir(source_path))
     {
@@ -170,16 +345,27 @@ void SFTPClient::push_file(const fs::path& source_path, const fs::path& target_p
 
 void SFTPClient::pull_file(const fs::path& source_path, const fs::path& target_path)
 {
-    auto local_file =
-        MP_FILEOPS.open_write(target_path, std::ios_base::out | std::ios_base::binary);
+    std::error_code existed_err;
+    const auto pre_existed = MP_FILEOPS.exists(target_path, existed_err);
+    if (existed_err)
+        throw SFTPError{"Cannot determine if local file {} exists: {}",
+                        target_path,
+                        existed_err.message()};
+
+    auto local_file = MP_FILEOPS.open_write(target_path,
+                                            std::ios_base::out | std::ios_base::binary);
     if (local_file->fail())
         throw SFTPError{"cannot open local file {}: {}", target_path, strerror(errno)};
 
     do_pull_file(source_path, *local_file);
 
-    auto source_perms = mp_sftp_stat(sftp.get(), source_path.string().c_str())->permissions;
-    if (!MP_PLATFORM.set_permissions(target_path, static_cast<fs::perms>(source_perms)))
-        throw SFTPError{"cannot set permissions for local file {}", target_path};
+    if (!pre_existed)
+    {
+        const auto remote_source = source_path.generic_string();
+        auto source_perms = mp_sftp_stat(sftp.get(), remote_source.c_str())->permissions;
+        if (!MP_PLATFORM.set_permissions(target_path, static_cast<fs::perms>(source_perms)))
+            throw SFTPError{"cannot set permissions for local file {}", target_path};
+    }
 
     if (local_file->fail())
         throw SFTPError{"cannot write to local file {}: {}", target_path, strerror(errno)};
@@ -289,32 +475,44 @@ bool SFTPClient::pull_dir(const fs::path& source_path, const fs::path& target_pa
 
     auto remote_iter = MP_SFTPUTILS.make_SFTPDirIterator(sftp.get(), source_path);
 
-    std::vector<std::pair<fs::path, mode_t>> subdirectory_perms{
-        {target_path, mp_sftp_stat(sftp.get(), source_path.string().c_str())->permissions}};
+    std::vector<std::pair<fs::path, mode_t>> subdirectory_perms;
 
+    const auto normalized_target = MP_FILEOPS.weakly_canonical(target_path);
     while (remote_iter->hasNext())
     {
         try
         {
             const auto entry = remote_iter->next();
-            const auto local_file_path =
-                target_path / (entry->name + source_path.string().size() + 1);
+            const auto filename_component = fs::path(entry->name).lexically_relative(source_path);
+            const auto normalized_local_file = MP_FILEOPS.weakly_canonical(target_path /
+                                                                           filename_component);
+            auto [it_base, it_path] = std::mismatch(normalized_target.begin(),
+                                                    normalized_target.end(),
+                                                    normalized_local_file.begin(),
+                                                    normalized_local_file.end());
+            if (it_base != normalized_target.end())
+                throw SFTPError{"remote entry {:?} would be written outside {}",
+                                std::string_view{entry->name},
+                                target_path};
 
             switch (entry->type)
             {
             case SSH_FILEXFER_TYPE_REGULAR:
             {
-                pull_file(entry->name, local_file_path);
+                pull_file(entry->name, normalized_local_file);
                 break;
             }
             case SSH_FILEXFER_TYPE_DIRECTORY:
             {
-                if (MP_FILEOPS.create_directory(local_file_path, err); err)
+                const auto pre_existed = MP_FILEOPS.exists(normalized_local_file, err);
+
+                if (MP_FILEOPS.create_directory(normalized_local_file, err); err)
                     throw SFTPError{"cannot create local directory {}: {}",
-                                    local_file_path,
+                                    normalized_local_file,
                                     err.message()};
 
-                subdirectory_perms.emplace_back(local_file_path, entry->permissions);
+                if (!pre_existed)
+                    subdirectory_perms.emplace_back(normalized_local_file, entry->permissions);
                 break;
             }
             case SSH_FILEXFER_TYPE_SYMLINK:
@@ -325,16 +523,17 @@ bool SFTPClient::pull_dir(const fs::path& source_path, const fs::path& target_pa
                                     entry->name,
                                     MP_LIBSSH.ssh_get_error(sftp->session)};
 
-                if (MP_FILEOPS.is_directory(local_file_path, err))
+                if (MP_FILEOPS.is_directory(normalized_local_file, err))
                     throw SFTPError{"cannot overwrite local directory {} with non-directory",
-                                    local_file_path};
+                                    normalized_local_file};
 
-                if (MP_FILEOPS.remove(local_file_path, err); !err)
-                    if (MP_FILEOPS.create_symlink(link_target.get(), local_file_path, err); !err)
+                if (MP_FILEOPS.remove(normalized_local_file, err); !err)
+                    if (MP_FILEOPS.create_symlink(link_target.get(), normalized_local_file, err);
+                        !err)
                         break;
 
                 throw SFTPError{"cannot create local symlink {}: {}",
-                                local_file_path,
+                                normalized_local_file,
                                 err.message()};
             }
             default:
@@ -397,7 +596,8 @@ void SFTPClient::do_push_file(std::istream& source, const fs::path& target_path)
 
 void SFTPClient::do_pull_file(const fs::path& source_path, std::ostream& target)
 {
-    auto remote_file = mp_sftp_open(sftp.get(), source_path.string().c_str(), O_RDONLY, 0);
+    const auto remote_path = source_path.generic_string();
+    auto remote_file = mp_sftp_open(sftp.get(), remote_path.c_str(), O_RDONLY, 0);
     if (!remote_file)
         throw SFTPError{"cannot open remote file {}: {}",
                         source_path,

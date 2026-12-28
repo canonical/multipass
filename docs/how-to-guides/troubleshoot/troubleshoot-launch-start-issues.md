@@ -36,7 +36,7 @@ Follow these steps to diagnose your issue and identify the most likely scenario:
     sudo tcpdump -i <bridge> udp port 67 and port 68
     ```
 
-    You will need to replace `<bridge>` with `mpqemubr0` on Linux and with `bridge100` on macOS.
+    On Linux, check the zone with `multipass info <instance>` and replace `<bridge>` with its bridge name. For example, `zone1` uses `mpqemubrzone1`. Before Multipass 1.17, use `mpqemubr0`. On macOS, use `bridge100`.
 
     ```{note}
     Note that, on macOS, `bridge100` is a virtual network interface that only appears when at least a VM is running.
@@ -148,7 +148,35 @@ Here are some options to attempt recovery:
 (launch-start-issues-no-ip-assigned)=
 ### No IP assigned
 
-Sometimes VMs request an IP address, but don't obtain one. That can happen because of interference from other software, VPNs, network misconfiguration and, firewall settings.
+If DHCP requests go unanswered, check for firewall rules, VPNs and conflicting network settings.
+
+#### [Linux, QEMU driver] Firewall blocks DHCP
+
+**What you'll see**
+
+`multipass start` times out. The packet capture shows DHCP requests but no replies.
+
+**What's happening**
+
+The host firewall may be blocking DHCP requests on the instance's bridge.
+
+**How to fix it**
+
+On the host, allow DHCP on the bridge you checked with `tcpdump`.
+
+On Fedora and other hosts using `firewalld`, run `sudo firewall-cmd --get-active-zones`. If the bridge is in a zone dedicated to Multipass, use that `firewalld` zone's name below. For a shared or default zone, ask your administrator for a bridge-specific rule.
+
+```{code-block} text
+sudo firewall-cmd --zone=<firewall-zone> --add-service=dhcp
+```
+
+With **UFW**, run:
+
+```{code-block} text
+sudo ufw allow in on <bridge> proto udp from any port 68 to any port 67
+```
+
+Retry `multipass start <instance>`. If `firewalld` was blocking DHCP, rerun the `--add-service` command with `--permanent` to save the rule.
 
 #### [macOS, QEMU driver] Firewall blocks `bootp`
 
@@ -216,7 +244,9 @@ chpasswd: { expire: false }
 
 - At this point, the initialisation continues in the background, even if you interrupt the launch command or if it times out.
 
-- So if you wait for a little while longer, your instance may eventually finish setting up. When it does, it will have this file: `/var/lib/cloud/instance/boot-finished`.
+- Run `multipass list` or `multipass info <vm-name>` to find the instance and check its state. You can check cloud-init's status with `multipass exec <vm-name> -- cloud-init status`.
+
+- If you wait for a little while longer, your instance may eventually finish setting up. When it does, it will have this file: `/var/lib/cloud/instance/boot-finished`.
     * Consider passing a longer timeout to the `launch` command. For example, `multipass launch --timeout 1000` sets the launch timeout to 1000 seconds.
 
 * You can use `multipass shell` to get a shell in the instance when Multipass is waiting for cloud-init to finish. To diagnose problems, inspect cloud-init's logs in `/var/log/cloud-init*log`.

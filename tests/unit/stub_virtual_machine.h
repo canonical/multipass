@@ -64,9 +64,19 @@ struct StubVirtualMachine final : public VirtualMachine
         return false;
     }
 
-    State current_state() override
+    State fetch_state() override
     {
-        return State::stopped;
+        return state;
+    }
+
+    void set_running() override
+    {
+        state = State::running;
+    }
+
+    void set_delayed_shutdown() override
+    {
+        state = State::delayed_shutdown;
     }
 
     int ssh_port() override
@@ -118,7 +128,31 @@ struct StubVirtualMachine final : public VirtualMachine
     {
     }
 
-    void handle_state_update() override
+    int get_num_cores() const override
+    {
+        return 1;
+    }
+
+    MemorySize get_mem_size() const override
+    {
+        return MemorySize{};
+    }
+
+    MemorySize get_disk_space() const override
+    {
+        return MemorySize{};
+    }
+
+    int get_clone_count() const override
+    {
+        return 0;
+    }
+
+    void increment_clone_count() override
+    {
+    }
+
+    void set_deleted(bool) override
     {
     }
 
@@ -134,7 +168,7 @@ struct StubVirtualMachine final : public VirtualMachine
     {
     }
 
-    void add_network_interface(int, const std::string&, const NetworkInterface&) override
+    void add_network_interface(const NetworkInterface&) override
     {
     }
 
@@ -142,6 +176,11 @@ struct StubVirtualMachine final : public VirtualMachine
                                                             const VMMount&) override
     {
         return std::make_unique<StubMountHandler>();
+    }
+
+    VMMountMap get_mounts() const override
+    {
+        return {};
     }
 
     SnapshotVista view_snapshots(SnapshotPredicate) const override
@@ -231,6 +270,9 @@ struct StubVirtualMachine final : public VirtualMachine
     std::string name;
     StubAvailabilityZone zone{};
     std::unique_ptr<TempDir> tmp_dir;
+
+private:
+    State state{State::stopped};
 };
 } // namespace test
 } // namespace multipass

@@ -25,6 +25,7 @@
 #include "mock_cert_provider.h"
 #include "mock_daemon.h"
 #include "mock_daemon_rpc_context.h"
+#include "mock_dns_provider.h"
 #include "mock_environment_helpers.h"
 #include "mock_file_ops.h"
 #include "mock_image_host.h"
@@ -67,6 +68,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <ostream>
@@ -174,6 +176,53 @@ TEST_F(Daemon, buildsConfig)
     auto config = config_builder.build();
     EXPECT_EQ(config->ssh_username, "ubuntu");
     EXPECT_THAT(config->image_hosts, Not(IsEmpty()));
+}
+
+TEST_F(Daemon, startsDnsProvider)
+{
+    auto dns_provider = std::make_unique<StrictMock<mpt::MockDnsProvider>>();
+    EXPECT_CALL(*dns_provider, start(Eq(mp::default_dns_domain)));
+    config_builder.dns_provider = std::move(dns_provider);
+
+    mp::Daemon daemon{config_builder.build()};
+}
+
+TEST_F(Daemon, startsDespiteDnsProviderFailingToStart)
+{
+    auto dns_provider = std::make_unique<NiceMock<mpt::MockDnsProvider>>();
+    EXPECT_CALL(*dns_provider, start).WillOnce(Throw(std::runtime_error{"address in use"}));
+    config_builder.dns_provider = std::move(dns_provider);
+
+    EXPECT_NO_THROW(mp::Daemon{config_builder.build()});
+}
+
+TEST_F(Daemon, stopsResolvingInstancesThatBecomeUnreachable)
+{
+    auto dns_provider = std::make_unique<StrictMock<mpt::MockDnsProvider>>();
+    EXPECT_CALL(*dns_provider, start(Eq(mp::default_dns_domain)));
+    EXPECT_CALL(*dns_provider, remove_host(Eq("stopped-vm")));
+    EXPECT_CALL(*dns_provider, remove_host(Eq("suspended-vm")));
+    EXPECT_CALL(*dns_provider, remove_host(Eq("unavailable-vm")));
+    config_builder.dns_provider = std::move(dns_provider);
+
+    mp::Daemon daemon{config_builder.build()};
+    mp::VMStatusMonitor& monitor = daemon; // as instances report their state
+    monitor.persist_state_for("stopped-vm", mp::VirtualMachine::State::stopped);
+    monitor.persist_state_for("suspended-vm", mp::VirtualMachine::State::suspended);
+    monitor.persist_state_for("unavailable-vm", mp::VirtualMachine::State::unavailable);
+    monitor.persist_state_for("running-vm", mp::VirtualMachine::State::running);
+    monitor.persist_state_for("restarting-vm", mp::VirtualMachine::State::restarting);
+}
+
+TEST_F(Daemon, survivesDnsProviderFailingToStopResolving)
+{
+    auto dns_provider = std::make_unique<NiceMock<mpt::MockDnsProvider>>();
+    EXPECT_CALL(*dns_provider, remove_host).WillOnce(Throw(std::runtime_error{"unavailable"}));
+    config_builder.dns_provider = std::move(dns_provider);
+
+    mp::Daemon daemon{config_builder.build()};
+    mp::VMStatusMonitor& monitor = daemon;
+    EXPECT_NO_THROW(monitor.persist_state_for("stopped-vm", mp::VirtualMachine::State::stopped));
 }
 
 TEST_F(Daemon, receivesCommandsAndCallsCorrespondingSlot)
@@ -457,19 +506,14 @@ TEST_F(Daemon, ensureThatOnRestartFutureCompletes)
     // This VM was running before, but not now.
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRefOfCopy(std::string{"yakety-yak"}));
-    EXPECT_CALL(*mock_vm, current_state).WillOnce(Return(mp::VirtualMachine::State::stopped));
+    EXPECT_CALL(*mock_vm, fetch_state).WillOnce(Return(mp::VirtualMachine::State::stopped));
     EXPECT_CALL(*mock_vm, start).Times(1);
 
     mp::Signal sig;
-    // handle_state_update is called by the finished() handler of the future. If it's called, then
-    // everything's ok.
-    EXPECT_CALL(*mock_vm, handle_state_update).WillOnce([&sig] {
-        // Ensure that handle_state_update is delayed until daemon's destructor call.
-        sig.wait();
-        // Wait a bit to ensure that daemon's destructor has been run
-        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    EXPECT_CALL(*mock_vm, set_running).Times(1);
+    EXPECT_CALL(*mock_vm, wait_until_ssh_up).WillOnce([&sig](auto) {
+        EXPECT_TRUE(sig.wait_for(std::chrono::seconds{5}));
     });
-    EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_factory, create_virtual_machine).WillOnce(Return(std::move(mock_vm)));
 
     {
@@ -491,11 +535,11 @@ TEST_F(Daemon, startsPreviouslyRunningVmsBack)
     // This VM was running before, but not now.
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
-    EXPECT_CALL(*mock_vm, current_state)
+    EXPECT_CALL(*mock_vm, fetch_state)
         .Times(1)
         .WillRepeatedly(Return(mp::VirtualMachine::State::stopped));
     EXPECT_CALL(*mock_vm, start).Times(1);
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(1);
+    EXPECT_CALL(*mock_vm, set_running).Times(1);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_factory, create_virtual_machine)
         .WillOnce([vm = std::move(mock_vm)](
@@ -523,11 +567,11 @@ TEST_F(Daemon, callsOnRestartForAlreadyRunningVmsOnConstruction)
     // This VM was running before, but not now.
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
-    EXPECT_CALL(*mock_vm, current_state)
+    EXPECT_CALL(*mock_vm, fetch_state)
         .Times(1)
         .WillRepeatedly(Return(mp::VirtualMachine::State::running));
     EXPECT_CALL(*mock_vm, start).Times(0);
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(1);
+    EXPECT_CALL(*mock_vm, set_running).Times(1);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_factory, create_virtual_machine).WillOnce(Return(std::move(mock_vm)));
 
@@ -547,11 +591,11 @@ TEST_F(Daemon, callsOnRestartForAlreadyStartingVmsOnConstruction)
     // This VM was running before, but not now.
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
-    EXPECT_CALL(*mock_vm, current_state)
+    EXPECT_CALL(*mock_vm, fetch_state)
         .Times(1)
         .WillRepeatedly(Return(mp::VirtualMachine::State::starting));
     EXPECT_CALL(*mock_vm, start).Times(0);
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(1);
+    EXPECT_CALL(*mock_vm, set_running).Times(1);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_factory, create_virtual_machine).WillOnce(Return(std::move(mock_vm)));
 
@@ -572,9 +616,9 @@ TEST_F(Daemon, updatesTheDeletedButNonStoppedVmState)
     // This VM was running before, but not now.
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
-    EXPECT_CALL(*mock_vm, current_state).Times(0);
+    EXPECT_CALL(*mock_vm, fetch_state).Times(0);
     EXPECT_CALL(*mock_vm, start).Times(0);
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(0);
+    EXPECT_CALL(*mock_vm, set_running).Times(0);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(0);
 
     EXPECT_CALL(*mock_factory, create_virtual_machine).WillOnce(Return(std::move(mock_vm)));
@@ -587,6 +631,12 @@ TEST_F(Daemon, updatesTheDeletedButNonStoppedVmState)
     logger_scope.mock_logger->expect_log(
         mpl::Level::warning,
         fmt::format("{} is deleted but has incompatible state", vm_props.name));
+
+    // there are no vault records to migrate the image from
+    logger_scope.mock_logger->expect_log(
+        mpl::Level::warning,
+        fmt::format("Could not load the description of {}", vm_props.name));
+
     mp::Daemon daemon{std::move(cfg)};
 }
 
@@ -872,7 +922,7 @@ MATCHER_P(YAMLNodeContainsSubString, val, "")
         return false;
     }
 
-    return arg[0].Scalar().find(val) != std::string::npos;
+    return arg[0].Scalar().contains(val);
 }
 
 MATCHER_P2(YAMLNodeContainsStringArray, key, values, "")
@@ -1343,8 +1393,12 @@ TEST_F(Daemon, readsMacAddressesFromJson)
 
     std::string mac_addr("52:54:00:73:76:28");
     std::vector<mp::NetworkInterface> extra_interfaces{
-        mp::NetworkInterface{"wlx60e3270f55fe", "52:54:00:bd:19:41", true},
-        mp::NetworkInterface{"enp3s0", "01:23:45:67:89:ab", false}};
+        mp::NetworkInterface{.id = "wlx60e3270f55fe",
+                             .mac_address = "52:54:00:bd:19:41",
+                             .auto_mode = true},
+        mp::NetworkInterface{.id = "enp3s0",
+                             .mac_address = "01:23:45:67:89:ab",
+                             .auto_mode = false}};
 
     const auto [temp_dir,
                 filename] = plant_instance_json(fake_json_contents(mac_addr, extra_interfaces));
@@ -1519,11 +1573,7 @@ TEST_F(Daemon, launchesWithValidNetworkInterface)
     hosts.push_back(config_builder.image_hosts.back().get());
 
     mp::URLDownloader downloader(std::chrono::milliseconds(1));
-    mp::DefaultVMImageVault default_vault(hosts,
-                                          &downloader,
-                                          mp::Path("/"),
-                                          mp::Path("/"),
-                                          mp::days(1));
+    mp::DefaultVMImageVault default_vault(hosts, &downloader, "/", "/", mp::days(1));
 
     auto mock_image_vault = std::make_unique<NiceMock<mpt::MockVMImageVault>>();
 
@@ -1657,6 +1707,17 @@ TEST_F(Daemon, skipsOverInstanceGhostsInDb)
     config_builder.data_directory = temp_dir->path();
     auto mock_factory = use_a_mock_vm_factory();
 
+    auto [mock_file_ops, guard] = mpt::MockFileOps::inject<NiceMock>();
+    EXPECT_CALL(*mock_file_ops, exists(A<const std::filesystem::path&>()))
+        .WillRepeatedly(Return(true));
+    EXPECT_CALL(*mock_file_ops, write_transactionally(A<const QString&>(), _)).Times(AnyNumber());
+    EXPECT_CALL(*mock_file_ops,
+                write_transactionally(Truly([](const QString& f) {
+                                          return f.endsWith(mp::vm_description_file_name);
+                                      }),
+                                      _))
+        .Times(2);
+
     EXPECT_CALL(*mock_factory, create_virtual_machine).Times(0);
     EXPECT_CALL(*mock_factory,
                 create_virtual_machine(Field(&mp::VirtualMachineDescription::vm_name, id1), _, _))
@@ -1702,10 +1763,14 @@ TEST_F(Daemon, ctorDropsRemovedInstances)
         .WillRepeatedly(
             DoDefault()); // returns an image that can be verified to exist for this instance
     EXPECT_CALL(*mock_image_vault, fetch_image(Field(&mp::Query::name, gone), _, _, _, _))
-        .WillOnce(Return(
-            mp::VMImage{"/path/to/nowhere", "", "", "", "", "", {}})); // an image that can't be
-                                                                       // verified to exist for
-                                                                       // this instance
+        .WillOnce(Return(mp::VMImage{.image_path = "/path/to/nowhere",
+                                     .id = "",
+                                     .original_release = "",
+                                     .current_release = "",
+                                     .release_date = "",
+                                     .os = "",
+                                     .aliases = {}})); // an image that can't be verified to exist
+                                                       // for this instance
     config_builder.vault = std::move(mock_image_vault);
 
     auto mock_factory = use_a_mock_vm_factory();
@@ -1720,6 +1785,12 @@ TEST_F(Daemon, ctorDropsRemovedInstances)
                 create_virtual_machine(Field(&mp::VirtualMachineDescription::vm_name, gone), _, _))
         .Times(0);
 
+    EXPECT_CALL(*mock_file_ops,
+                write_transactionally(Truly([](const QString& f) {
+                                          return f.endsWith(mp::vm_description_file_name);
+                                      }),
+                                      _))
+        .Times(2);
     EXPECT_CALL(*mock_file_ops, write_transactionally(Eq(filename), _))
         .WillOnce(Return())
         .WillOnce(WithArg<1>([&stayed, &gone](const QByteArrayView& data) {
@@ -1752,7 +1823,7 @@ TEST_P(ListIP, listsWithIp)
 
     auto [state, cmd, strs] = GetParam();
 
-    EXPECT_CALL(*instance_ptr, current_state()).WillRepeatedly(Return(state));
+    EXPECT_CALL(*instance_ptr, fetch_state()).WillRepeatedly(Return(state));
     EXPECT_CALL(*instance_ptr, get_zone).WillRepeatedly(ReturnRef(zone));
 
     MP_DELEGATE_MOCK_CALLS_ON_BASE(mock_utils, is_running, mp::Utils);
@@ -1796,8 +1867,8 @@ TEST_F(Daemon, disableZonesStopsInstance)
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
     EXPECT_CALL(*mock_vm, get_zone).WillRepeatedly(ReturnRef(zone));
     EXPECT_CALL(*mock_vm, set_available(false)).WillOnce(Return(false));
-    EXPECT_CALL(*mock_vm, current_state).WillOnce(Return(vm_props.state));
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(1);
+    EXPECT_CALL(*mock_vm, fetch_state).WillOnce(Return(vm_props.state));
+    EXPECT_CALL(*mock_vm, set_running).Times(1);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_vm, start).Times(0);
     EXPECT_CALL(*mock_vm, shutdown).Times(0);
@@ -1823,7 +1894,7 @@ TEST_F(Daemon, enableZonesRestoresRunningInstanceState)
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
     EXPECT_CALL(*mock_vm, get_zone).WillRepeatedly(ReturnRef(zone));
     EXPECT_CALL(*mock_vm, set_available(true)).WillOnce(Return(true));
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(0);
+    EXPECT_CALL(*mock_vm, set_running).Times(0);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(1);
     EXPECT_CALL(*mock_vm, start).Times(1);
     EXPECT_CALL(*mock_vm, shutdown).Times(0);
@@ -1849,7 +1920,7 @@ TEST_F(Daemon, enableZonesRestoresStoppedInstanceState)
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
     EXPECT_CALL(*mock_vm, get_zone).WillRepeatedly(ReturnRef(zone));
     EXPECT_CALL(*mock_vm, set_available(true)).WillOnce(Return(false));
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(0);
+    EXPECT_CALL(*mock_vm, set_running).Times(0);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(0);
     EXPECT_CALL(*mock_vm, start).Times(0);
     EXPECT_CALL(*mock_vm, shutdown).Times(0);
@@ -1997,6 +2068,59 @@ TEST_F(Daemon, launchPersistsRealZoneNameEvenWhenBackendDoesNotSupportAvailabili
     daemon.persist_instances();
 }
 
+TEST_F(Daemon, launchFailsWhenZoneBecomesUnavailableDuringPreparation)
+{
+    const std::string instance_name{"wanted-velvetbreast"};
+    const std::string zone_name{"zone1"};
+    const mp::Subnet zone_subnet{"192.168.1.0/24"};
+    bool zone_available = true;
+
+    NiceMock<mpt::MockAvailabilityZone> mock_zone;
+    ON_CALL(mock_zone, get_name()).WillByDefault(ReturnRef(zone_name));
+    ON_CALL(mock_zone, get_subnet()).WillByDefault(ReturnRef(zone_subnet));
+    ON_CALL(mock_zone, is_available()).WillByDefault([&zone_available] { return zone_available; });
+
+    auto mock_az_manager = std::make_unique<NiceMock<mpt::MockAvailabilityZoneManager>>();
+    ON_CALL(*mock_az_manager, get_automatic_zone_name()).WillByDefault(Return(zone_name));
+    ON_CALL(*mock_az_manager, get_zone(zone_name)).WillByDefault(ReturnRef(mock_zone));
+    ON_CALL(Const(*mock_az_manager), get_zone(zone_name)).WillByDefault(ReturnRef(mock_zone));
+    ON_CALL(*mock_az_manager, get_zones())
+        .WillByDefault(Return(mp::AvailabilityZoneManager::Zones{mock_zone}));
+    ON_CALL(Const(*mock_az_manager), get_zones())
+        .WillByDefault(Return(mp::AvailabilityZoneManager::ConstZones{mock_zone}));
+    config_builder.az_manager = std::move(mock_az_manager);
+
+    mpt::TempFile dummy_image;
+    auto mock_vault = std::make_unique<NiceMock<mpt::MockVMImageVault>>();
+    EXPECT_CALL(*mock_vault, fetch_image).WillOnce([&zone_available, &dummy_image](auto&&...) {
+        zone_available = false;
+        return mp::VMImage{dummy_image.path(), {}, {}, {}, {}, {}, {}};
+    });
+    EXPECT_CALL(*mock_vault, remove(instance_name)).Times(1);
+    config_builder.vault = std::move(mock_vault);
+
+    auto mock_factory = use_a_mock_vm_factory();
+    ON_CALL(*mock_factory, supports_availability_zones()).WillByDefault(Return(true));
+    EXPECT_CALL(*mock_factory, create_virtual_machine).Times(0);
+    EXPECT_CALL(*mock_factory, remove_resources_for(instance_name)).Times(1);
+
+    mp::Daemon daemon{config_builder.build()};
+
+    std::stringstream err_stream;
+    send_command({"launch", "--name", instance_name, "--zone", zone_name},
+                 trash_stream,
+                 err_stream);
+
+    EXPECT_THAT(err_stream.str(), HasSubstr(fmt::format("Zone {:?} is unavailable", zone_name)));
+
+    StrictMock<mpt::MockServerReaderWriter<mp::ListReply, mp::ListRequest>> mock_server;
+    mp::ListReply list_reply;
+    EXPECT_CALL(mock_server, Write(_, _)).WillOnce(DoAll(SaveArg<0>(&list_reply), Return(true)));
+
+    EXPECT_TRUE(call_daemon_slot(daemon, &mp::Daemon::list, mp::ListRequest{}, mock_server).ok());
+    EXPECT_THAT(list_reply.instance_list().instances(), IsEmpty());
+}
+
 struct RunningInstanceWithoutIP : public Daemon, public WithParamInterface<std::vector<std::string>>
 {
 };
@@ -2012,7 +2136,7 @@ TEST_P(RunningInstanceWithoutIP, doesNotFailListOrInfo)
         return std::move(instance_ptr);
     });
 
-    EXPECT_CALL(*instance_ptr, current_state())
+    EXPECT_CALL(*instance_ptr, fetch_state())
         .WillRepeatedly(Return(mp::VirtualMachine::State::running));
     EXPECT_CALL(*instance_ptr, get_zone).WillRepeatedly(ReturnRef(zone));
     EXPECT_CALL(*instance_ptr, management_ipv4()).WillRepeatedly(Return(std::nullopt));
@@ -2059,7 +2183,7 @@ TEST_F(Daemon, doesNotHoldOnToRepeatedMacAddressesWhenLoading)
 {
     std::string mac_addr("52:54:00:73:76:28");
     std::vector<mp::NetworkInterface> extra_interfaces{
-        mp::NetworkInterface{"eth0", mac_addr, true}};
+        mp::NetworkInterface{.id = "eth0", .mac_address = mac_addr, .auto_mode = true}};
 
     const auto [temp_dir,
                 filename] = plant_instance_json(fake_json_contents(mac_addr, extra_interfaces));
@@ -2075,7 +2199,8 @@ TEST_F(Daemon, doesNotHoldOnToRepeatedMacAddressesWhenLoading)
 TEST_F(Daemon, doesNotHoldOnToMacsWhenLoadingFails)
 {
     std::string mac1{"52:54:00:73:76:28"}, mac2{"52:54:00:bd:19:41"};
-    std::vector<mp::NetworkInterface> extra_interfaces{mp::NetworkInterface{"eth0", mac2, true}};
+    std::vector<mp::NetworkInterface> extra_interfaces{
+        mp::NetworkInterface{.id = "eth0", .mac_address = mac2, .auto_mode = true}};
 
     const auto [temp_dir,
                 filename] = plant_instance_json(fake_json_contents(mac1, extra_interfaces));
@@ -2083,10 +2208,14 @@ TEST_F(Daemon, doesNotHoldOnToMacsWhenLoadingFails)
 
     auto mock_image_vault = std::make_unique<NiceMock<mpt::MockVMImageVault>>();
     EXPECT_CALL(*mock_image_vault, fetch_image)
-        .WillOnce(Return(
-            mp::VMImage{"/path/to/nowhere", "", "", "", "", "", {}})) // cause the Daemon's ctor to
-                                                                      // fail verifying that the img
-                                                                      // exists
+        .WillOnce(Return(mp::VMImage{.image_path = "/path/to/nowhere",
+                                     .id = "",
+                                     .original_release = "",
+                                     .current_release = "",
+                                     .release_date = "",
+                                     .os = "",
+                                     .aliases = {}})) // cause the Daemon's ctor to fail verifying
+                                                      // that the img exists
         .WillRepeatedly(DoDefault());
     config_builder.vault = std::move(mock_image_vault);
 
@@ -2188,8 +2317,7 @@ TEST_F(Daemon, startReportsErrorEvenWhenStartExceptionIsIntentional)
     const std::string error_msg{"shutdown requested by cloud-init"};
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
-    EXPECT_CALL(*mock_vm, current_state())
-        .WillRepeatedly(Return(mp::VirtualMachine::State::stopped));
+    EXPECT_CALL(*mock_vm, fetch_state()).WillRepeatedly(Return(mp::VirtualMachine::State::stopped));
     EXPECT_CALL(*mock_vm, start()).Times(1);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up)
         .WillOnce(Throw(mp::StartException{vm_props.name, error_msg, true}));
@@ -2253,9 +2381,9 @@ TEST_F(Daemon, deleteRemovesUnavailableInstances)
 
     auto mock_vm = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
     EXPECT_CALL(*mock_vm, get_name).WillRepeatedly(ReturnRef(vm_props.name));
-    EXPECT_CALL(*mock_vm, current_state).WillOnce(Return(vm_props.state));
+    EXPECT_CALL(*mock_vm, fetch_state).WillOnce(Return(vm_props.state));
     EXPECT_CALL(*mock_vm, start).Times(0);
-    EXPECT_CALL(*mock_vm, handle_state_update).Times(0);
+    EXPECT_CALL(*mock_vm, set_running).Times(0);
     EXPECT_CALL(*mock_vm, wait_until_ssh_up).Times(0);
     EXPECT_CALL(*mock_vm, shutdown).Times(1);
 
@@ -2600,11 +2728,14 @@ TEST_F(Daemon, addBridgedInterfaceWorks)
     logger_scope.mock_logger->screen_logs(mpl::Level::debug);
     logger_scope.mock_logger->expect_log(mpl::Level::debug, "New interface {\"eth8\", ");
 
-    std::vector<mp::NetworkInterfaceInfo> net_info{
-        {"eth8", "Ethernet", "A network adapter", {}, false}};
+    std::vector<mp::NetworkInterfaceInfo> net_info{{.id = "eth8",
+                                                    .type = "Ethernet",
+                                                    .description = "A network adapter",
+                                                    .links = {},
+                                                    .needs_authorization = false}};
     EXPECT_CALL(*mock_factory, networks).WillOnce(Return(net_info));
     EXPECT_CALL(*mock_factory, prepare_networking).Times(1);
-    EXPECT_CALL(*instance_ptr, add_network_interface(0, _, _)).Times(1);
+    EXPECT_CALL(*instance_ptr, add_network_interface).Times(1);
     EXPECT_CALL(*instance_ptr, get_name).WillRepeatedly(ReturnRef(instance_name));
 
     EXPECT_NO_THROW(daemon.test_add_bridged_interface(instance_name, instance_ptr));
@@ -2616,7 +2747,8 @@ TEST_F(Daemon, addBridgedInterfaceWarnsAndNoopIfAlreadyBridged)
     std::string if_name{"eth8"};
 
     mp::VMSpecs specs{};
-    specs.extra_interfaces.push_back({if_name, "ab:ab:ab:ab:ab:ab", true});
+    specs.extra_interfaces.push_back(
+        {.id = if_name, .mac_address = "ab:ab:ab:ab:ab:ab", .auto_mode = true});
 
     auto mock_factory = use_a_mock_vm_factory();
     mpt::MockDaemon daemon{config_builder.build()};
@@ -2639,19 +2771,24 @@ TEST_F(Daemon, addBridgedInterfaceHonorsPreparedBridge)
     std::string instance_name{"asdf"};
     std::string if_name{"eth8"};
     std::string br_name{"br-eth8"};
-    mp::NetworkInterface br_net{br_name, "ab:ab:ab:ab:ab:ab", true};
+    mp::NetworkInterface br_net{.id = br_name,
+                                .mac_address = "ab:ab:ab:ab:ab:ab",
+                                .auto_mode = true};
 
     auto mock_factory = use_a_mock_vm_factory();
     mpt::MockDaemon daemon{config_builder.build()};
     auto instance_ptr = std::make_shared<NiceMock<mpt::MockVirtualMachine>>();
 
-    std::vector<mp::NetworkInterfaceInfo> net_info{
-        {if_name, "Ethernet", "A regular adapter", {}, false}};
+    std::vector<mp::NetworkInterfaceInfo> net_info{{.id = if_name,
+                                                    .type = "Ethernet",
+                                                    .description = "A regular adapter",
+                                                    .links = {},
+                                                    .needs_authorization = false}};
     EXPECT_CALL(*mock_factory, networks).WillOnce(Return(net_info));
     EXPECT_CALL(*mock_factory,
                 prepare_networking(Contains(Field(&mp::NetworkInterface::id, StrEq("eth8")))))
         .WillOnce(SetArgReferee<0>(std::vector{br_net}));
-    EXPECT_CALL(*instance_ptr, add_network_interface(0, _, Eq(br_net))).Times(1);
+    EXPECT_CALL(*instance_ptr, add_network_interface(Eq(br_net))).Times(1);
     EXPECT_CALL(*instance_ptr, get_name).WillRepeatedly(ReturnRef(instance_name));
 
     EXPECT_NO_THROW(daemon.test_add_bridged_interface(instance_name, instance_ptr));
@@ -2670,11 +2807,14 @@ TEST_F(Daemon, addBridgedInterfaceThrowsIfBackendThrows)
     logger_scope.mock_logger->expect_log(mpl::Level::debug, "New interface {\"eth8\", ");
     logger_scope.mock_logger->expect_log(mpl::Level::debug,
                                          "Failure adding interface to instance, rolling back");
-    std::vector<mp::NetworkInterfaceInfo> net_info{
-        {"eth8", "Ethernet", "A network adapter", {}, false}};
+    std::vector<mp::NetworkInterfaceInfo> net_info{{.id = "eth8",
+                                                    .type = "Ethernet",
+                                                    .description = "A network adapter",
+                                                    .links = {},
+                                                    .needs_authorization = false}};
     EXPECT_CALL(*mock_factory, networks).WillOnce(Return(net_info));
     EXPECT_CALL(*mock_factory, prepare_networking).Times(1);
-    EXPECT_CALL(*instance_ptr, add_network_interface(0, _, _))
+    EXPECT_CALL(*instance_ptr, add_network_interface)
         .WillOnce(Throw(std::runtime_error("something bad")));
     EXPECT_CALL(*instance_ptr, get_name).WillRepeatedly(ReturnRef(instance_name));
 
@@ -2693,11 +2833,14 @@ TEST_F(Daemon, addBridgedInterfaceThrowsOnBadBridgedNetworkSetting)
     mpt::MockDaemon daemon{config_builder.build()};
     auto instance_ptr = std::make_shared<NiceMock<mpt::MockVirtualMachine>>();
 
-    std::vector<mp::NetworkInterfaceInfo> net_info{
-        {"eth9", "Ethernet", "An invalid network adapter", {}, false}};
+    std::vector<mp::NetworkInterfaceInfo> net_info{{.id = "eth9",
+                                                    .type = "Ethernet",
+                                                    .description = "An invalid network adapter",
+                                                    .links = {},
+                                                    .needs_authorization = false}};
     EXPECT_CALL(*mock_factory, networks).WillOnce(Return(net_info));
     EXPECT_CALL(*mock_factory, prepare_networking).Times(0);
-    EXPECT_CALL(*instance_ptr, add_network_interface(_, _, _)).Times(0);
+    EXPECT_CALL(*instance_ptr, add_network_interface).Times(0);
     EXPECT_CALL(*instance_ptr, get_name).WillRepeatedly(ReturnRef(instance_name));
 
     std::string msg{"Invalid network 'eth8' set as bridged interface, use `multipass set "
@@ -2716,11 +2859,14 @@ TEST_F(Daemon, addBridgedInterfaceThrowsIfNeedsAuthorization)
     mpt::MockDaemon daemon{config_builder.build()};
     auto instance_ptr = std::make_shared<NiceMock<mpt::MockVirtualMachine>>();
 
-    std::vector<mp::NetworkInterfaceInfo> net_info{
-        {"eth8", "Ethernet", "A network adapter", {}, true}};
+    std::vector<mp::NetworkInterfaceInfo> net_info{{.id = "eth8",
+                                                    .type = "Ethernet",
+                                                    .description = "A network adapter",
+                                                    .links = {},
+                                                    .needs_authorization = true}};
     EXPECT_CALL(*mock_factory, networks).WillOnce(Return(net_info));
     EXPECT_CALL(*mock_factory, prepare_networking).Times(0);
-    EXPECT_CALL(*instance_ptr, add_network_interface(_, _, _)).Times(0);
+    EXPECT_CALL(*instance_ptr, add_network_interface).Times(0);
     EXPECT_CALL(*instance_ptr, get_name).WillRepeatedly(ReturnRef(instance_name));
 
     std::string msg{"Cannot update instance settings; instance: glass-elevator; reason: Need user "
@@ -2767,30 +2913,42 @@ TEST_P(DaemonIsBridged, isBridgedWorks)
 INSTANTIATE_TEST_SUITE_P(
     Daemon,
     DaemonIsBridged,
-    Values(std::make_tuple(std::vector<mp::NetworkInterfaceInfo>{},
-                           std::vector<mp::NetworkInterface>{{"eth8", "52:54:00:09:10:11", true}},
-                           true),
-           std::make_tuple(
-               std::vector<mp::NetworkInterfaceInfo>{
-                   {"somebr", "generic", "some bridge", {"eth8"}, false}},
-               std::vector<mp::NetworkInterface>{{"somebr", "52:54:00:12:13:14", true}},
-               true),
-           std::make_tuple(std::vector<mp::NetworkInterfaceInfo>{},
-                           std::vector<mp::NetworkInterface>{{"eth9", "52:54:00:15:16:17", true}},
-                           false),
-           std::make_tuple(
-               std::vector<mp::NetworkInterfaceInfo>{
-                   {"somebr", "generic", "some bridge", {"eth9"}, false}},
-               std::vector<mp::NetworkInterface>{{"somebr", "52:54:00:18:19:20", true}},
-               false)));
+    Values(
+        std::make_tuple(std::vector<mp::NetworkInterfaceInfo>{},
+                        std::vector<mp::NetworkInterface>{
+                            {.id = "eth8", .mac_address = "52:54:00:09:10:11", .auto_mode = true}},
+                        true),
+        std::make_tuple(std::vector<mp::NetworkInterfaceInfo>{{.id = "somebr",
+                                                               .type = "generic",
+                                                               .description = "some bridge",
+                                                               .links = {"eth8"},
+                                                               .needs_authorization = false}},
+                        std::vector<mp::NetworkInterface>{{.id = "somebr",
+                                                           .mac_address = "52:54:00:12:13:14",
+                                                           .auto_mode = true}},
+                        true),
+        std::make_tuple(std::vector<mp::NetworkInterfaceInfo>{},
+                        std::vector<mp::NetworkInterface>{
+                            {.id = "eth9", .mac_address = "52:54:00:15:16:17", .auto_mode = true}},
+                        false),
+        std::make_tuple(std::vector<mp::NetworkInterfaceInfo>{{.id = "somebr",
+                                                               .type = "generic",
+                                                               .description = "some bridge",
+                                                               .links = {"eth9"},
+                                                               .needs_authorization = false}},
+                        std::vector<mp::NetworkInterface>{{.id = "somebr",
+                                                           .mac_address = "52:54:00:18:19:20",
+                                                           .auto_mode = true}},
+                        false)));
 
 TEST_F(Daemon, requestsNetworks)
 {
     auto mock_factory = use_a_mock_vm_factory();
     mp::Daemon daemon{config_builder.build()};
 
-    std::vector<mp::NetworkInterfaceInfo> net_infos{{"net_a", "type_a", "description_a"},
-                                                    {"net_b", "type_b", "description_b"}};
+    std::vector<mp::NetworkInterfaceInfo> net_infos{
+        {.id = "net_a", .type = "type_a", .description = "description_a"},
+        {.id = "net_b", .type = "type_b", .description = "description_b"}};
     EXPECT_CALL(*mock_factory, networks).WillOnce(Return(net_infos));
 
     StrictMock<mpt::MockServerReaderWriter<mp::NetworksReply, mp::NetworksRequest>> mock_server;
@@ -2839,6 +2997,13 @@ TEST_F(Daemon, purgePersistsInstances)
     auto [mock_file_ops, guard] = mpt::MockFileOps::inject<StrictMock>();
     EXPECT_CALL(*mock_file_ops, exists(A<const std::filesystem::path&>()))
         .WillRepeatedly(Return(true));
+    EXPECT_CALL(*mock_file_ops, try_read_file(_)).WillRepeatedly(Return(std::nullopt));
+    EXPECT_CALL(*mock_file_ops,
+                write_transactionally(Truly([](const QString& f) {
+                                          return f.endsWith(mp::vm_description_file_name);
+                                      }),
+                                      _))
+        .Times(2);
     EXPECT_CALL(*mock_file_ops, write_transactionally(Eq(filename), _))
         .WillOnce(Return())
         .WillOnce(Return())
@@ -2884,6 +3049,29 @@ TEST_F(Daemon, infoAllReturnsAllInstances)
 
     mp::Daemon daemon{config_builder.build()};
     call_daemon_slot(daemon, &mp::Daemon::info, mp::InfoRequest{}, mock_server);
+}
+
+TEST_F(Daemon, recoverClearsDeletedFlagOnInstance)
+{
+    const std::string name{"lazarus"};
+    const auto [temp_dir, __] = plant_instance_json(
+        fmt::format("{{{}}}", fmt::format(deleted_template, name, "12")));
+    config_builder.data_directory = temp_dir->path();
+    config_builder.vault = std::make_unique<NiceMock<mpt::MockVMImageVault>>();
+
+    auto instance = std::make_unique<NiceMock<mpt::MockVirtualMachine>>();
+    EXPECT_CALL(*instance, set_deleted(false));
+    EXPECT_CALL(*use_a_mock_vm_factory(), create_virtual_machine)
+        .WillOnce(Return(std::move(instance)));
+
+    mp::Daemon daemon{config_builder.build()};
+
+    mp::RecoverRequest request;
+    request.mutable_instance_names()->add_instance_name(name);
+    call_daemon_slot(daemon,
+                     &mp::Daemon::recover,
+                     request,
+                     NiceMock<mpt::MockServerReaderWriter<mp::RecoverReply, mp::RecoverRequest>>{});
 }
 
 TEST_F(Daemon, setsPermissionsOnProvidedStoragePath)

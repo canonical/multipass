@@ -144,13 +144,14 @@ RpcAdmissionCase rpc_case(const char* name,
                           Signal signal,
                           std::function<void(mpt::MockDaemon&)> expect_dispatch)
 {
-    return {name,
-            blocked_during_migration,
-            [signal](mp::DaemonRpc& rpc, mp::DaemonRpcContext* context) {
-                // Only mocked handlers receive these; neither request nor stream is accessed.
-                (rpc.*signal)(nullptr, nullptr, context);
-            },
-            std::move(expect_dispatch)};
+    return {.name = name,
+            .blocked_during_migration = blocked_during_migration,
+            .dispatch =
+                [signal](mp::DaemonRpc& rpc, mp::DaemonRpcContext* context) {
+                    // Only mocked handlers receive these; neither request nor stream is accessed.
+                    (rpc.*signal)(nullptr, nullptr, context);
+                },
+            .expect_dispatch = std::move(expect_dispatch)};
 }
 
 const auto rpc_cases = std::array{
@@ -368,7 +369,7 @@ TEST_F(TestDaemonMigrationGuard, driverChangeRejectsRunningHcsInstance)
 {
     GuardTestDaemon daemon{config_builder.build()};
     auto vm = std::make_shared<NiceMock<mpt::MockVirtualMachine>>();
-    ON_CALL(*vm, current_state).WillByDefault(Return(mp::VirtualMachine::State::running));
+    ON_CALL(*vm, fetch_state).WillByDefault(Return(mp::VirtualMachine::State::running));
     daemon.add_instance("running", vm);
 
     EXPECT_CALL(*mock_platform, is_backend_supported(QStringLiteral("hyperv")))
@@ -476,7 +477,7 @@ TEST_F(TestDaemonMigrationGuard, driverChangeReleasesHcsResourcesBeforeSettingsW
     EXPECT_CALL(*mock_platform, is_backend_supported(QStringLiteral("hyperv")))
         .WillOnce(Return(true));
     EXPECT_CALL(mock_settings, get(Eq(mp::driver_key))).WillOnce(Return(QStringLiteral("hcs")));
-    EXPECT_CALL(*vm, current_state()).WillOnce(Return(mp::VirtualMachine::State::stopped));
+    EXPECT_CALL(*vm, fetch_state()).WillOnce(Return(mp::VirtualMachine::State::stopped));
     EXPECT_CALL(*hcs_mock.first, open_compute_system("stopped", _))
         .WillOnce(Return(mp::hyperv::OperationResult{HCS_E_SYSTEM_NOT_FOUND, L""}));
     EXPECT_CALL(*hcn_mock.first, find_endpoints_by_name("multipass-stopped", _))
@@ -505,7 +506,7 @@ TEST_F(TestDaemonMigrationGuard, driverChangeDoesNotWriteSettingsWhenResourceCle
     EXPECT_CALL(*mock_platform, is_backend_supported(QStringLiteral("hyperv")))
         .WillOnce(Return(true));
     EXPECT_CALL(mock_settings, get(Eq(mp::driver_key))).WillOnce(Return(QStringLiteral("hcs")));
-    EXPECT_CALL(*vm, current_state()).WillOnce(Return(mp::VirtualMachine::State::stopped));
+    EXPECT_CALL(*vm, fetch_state()).WillOnce(Return(mp::VirtualMachine::State::stopped));
     EXPECT_CALL(*hcs_mock.first, open_compute_system("stopped", _))
         .WillOnce(Return(mp::hyperv::OperationResult{E_ACCESSDENIED, L"access denied"}));
 
@@ -556,8 +557,12 @@ struct TestHyperVDriverTransition : public TestDaemonMigrationGuard
 {
     mp::hyperv::DriverTransition transition(const mp::DaemonConfig& config)
     {
-        return mp::hyperv::DriverTransition{
-            {config, specs, instances, deleted_instances, migrating, preparing}};
+        return mp::hyperv::DriverTransition{{.config = config,
+                                             .specs = specs,
+                                             .operative_instances = instances,
+                                             .deleted_instances = deleted_instances,
+                                             .migration_in_progress = migrating,
+                                             .preparing_instances = preparing}};
     }
 
     std::unordered_map<std::string, mp::VMSpecs> specs;
@@ -626,7 +631,7 @@ TEST_F(TestHyperVDriverTransition, deletedHcsInstancesAreCheckedBeforeReleasingR
     auto vm = std::make_shared<StrictMock<mpt::MockVirtualMachine>>();
     deleted_instances.emplace("deleted", vm);
     EXPECT_CALL(mock_settings, get(Eq(mp::driver_key))).WillOnce(Return(QStringLiteral("hcs")));
-    EXPECT_CALL(*vm, current_state()).WillOnce(Return(mp::VirtualMachine::State::running));
+    EXPECT_CALL(*vm, fetch_state()).WillOnce(Return(mp::VirtualMachine::State::running));
 
     {
         auto change = transition(*config);
@@ -645,7 +650,7 @@ TEST_F(TestHyperVDriverTransition, leavingHcsNamesEveryInstanceThatIsNotStopped)
                                       std::pair{"idle", mp::VirtualMachine::State::stopped}})
     {
         auto vm = std::make_shared<NiceMock<mpt::MockVirtualMachine>>();
-        ON_CALL(*vm, current_state()).WillByDefault(Return(state));
+        ON_CALL(*vm, fetch_state()).WillByDefault(Return(state));
         instances.emplace(name, vm);
     }
     EXPECT_CALL(mock_settings, get(Eq(mp::driver_key))).WillOnce(Return(QStringLiteral("hcs")));

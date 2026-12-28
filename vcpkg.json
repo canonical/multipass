@@ -2,8 +2,13 @@
     "builtin-baseline": "fbb0f7bb200b07a9eb9081c7a3cf51d1aa1c51a1",
     "dependencies": [
         "boost-algorithm",
+        {
+            "name": "boost-asio",
+            "default-features": false
+        },
         "boost-json",
         "boost-uuid",
+        "c-ares",
         "grpc",
         "fmt",
         "scope-guard",
@@ -28,8 +33,7 @@
                 "server"
             ]
         },
-        "premock",
-        "out-ptr"
+        "premock"
     ],
     "overrides": [
         {
@@ -59,6 +63,12 @@
                     ],
                     "platform": "osx | linux"
                 }
+            ]
+        },
+        "ubuntu-insights": {
+            "description": "Enable Ubuntu Insights integration",
+            "dependencies": [
+                "ubuntu-insights"
             ]
         }
     }

@@ -29,7 +29,7 @@
 #include <multipass/settings/persistent_settings_handler.h>
 #include <multipass/settings/settings.h>
 #include <multipass/standard_paths.h>
-#include <multipass/user_messages/command_messages.h>
+#include <multipass/ui_wording/command_messages.h>
 #include <multipass/utils.h>
 
 #include <fmt/ostream.h>
@@ -51,8 +51,15 @@ QString petenv_interpreter(QString val)
 
 mp::ReturnCode return_code_for(const grpc::StatusCode& code)
 {
-    return code == grpc::StatusCode::UNAVAILABLE ? mp::ReturnCode::DaemonFail
-                                                 : mp::ReturnCode::CommandFail;
+    switch (code)
+    {
+    case grpc::StatusCode::UNAVAILABLE:
+        return mp::ReturnCode::DaemonFail;
+    case grpc::StatusCode::DEADLINE_EXCEEDED:
+        return mp::ReturnCode::TimeoutFailure;
+    default:
+        return mp::ReturnCode::CommandFail;
+    }
 }
 
 std::string message_box(const std::string& message)

@@ -42,6 +42,7 @@
 #include "shared/linux/process_factory.h"
 #include "shared/sshfs_server_process_spec.h"
 #include <disabled_update_prompt.h>
+#include <network/stub_dns_provider.h>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -56,6 +57,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+#include <ranges>
 
 namespace mp = multipass;
 namespace mpl = multipass::logging;
@@ -131,23 +134,20 @@ std::optional<mp::NetworkInterfaceInfo> get_network(const QDir& net_dir)
 
     if (net_dir.exists(br_nomenclature))
     {
-        std::vector<std::string> links;
-        QStringList bridge_members = QDir{net_dir.filePath(bridge_fname)}.entryList(
+        const auto bridge_members = QDir{net_dir.filePath(bridge_fname)}.entryList(
             QDir::NoDotAndDotDot | QDir::Dirs);
+        auto links = bridge_members | std::views::transform([](const QString& interface) {
+                         return interface.toStdString();
+                     }) |
+                     std::ranges::to<std::vector<std::string>>();
 
-        links.reserve(bridge_members.size());
-        std::transform(bridge_members.cbegin(),
-                       bridge_members.cend(),
-                       std::back_inserter(links),
-                       [](const QString& interface) { return interface.toStdString(); });
-
-        return {{std::move(id),
-                 br_nomenclature,
-                 /*description=*/"",
-                 std::move(links)}}; // description needs updating with links
+        return {{.id = std::move(id),
+                 .type = br_nomenclature,
+                 /*description=*/.description = "",
+                 .links = std::move(links)}}; // description needs updating with links
     }
     else if (is_ethernet(net_dir))
-        return {{std::move(id), "ethernet", "Ethernet device"}};
+        return {{.id = std::move(id), .type = "ethernet", .description = "Ethernet device"}};
 
     return std::nullopt;
 }
@@ -345,6 +345,12 @@ std::string mp::platform::Platform::bridge_nomenclature() const
     return br_nomenclature;
 }
 
+mp::DnsProvider::UPtr mp::platform::Platform::make_dns_provider() const
+{
+    // TODO: route the domain to the QEMU backend's dnsmasq, through systemd-resolved
+    return std::make_unique<StubDnsProvider>();
+}
+
 // validation of the ip and cidr happen later, otherwise this regex would be massive.
 const QRegularExpression subnet_regex(
     R"(((?:[0-9][0-9]?[0-9]?\.){3}[0-9][0-9]?[0-9]?\/[0-9][0-9]?))");
@@ -391,7 +397,7 @@ mp::Subnet mp::platform::Platform::get_preferred_subnet(const std::filesystem::p
     // that Multipass instances from before the introduction of AZs will have the same IP/subnet
     // when migrated into zone1.
     if (auto filedata = MP_FILEOPS.try_read_file(data_dir / "network/multipass_subnet"))
-        return {IPAddress{*filedata + ".0"}, 16};
+        return {IPAddress{mpu::trim(*filedata) + ".0"}, 16};
     return {"10.97.0.0/16"};
 }
 

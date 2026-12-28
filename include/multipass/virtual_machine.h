@@ -20,17 +20,17 @@
 #include "disabled_copy_move.h"
 #include "network_interface.h"
 #include "user_messages.h"
+#include "vm_mount.h"
 
 #include <QDir>
 #include <fmt/format.h>
 
 #include <cassert>
 #include <chrono>
-#include <condition_variable>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace multipass
@@ -40,10 +40,15 @@ struct IPAddress;
 class MemorySize;
 class SSHProcess;
 class SSHSession;
-class VMMount;
 struct VMSpecs;
 class MountHandler;
 class Snapshot;
+
+struct MountActivationResult
+{
+    std::vector<std::pair<std::string, std::string>> pruned; // target and failure, now removed
+    bool sshfs_missing = false; // activation stopped at a mount that needs sshfs in the guest
+};
 
 class VirtualMachine : private DisabledCopyMove
 {
@@ -79,7 +84,9 @@ public:
     virtual void shutdown(ShutdownPolicy shutdown_policy = ShutdownPolicy::Powerdown) = 0;
     virtual void suspend() = 0;
     virtual bool set_available(bool available) = 0;
-    virtual State current_state() = 0;
+    virtual State fetch_state() = 0;
+    virtual void set_running() = 0;
+    virtual void set_delayed_shutdown() = 0;
     [[nodiscard]] virtual int ssh_port() = 0;
     [[nodiscard]] virtual std::string ssh_hostname() = 0;
     [[nodiscard]] virtual std::string ssh_username() const = 0;
@@ -95,15 +102,19 @@ public:
 
     virtual void wait_until_ssh_up(std::chrono::milliseconds timeout) = 0;
     virtual void wait_for_cloud_init(std::chrono::milliseconds timeout) = 0;
-    virtual void handle_state_update() = 0;
+    [[nodiscard]] virtual int get_num_cores() const = 0;
+    [[nodiscard]] virtual MemorySize get_mem_size() const = 0;
+    [[nodiscard]] virtual MemorySize get_disk_space() const = 0;
+    [[nodiscard]] virtual int get_clone_count() const = 0;
+    virtual void increment_clone_count() = 0;
+    virtual void set_deleted(bool deleted) = 0;
     virtual void update_cpus(int num_cores) = 0;
     virtual void resize_memory(const MemorySize& new_size) = 0;
     virtual void resize_disk(const MemorySize& new_size, UserMessages& messages) = 0;
-    virtual void add_network_interface(int index,
-                                       const std::string& default_mac_addr,
-                                       const NetworkInterface& extra_interface) = 0;
+    virtual void add_network_interface(const NetworkInterface& extra_interface) = 0;
     virtual std::unique_ptr<MountHandler> make_native_mount_handler(const std::string& target,
                                                                     const VMMount& mount) = 0;
+    [[nodiscard]] virtual VMMountMap get_mounts() const = 0;
 
     using SnapshotVista = std::vector<std::shared_ptr<const Snapshot>>; // using vista to avoid
                                                                         // confusion with C++ views
@@ -135,14 +146,8 @@ public:
     virtual const std::string& get_name() const noexcept = 0;
     virtual const AvailabilityZone& get_zone() const noexcept = 0;
 
-    VirtualMachine::State state;
-    std::condition_variable state_wait;
-    std::mutex state_mutex;
-
 protected:
-    explicit VirtualMachine(State state = State::stopped) : state{state}
-    {
-    }
+    VirtualMachine() = default;
 };
 } // namespace multipass
 

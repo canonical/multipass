@@ -90,7 +90,9 @@ ethernets:
     set-name: eth2
 )";
 
-    const mp::NetworkInterface extra_interface{"id", "52:54:00:d8:12:9c", true};
+    const mp::NetworkInterface extra_interface{.id = "id",
+                                               .mac_address = "52:54:00:d8:12:9c",
+                                               .auto_mode = true};
     const std::string default_mac_addr = "52:54:00:56:78:90";
 
     const auto new_network_node = mpu::add_extra_interface_to_network_config(
@@ -123,7 +125,9 @@ ethernets:
     set-name: eth1
 )";
 
-    const mp::NetworkInterface extra_interface{"id", "52:54:00:d8:12:9c", true};
+    const mp::NetworkInterface extra_interface{.id = "id",
+                                               .mac_address = "52:54:00:d8:12:9c",
+                                               .auto_mode = true};
     const std::string default_mac_addr = "52:54:00:56:78:90";
 
     const auto new_network_node =
@@ -134,7 +138,9 @@ ethernets:
 
 TEST(YAMLNodeUtilsTests, addOneExtraInterfaceFalseExtraInterface)
 {
-    const mp::NetworkInterface extra_interface{"id", "52:54:00:d8:12:9c", false};
+    const mp::NetworkInterface extra_interface{.id = "id",
+                                               .mac_address = "52:54:00:d8:12:9c",
+                                               .auto_mode = false};
     const auto new_network_node =
         mpu::add_extra_interface_to_network_config("", extra_interface, "");
     EXPECT_TRUE(new_network_node.IsNull());
@@ -179,13 +185,12 @@ TEST(UtilsTests, emitYamlWithOctalString)
     const std::string result = mpu::emit_yaml(node);
 
     // The octal strings should be double-quoted to preserve their format as strings
-    EXPECT_TRUE(result.find("permissions: \"0755\"") != std::string::npos);
-    EXPECT_TRUE(result.find("another_permission: \"0644\"") != std::string::npos);
+    EXPECT_TRUE(result.contains("permissions: \"0755\""));
+    EXPECT_TRUE(result.contains("another_permission: \"0644\""));
     // Non-octal strings should not be quoted (or may be quoted, both are acceptable)
-    EXPECT_TRUE(result.find("not_octal: 0abc") != std::string::npos ||
-                result.find("not_octal: \"0abc\"") != std::string::npos);
-    EXPECT_TRUE(result.find("regular_string: hello") != std::string::npos ||
-                result.find("regular_string: \"hello\"") != std::string::npos);
+    EXPECT_TRUE(result.contains("not_octal: 0abc") || result.contains("not_octal: \"0abc\""));
+    EXPECT_TRUE(result.contains("regular_string: hello") ||
+                result.contains("regular_string: \"hello\""));
 }
 
 TEST(UtilsTests, emitYamlWithStringWithColons)
@@ -193,5 +198,5 @@ TEST(UtilsTests, emitYamlWithStringWithColons)
     YAML::Node node;
     node["key"] = "value:with:colons";
     const std::string result = mpu::emit_yaml(node);
-    EXPECT_TRUE(result.find("key: \"value:with:colons\"") != std::string::npos);
+    EXPECT_TRUE(result.contains("key: \"value:with:colons\""));
 }

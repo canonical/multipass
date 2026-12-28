@@ -338,10 +338,10 @@ concept expected_trim_traits =
     !std::is_invocable_v<Func, const std::string&, ExtraArgs...>;
 
 // https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/p0834r0.html
-#define LIFT(func) [](auto&&... a)                            \
-    noexcept(noexcept(func(std::forward<decltype(a)>(a)...))) \
-    -> decltype(func(std::forward<decltype(a)>(a)...))        \
-    { return func(std::forward<decltype(a)>(a)...); }
+#define LIFT(func) []<typename ...T>(T&&... a)      \
+    noexcept(noexcept(func(std::forward<T>(a)...))) \
+    -> decltype(func(std::forward<T>(a)...))        \
+    { return func(std::forward<T>(a)...); }
 // clang-format on
 
 static_assert(expected_trim_traits<decltype(LIFT(mp::utils::trim)), decltype(::isspace)&>);
@@ -642,6 +642,21 @@ TEST(Utils, splitReturnsOneTokenIfNoDelimiter)
     ASSERT_THAT(tokens.size(), Eq(1u));
 
     EXPECT_THAT(tokens[0], StrEq(content));
+}
+
+TEST(Utils, splitEmptyStringBehavior)
+{
+    EXPECT_THAT(mp::utils::split("", ","), ElementsAre(""));
+    EXPECT_THAT(mp::utils::split("", ",", mp::utils::SplitBehavior::skip_empty), IsEmpty());
+}
+
+TEST(Utils, splitSkipEmptyDropsEmptyTokens)
+{
+    EXPECT_THAT(mp::utils::split(",a,,b,", ",", mp::utils::SplitBehavior::keep_empty),
+                ElementsAre("", "a", "", "b"));
+    EXPECT_THAT(mp::utils::split(",a,,b,", ",", mp::utils::SplitBehavior::skip_empty),
+                ElementsAre("a", "b"));
+    EXPECT_THAT(mp::utils::split(",,,", ",", mp::utils::SplitBehavior::skip_empty), IsEmpty());
 }
 
 TEST(Utils, validMacAddressWorks)

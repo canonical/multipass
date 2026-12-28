@@ -1,6 +1,6 @@
 # Instructions for releasing a new version of Multipass
 
-The procedure for [feature releases (minor or major)](#feature-releases-minormajor) is slightly different from [patch/maintenance releases](#patch-releases).
+The procedure for [feature releases (minor or major)](#feature-releases-minormajor) is slightly different from [patch/maintenance releases](#patch-releases). Feel free to clone the MULTI-3034 epic and its tasks to track the process in Jira.
 
 Shell commands have the prompt format `branchname` to clarify the context in which the git command is executed e.g. `main`, `release/1.15` etc.
 In this example, we want to release version 1.15.0.
@@ -29,22 +29,23 @@ main $ git push --tags
 
 ## Hotfixes
 
-After creating the RC, if there are hotfixes that need to make their way into a new RC, those hotfixes must first be merged into `main` and then the merge commits must be cherry-picked on top of the release branch. For example:
+When a bug is discovered and is present in the stable release, then its fix needs to be merged into the associated release branch first: `release/XX.XX`.
+
+Once merged into that branch, the release branch is then merged into `main`.
 
 ```shell
-main $ git switch --create hotfix
+release/1.17 $ git switch --create hotfix
 # Do hotfix work.
 hotfix $ git commit --message 'implemented hotfix'
 hotfix $ git push --set-upstream origin HEAD
-# Create a PR and merge into main when done.
-main $ git pull
-# Identify the merge commit(s) of the PRs that should be added to the release
-# For each commit:
-main $ git log # copy the hash of the hotfix merge commit
-release/1.15 $ git cherry-pick --mainline 1 <hotfix-merge-commit-hash>
-release/1.15 $ git push
+# Create a PR for hotfix -> release/1.17 and merge when approved.
+hotfix $ git fetch
+hotfix $ git switch --create 1.17-into-main origin/main
+1.17-into-main $ git merge origin/release/1.17
+# Resolve conflicts if any (in particular, accept HEAD if issue already addressed on main)
+1.17-into-main $ git push --set-upstream origin HEAD
+# Create a PR for 1.17-into-main -> main and merge when approved.
 ```
-Repeat this process until we are happy with the hotfixes and we want to release a new RC.
 
 ## Patch releases
 
@@ -53,7 +54,7 @@ Patch releases typically contain only [hotfixes](#hotfixes), obtained as explain
 When starting a new patch release, the `stable-docs` branch doesn't need to be independently merged into main. The new patch release will include it and merge into main eventually.
 
 * We use an existing feature branch (e.g. `release/1.15` to prepare 1.15.x), rather than creating a new one.
-* We cherry-pick commits from `main` on top of that branch.
+* Whenever we fix an issue on that branch, we merge the whole branch back into `main`.
 * When we want to release an RC for a patch version, we must tag it as `v1.15.1-rc1`, `v1.15.1-rc2` etc. until we make the actual release of the patch version with the signed tag `v1.15.1`.
 
 ## New release candidates (feature or patch)
@@ -90,7 +91,7 @@ release/1.15 $ git push --tags
 6. Create a draft release entry on GitHub.
     1. attach the signed macOS and Windows packages.
 7. Upload the package to the Microsoft Store.
-    1. Place the package in a public place, accessible with a no-redirect URL. For example https://people.canonical.com/~ricab/multipass-1.15.0+win-win64.msi.
+    1. Place the package in our content cache following the instructions in MULTI-3034.
     2. Go to https://partner.microsoft.com/en-us/dashboard/apps-and-games/overview, navigate to "Multipass > Packages" and upload the package.
     3. Run validation on the new package. This might take a few working days.
 8. Submit a release notes PR using the [release notes workflow](release-notes-workflow.md)
@@ -101,6 +102,9 @@ release/1.15 $ git push --tags
 9. Prepare release announcements for Discourse, Matrix, and Mattermost.
 
 ### Publicly release
+
+> [!NOTE]
+> Prior to releasing you should note down the snap revision numbers of each architecture in `latest/stable` in case a rollback is necessary.
 
 10. Promote the snap from beta to stable.
 11. Publish the release draft on GH.
@@ -136,3 +140,20 @@ Steps to follow up on the following few days:
 ## Additional resources
 
 [2024 Discourse announcement on the release process](https://discourse.ubuntu.com/t/multipass-release-process/10363)
+
+## Rolling back a release
+
+### Windows Store
+
+Change the static link to the previous release's static link in the Windows Store.
+
+### Snap store
+To roll back a release, do for each architecture revision:
+```
+snapcraft release multipass <arch_rev_number> latest/stable
+```
+
+If you did not write down the revision number, you can try to identify previous release's revisions of each architecture via the API or from the output of:
+```
+snapcraft revisions multipass
+```

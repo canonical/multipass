@@ -18,6 +18,8 @@
 #include "mock_applevz_utils.h"
 #include "mock_applevz_wrapper.h"
 #include "tests/unit/common.h"
+#include "tests/unit/mock_availability_zone.h"
+#include "tests/unit/mock_cloud_init_file_ops.h"
 #include "tests/unit/mock_logger.h"
 #include "tests/unit/mock_status_monitor.h"
 #include "tests/unit/stub_availability_zone_manager.h"
@@ -43,16 +45,27 @@ struct AppleVZVirtualMachine_UnitTests : public testing::Test
     mpt::TempDir dummy_instances_dir;
     const std::string dummy_vm_name{"lord-of-the-pings"};
 
-    mp::VirtualMachineDescription desc{2,
-                                       mp::MemorySize{"3M"},
-                                       mp::MemorySize{}, // not used
-                                       dummy_vm_name,
-                                       "zone1",
-                                       "aa:bb:cc:dd:ee:ff",
-                                       {},
-                                       "",
-                                       {dummy_image.path(), "", "", "", {}, {}},
-                                       dummy_cloud_init_iso.name()};
+    mp::VirtualMachineDescription desc{.num_cores = 2,
+                                       .mem_size = mp::MemorySize{"3M"},
+                                       .disk_space = mp::MemorySize{}, // not used
+                                       .vm_name = dummy_vm_name,
+                                       .zone = "zone1",
+                                       .default_mac_address = "aa:bb:cc:dd:ee:ff",
+                                       .extra_interfaces = {},
+                                       .ssh_username = "",
+                                       .image = {.image_path = dummy_image.path(),
+                                                 .id = "",
+                                                 .original_release = "",
+                                                 .current_release = "",
+                                                 .release_date = {},
+                                                 .os = {},
+                                                 .aliases = {}},
+                                       .cloud_init_iso = dummy_cloud_init_iso.name(),
+                                       .metadata = {},
+                                       .state = {},
+                                       .clone_count = 0,
+                                       .deleted = false,
+                                       .mounts = {}};
 
     mpt::MockLogger::Scope logger_scope = mpt::MockLogger::inject();
 
@@ -71,28 +84,53 @@ struct AppleVZVirtualMachine_UnitTests : public testing::Test
 
     mpt::TempDir instance_dir;
 
-    inline static auto mock_handle_raw =
-        reinterpret_cast<mp::applevz::VirtualMachineHandle*>(0xbadf00d);
+    inline static auto mock_handle_raw = reinterpret_cast<mp::applevz::VirtualMachineHandle*>(
+        0xbadf00d);
     mp::applevz::VMHandle mock_handle{mock_handle_raw, [](mp::applevz::VirtualMachineHandle*) {}};
 
-    auto construct_vm(applevz::AppleVMState initial_state = applevz::AppleVMState::stopped)
+    auto construct_vm(applevz::AppleVMState initial_state, mp::AvailabilityZone& zone)
     {
-        EXPECT_CALL(mock_applevz, create_vm(_, _, _))
-            .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
-
-        EXPECT_CALL(mock_applevz, get_state(_)).WillRepeatedly(Return(initial_state));
         EXPECT_CALL(mock_monitor, persist_state_for(desc.vm_name, _)).Times(AnyNumber());
 
         EXPECT_CALL(mock_image_utils, convert_to_supported_format(_))
             .WillRepeatedly(ReturnArg<0>());
         EXPECT_CALL(mock_image_utils, resize_image(_, _)).WillRepeatedly(Return());
 
-        return std::make_shared<mp::applevz::AppleVZVirtualMachine>(desc,
-                                                                    mock_monitor,
-                                                                    stub_key_provider,
-                                                                    az_manager.get_zone(desc.zone),
-                                                                    instance_dir.path());
+        auto uut = std::make_shared<mp::applevz::AppleVZVirtualMachine>(desc,
+                                                                        mock_monitor,
+                                                                        stub_key_provider,
+                                                                        zone,
+                                                                        instance_dir.path());
+
+        if (initial_state != applevz::AppleVMState::stopped && zone.is_available())
+        {
+            EXPECT_CALL(mock_applevz, create_vm(_, _, _))
+                .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
+            EXPECT_CALL(mock_applevz, can_start(_)).WillOnce(Return(true));
+            EXPECT_CALL(mock_applevz, start_vm(_)).WillOnce(Return(applevz::CFError{}));
+            uut->start();
+            uut->set_running();
+            Mock::VerifyAndClearExpectations(&mock_applevz);
+        }
+
+        EXPECT_CALL(mock_applevz, get_state(_)).WillRepeatedly(Return(initial_state));
+
+        return uut;
     }
+
+    auto construct_vm(applevz::AppleVMState initial_state = applevz::AppleVMState::stopped)
+    {
+        return construct_vm(initial_state, az_manager.get_zone(desc.zone));
+    }
+
+    auto construct_unavailable_vm(
+        applevz::AppleVMState initial_state = applevz::AppleVMState::stopped)
+    {
+        ON_CALL(unavailable_zone, is_available).WillByDefault(Return(false));
+        return construct_vm(initial_state, unavailable_zone);
+    }
+
+    NiceMock<mpt::MockAvailabilityZone> unavailable_zone;
 };
 
 TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromStoppedSuccess)
@@ -103,12 +141,14 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromStoppedSuccess)
 
     EXPECT_CALL(mock_monitor, persist_state_for(desc.vm_name, VirtualMachine::State::starting));
 
-    EXPECT_CALL(mock_applevz, can_start(_)).WillOnce(Return(true));
+    EXPECT_CALL(mock_applevz, create_vm)
+        .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
+    EXPECT_CALL(mock_applevz, can_start(_)).WillRepeatedly(Return(true));
     EXPECT_CALL(mock_applevz, start_vm(_));
 
     uut->start();
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::starting);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::starting);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromPausedSuccess)
@@ -124,7 +164,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromPausedSuccess)
 
     uut->start();
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::starting);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::starting);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromRunningStateNoOp)
@@ -134,11 +174,11 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromRunningStateNoOp)
     EXPECT_CALL(mock_applevz, get_state(_)).WillRepeatedly(Return(applevz::AppleVMState::running));
 
     EXPECT_CALL(mock_applevz, can_resume(_)).WillOnce(Return(false));
-    EXPECT_CALL(mock_applevz, can_start(_)).WillOnce(Return(false));
+    EXPECT_CALL(mock_applevz, can_start(_)).WillRepeatedly(Return(false));
 
     uut->start();
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::starting);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::starting);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromStoppedThrowsError)
@@ -147,9 +187,11 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromStoppedThrowsError)
 
     EXPECT_CALL(mock_applevz, get_state(_))
         .WillOnce(Return(applevz::AppleVMState::error))
-        .WillOnce(Return(applevz::AppleVMState::stopped));
+        .WillRepeatedly(Return(applevz::AppleVMState::stopped));
 
-    EXPECT_CALL(mock_applevz, can_start(_)).WillOnce(Return(true));
+    EXPECT_CALL(mock_applevz, create_vm)
+        .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
+    EXPECT_CALL(mock_applevz, can_start(_)).WillRepeatedly(Return(true));
     EXPECT_CALL(mock_applevz, start_vm(_))
         .WillOnce(Return(applevz::CFError{
             CFErrorCreate(kCFAllocatorDefault, CFSTR("UnitTestDomain"), 42, nullptr)}));
@@ -159,7 +201,9 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromStoppedThrowsError)
     MP_EXPECT_THROW_THAT(uut->start(),
                          std::runtime_error,
                          mpt::match_what(HasSubstr("failed to start")));
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::unknown);
+    // A backend error is not a state change; the next valid backend state is adopted.
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::starting);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromPausedThrowsError)
@@ -168,7 +212,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromPausedThrowsError)
 
     EXPECT_CALL(mock_applevz, get_state(_))
         .WillOnce(Return(applevz::AppleVMState::error))
-        .WillOnce(Return(applevz::AppleVMState::stopped));
+        .WillRepeatedly(Return(applevz::AppleVMState::stopped));
 
     EXPECT_CALL(mock_applevz, can_resume(_)).WillOnce(Return(true));
     EXPECT_CALL(mock_applevz, resume_vm(_))
@@ -180,7 +224,9 @@ TEST_F(AppleVZVirtualMachine_UnitTests, startVMFromPausedThrowsError)
     MP_EXPECT_THROW_THAT(uut->start(),
                          std::runtime_error,
                          mpt::match_what(HasSubstr("failed to start")));
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::unknown);
+    // A backend error is not a state change; the next valid backend state is adopted.
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::starting);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownVMFromRunningWithPowerdownSuccess)
@@ -197,7 +243,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownVMFromRunningWithPowerdownSucces
 
     uut->shutdown(VirtualMachine::ShutdownPolicy::Powerdown);
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::stopped);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownVMFromRunningWithPoweroffSuccess)
@@ -213,7 +259,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownVMFromRunningWithPoweroffSuccess
 
     uut->shutdown(VirtualMachine::ShutdownPolicy::Poweroff);
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::stopped);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownFromStoppedStateIsIdempotent)
@@ -225,7 +271,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownFromStoppedStateIsIdempotent)
 
     uut->shutdown();
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::stopped);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownGracefulStopError)
@@ -245,7 +291,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownGracefulStopError)
     MP_EXPECT_THROW_THAT(uut->shutdown(),
                          std::runtime_error,
                          mpt::match_what(HasSubstr("failed to stop")));
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::unknown);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::running);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownForcedStopError)
@@ -262,7 +308,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownForcedStopError)
             CFErrorCreate(kCFAllocatorDefault, CFSTR("UnitTestDomain"), 42, nullptr)}));
 
     EXPECT_NO_THROW(uut->shutdown(VirtualMachine::ShutdownPolicy::Poweroff));
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::stopped);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownCannotStopReturnsEarly)
@@ -275,7 +321,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownCannotStopReturnsEarly)
 
     uut->shutdown();
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::running);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::running);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, shutdownFromSuspendedStateWithHaltIsIdempotent)
@@ -286,7 +332,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, shutdownFromSuspendedStateWithHaltIsIdem
     EXPECT_CALL(mock_applevz, stop_vm(_, _)).Times(0);
 
     EXPECT_NO_THROW(uut->shutdown(VirtualMachine::ShutdownPolicy::Halt));
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::suspended);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::suspended);
 }
 
 TEST_F(AppleVZVirtualMachine_UnitTests, suspendThrowsNotImplemented)
@@ -298,7 +344,7 @@ TEST_F(AppleVZVirtualMachine_UnitTests, suspendThrowsNotImplemented)
     EXPECT_THROW(uut->suspend(), mp::NotImplementedOnThisBackendException);
 }
 
-TEST_F(AppleVZVirtualMachine_UnitTests, currentStateReportsUnavailableWhenZoneUnavailable)
+TEST_F(AppleVZVirtualMachine_UnitTests, fetchStateReportsUnavailableWhenZoneUnavailable)
 {
     auto uut = construct_vm(applevz::AppleVMState::running);
 
@@ -311,6 +357,70 @@ TEST_F(AppleVZVirtualMachine_UnitTests, currentStateReportsUnavailableWhenZoneUn
 
     uut->set_available(false);
 
-    EXPECT_EQ(uut->current_state(), VirtualMachine::State::unavailable);
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::unavailable);
+}
+
+TEST_F(AppleVZVirtualMachine_UnitTests, unavailableVMStartsOnceAvailable)
+{
+    auto uut = construct_unavailable_vm();
+
+    EXPECT_FALSE(uut->set_available(true));
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::stopped);
+
+    EXPECT_CALL(mock_applevz, create_vm)
+        .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
+    EXPECT_CALL(mock_applevz, can_start(_)).WillRepeatedly(Return(true));
+    EXPECT_CALL(mock_applevz, start_vm(_));
+    EXPECT_CALL(mock_applevz, get_state(_)).WillRepeatedly(Return(applevz::AppleVMState::running));
+
+    uut->start();
+
+    EXPECT_EQ(uut->fetch_state(), VirtualMachine::State::starting);
+}
+
+TEST_F(AppleVZVirtualMachine_UnitTests, addNetworkInterfaceAppliesOnNextStart)
+{
+    auto uut = construct_vm();
+
+    const mp::NetworkInterface extra_interface{"en0", "52:54:00:00:00:01", true};
+    const auto [mock_cloud_init_file_ops, guard] = mpt::MockCloudInitFileOps::inject();
+    EXPECT_CALL(*mock_cloud_init_file_ops,
+                add_extra_interface_to_cloud_init(desc.default_mac_address, extra_interface, _));
+
+    uut->add_network_interface(extra_interface);
+
+    EXPECT_CALL(mock_applevz,
+                create_vm(Field(&mp::VirtualMachineDescription::extra_interfaces,
+                                ElementsAre(extra_interface)),
+                          _,
+                          _))
+        .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
+    EXPECT_CALL(mock_applevz, can_start(_)).WillRepeatedly(Return(true));
+    EXPECT_CALL(mock_applevz, start_vm(_));
+
+    uut->start();
+}
+
+TEST_F(AppleVZVirtualMachine_UnitTests, coldStartAppliesResourceChanges)
+{
+    auto uut = construct_vm(applevz::AppleVMState::running);
+
+    // the guest powered itself off, so the handle is still around
+    EXPECT_CALL(mock_applevz, get_state(_)).WillRepeatedly(Return(applevz::AppleVMState::stopped));
+
+    uut->update_cpus(desc.num_cores + 2);
+    uut->resize_memory(mp::MemorySize{"5M"});
+
+    EXPECT_CALL(
+        mock_applevz,
+        create_vm(AllOf(Field(&mp::VirtualMachineDescription::num_cores, desc.num_cores + 2),
+                        Field(&mp::VirtualMachineDescription::mem_size, mp::MemorySize{"5M"})),
+                  _,
+                  _))
+        .WillOnce(DoAll(SetArgReferee<2>(mock_handle), Return(applevz::CFError{})));
+    EXPECT_CALL(mock_applevz, can_start(_)).WillRepeatedly(Return(true));
+    EXPECT_CALL(mock_applevz, start_vm(_));
+
+    uut->start();
 }
 }; // namespace multipass::test

@@ -119,5 +119,7 @@ TEST_F(TestUnixTerminal, makeConsoleMakesUnixConsole)
     });
 
     auto console = unix_terminal.make_console(nullptr);
-    EXPECT_NE(dynamic_cast<multipass::UnixConsole*>(console.get()), nullptr);
+    auto* unix_console = dynamic_cast<multipass::UnixConsole*>(console.get());
+    ASSERT_NE(unix_console, nullptr);
+    unix_console->signal_session_finished();
 }

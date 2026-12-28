@@ -27,6 +27,8 @@
 
 #include <QRegularExpression>
 
+#include <ranges>
+
 namespace mp = multipass;
 namespace cmd = multipass::cmd;
 namespace fs = mp::fs;
@@ -58,15 +60,27 @@ mp::ReturnCodeVariant cmd::Transfer::run(mp::ArgParser* parser)
                 if (const auto args = std::get_if<InstanceSourcesLocalTarget>(&arguments); args)
                 {
                     auto& [sources, target] = *args;
+                    std::vector<fs::path> expanded_sources;
+                    for (auto [source, source_end] = sources.equal_range(instance_name);
+                         source != source_end;
+                         ++source)
+                    {
+                        auto matches = sftp_client->expand_remote_path(source->second);
+                        std::move(matches.begin(),
+                                  matches.end(),
+                                  std::back_inserter(expanded_sources));
+                    }
+
                     std::error_code err;
-                    if (sources.size() > 1 && !MP_FILEOPS.is_directory(target, err) && !err)
+                    if ((sources.size() > 1 || expanded_sources.size() > 1) &&
+                        !MP_FILEOPS.is_directory(target, err) && !err)
                         throw std::runtime_error{
                             fmt::format("Target {:?} is not a directory", target)};
                     else if (err)
                         throw std::runtime_error{
                             fmt::format("Cannot access {:?}: {}", target, err.message())};
-                    for (auto [s, s_end] = sources.equal_range(instance_name); s != s_end; ++s)
-                        success &= sftp_client->pull(s->second, target, flags);
+                    for (const auto& source : expanded_sources)
+                        success &= sftp_client->pull(source, target, flags);
                 }
 
                 if (const auto args = std::get_if<LocalSourcesInstanceTarget>(&arguments); args)
@@ -85,7 +99,14 @@ mp::ReturnCodeVariant cmd::Transfer::run(mp::ArgParser* parser)
                                           flags.testFlag(SFTPClient::Flag::MakeParent));
 
                 if (const auto args = std::get_if<ToCout>(&arguments); args)
-                    sftp_client->to_cout(args->source, term->cout());
+                {
+                    const auto matches = sftp_client->expand_remote_path(args->source);
+                    if (matches.size() != 1)
+                        throw std::runtime_error{
+                            fmt::format("Cannot write multiple matches to stdout for source {:?}",
+                                        args->source)};
+                    sftp_client->to_cout(matches.front(), term->cout());
+                }
             }
             catch (const std::exception& e)
             {
@@ -269,12 +290,8 @@ mp::ParseCode cmd::Transfer::parse_non_streaming(
         return ParseCode::CommandLineError;
     }
 
-    std::vector<fs::path> source_paths;
-    source_paths.reserve(split_sources.size());
-    std::transform(split_sources.begin(),
-                   split_sources.end(),
-                   std::back_inserter(source_paths),
-                   [](auto& item) { return std::move(item.second); });
+    auto source_paths = split_sources | std::views::values | std::views::as_rvalue |
+                        std::ranges::to<std::vector<fs::path>>();
     arguments = LocalSourcesInstanceTarget{std::move(source_paths), std::move(split_target.second)};
     return ParseCode::Ok;
 }

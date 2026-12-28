@@ -100,11 +100,11 @@ bool mp::Utils::run_cmd_for_status(const QString& cmd,
     return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 }
 
-void mp::Utils::make_file_with_content(const std::string& file_name,
+void mp::Utils::make_file_with_content(const std::filesystem::path& file_name,
                                        const std::string& content,
                                        const bool& overwrite)
 {
-    QFile file(QString::fromStdString(file_name));
+    QFile file(MP_PLATFORM.path_to_qstr(file_name));
     if (!overwrite && MP_FILEOPS.exists(file))
         throw std::runtime_error(fmt::format("file '{}' already exists", file_name));
 
@@ -263,11 +263,17 @@ std::string mp::utils::escape_for_shell(const std::string& in)
     return ret;
 }
 
-std::vector<std::string> mp::utils::split(const std::string& string, const std::string& delimiter)
+std::vector<std::string> mp::utils::split(const std::string& string,
+                                          const std::string& delimiter,
+                                          SplitBehavior behavior)
 {
     std::regex regex(delimiter);
-    return {std::sregex_token_iterator{string.begin(), string.end(), regex, -1},
-            std::sregex_token_iterator{}};
+    std::vector<std::string> tokens{
+        std::sregex_token_iterator{string.begin(), string.end(), regex, -1},
+        std::sregex_token_iterator{}};
+    if (behavior == SplitBehavior::skip_empty)
+        std::erase(tokens, "");
+    return tokens;
 }
 
 std::string mp::utils::generate_mac_address()
@@ -454,7 +460,7 @@ std::string mp::utils::match_line_for(const std::string& output, const std::stri
 
     while (std::getline(ss, line, '\n'))
     {
-        if (line.find(matcher) != std::string::npos)
+        if (line.contains(matcher))
         {
             return line;
         }

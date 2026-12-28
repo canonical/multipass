@@ -15,6 +15,8 @@
 set (CMAKE_AUTOMOC ON)
 add_library(shared_win STATIC
   aes.cpp
+  file_io_api.cpp
+  file_utils.cpp
   powershell.cpp
   process_factory.cpp
   smb_mount_handler.cpp
@@ -24,6 +26,8 @@ add_library(shared_win STATIC
   net_io_api.cpp
   network_utils.cpp
   native_path.cpp
+  nrpt_rule.cpp
+  wchar_conversion.cpp
   windows_feature_status.cpp)
 
 include_directories(shared_win
@@ -31,11 +35,11 @@ include_directories(shared_win
 
 target_link_libraries(shared_win
   Qt6::Core
+  Advapi32
   Boost::json
   fmt::fmt-header-only
   Iphlpapi
   logger
   OpenSSL::Crypto
   sftp_client
-  utils
-  ztd::out_ptr)
+  utils)

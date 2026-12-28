@@ -23,9 +23,11 @@
 #include <multipass/format.h>
 #include <multipass/yaml_node_utils.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cctype>
+#include <iterator>
 #include <span>
 #include <stdexcept>
 
@@ -477,17 +479,15 @@ mp::CloudInitIso::CloudInitIso(const CloudInitConfig& config)
             {"user-data", mpu::emit_cloud_config(config.user_data)}}
 {
     if (!config.network_data.IsNull())
-        files.push_back({"network-config", mpu::emit_cloud_config(config.network_data)});
+        files.push_back(FileEntry{"network-config", mpu::emit_cloud_config(config.network_data)});
 }
 
 bool mp::CloudInitIso::contains(const std::string& name) const
 {
-    return std::find_if(files.cbegin(), files.cend(), [name](const FileEntry& file_entry) -> bool {
-               return file_entry.name == name;
-           }) != std::cend(files);
+    return std::ranges::contains(files, name, &FileEntry::name);
 }
 
-const std::string& mp::CloudInitIso::at(const std::string& name) const
+std::size_t mp::CloudInitIso::index_of(const std::string& name) const
 {
     if (auto iter = std::find_if(
             files.cbegin(),
@@ -500,13 +500,8 @@ const std::string& mp::CloudInitIso::at(const std::string& name) const
     }
     else
     {
-        return iter->data;
+        return static_cast<std::size_t>(std::distance(files.cbegin(), iter));
     }
-}
-
-std::string& mp::CloudInitIso::at(const std::string& name)
-{
-    return const_cast<std::string&>(const_cast<const mp::CloudInitIso*>(this)->at(name));
 }
 
 std::string& mp::CloudInitIso::operator[](const std::string& name)

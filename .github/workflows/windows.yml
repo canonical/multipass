@@ -36,7 +36,14 @@ jobs:
 
           matrix.include.push({
               "name": "Windows Server 2025",
-              "runs-on": "windows-2025"
+              "runs-on": "windows-2025",
+              "build-type": "Debug",
+          });
+
+          matrix.include.push({
+              "name": "Windows Server 2025",
+              "runs-on": "windows-2025",
+              "build-type": "RelWithDebInfo",
           });
 
           core.setOutput('matrix', JSON.stringify(matrix));
@@ -61,11 +68,12 @@ jobs:
       windows-symbols-artifact-name: ${{ steps.package-data.outputs.windows-2025-symbols-artifact-name }}
       windows-symbols-file-name: ${{ steps.package-data.outputs.windows-2025-symbols-file-name }}
 
-    name: Build and Test (${{ matrix.name }})
+    name: Build and Test (${{ matrix.name }}, ${{ matrix.build-type }})
     runs-on: ${{ matrix.runs-on }}
 
     env:
       BUILD_DIR: ${{ github.workspace }}/build
+      GOTOOLCHAIN: local
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       #RUSTC_WRAPPER: "sccache" Removed due to concurrency issues between C++ and Rust
 
@@ -88,6 +96,11 @@ jobs:
 
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
+
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: '1.26.x'
 
     - name: Install other packages from Choco
       uses: crazy-max/ghaction-chocolatey@v4
@@ -126,6 +139,7 @@ jobs:
 
     - name: Determine cache key
       id: cache-key
+      continue-on-error: true
       shell: bash
       run: |
         # Find common base between main and HEAD to use as cache key.
@@ -134,16 +148,17 @@ jobs:
 
     - name: Restore sccache
       uses: actions/cache/restore@v6
+      continue-on-error: true
       with:
         path: ${{ env.SCCACHE_DIR }}
-        key: "sccache-${{ matrix.runs-on }}-${{ steps.cache-key.outputs.cache-key }}"
-        restore-keys: sccache-${{ matrix.runs-on }}
+        key: "sccache-${{ matrix.runs-on }}-${{ matrix.build-type }}-${{ steps.cache-key.outputs.cache-key }}"
+        restore-keys: sccache-${{ matrix.runs-on }}-${{ matrix.build-type }}-
 
     - name: Run sccache-cache
       uses: mozilla-actions/sccache-action@v0.0.11
       continue-on-error: true
       with:
-        version: "v0.18.0"
+        version: "v0.20.1"
 
     - name: Install Windows ADK
       shell: pwsh
@@ -192,7 +207,7 @@ jobs:
             -Arguments "/quiet /norestart"
 
     - name: Install cmake
-      uses: lukka/get-cmake@v4.4.4
+      uses: lukka/get-cmake@v4.5.1
 
     - name: Set up MSVC
       uses: ilammy/msvc-dev-cmd@v1
@@ -201,7 +216,7 @@ jobs:
       run: >
         cmake
         -B${{ env.BUILD_DIR }}
-        -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        -DCMAKE_BUILD_TYPE=${{ matrix.build-type }}
         -GNinja
         -DMULTIPASS_UPSTREAM=origin
         -DMULTIPASS_BUILD_LABEL=${{ steps.build-params.outputs.label }}
@@ -210,7 +225,11 @@ jobs:
         ${{ github.workspace }}
 
     - name: Build
-      run: cmake --build ${{ env.BUILD_DIR }}
+      uses: ./.github/actions/retry
+      with:
+        label: cmake --build
+        command: cmake --build "$env:BUILD_DIR"
+        signatures: file-lock
 
     - name: Verify version metadata in build outputs
       shell: pwsh
@@ -222,12 +241,22 @@ jobs:
       run: |
         ctest -V
 
+    # Test both configurations, but publish only the release build and its symbols.
     - name: Package
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
+      id: cmake-package-build
+      uses: ./.github/actions/retry
+      with:
+        label: cmake --target package
+        command: cmake --build . --target package
+        signatures: file-lock
+        working-directory: ${{ env.BUILD_DIR }}
+
+    - name: Locate package
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       id: cmake-package
       working-directory: ${{ env.BUILD_DIR }}
       run: >
-        cmake --build . --target package
-
         echo "name=$( ( Get-ChildItem .\packages\en-US\multipass-*.msi ).Name )" >>
         $env:GITHUB_OUTPUT
 
@@ -235,12 +264,13 @@ jobs:
         $env:GITHUB_OUTPUT
 
     - name: Get package logs
-      if: ${{ failure() && steps.cmake-package.outcome == 'failure' }}
+      if: ${{ failure() && steps.cmake-package-build.outcome == 'failure' }}
       run: >
         ${{ format('cat {0}/_CPack_Packages/{1}', env.BUILD_DIR,
         runner.os == 'Windows' && 'win64/External/WiXOutput.log' || 'Darwin/productbuild/InstallOutput.log') }}
 
     - name: Upload package
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       uses: actions/upload-artifact@v7
       with:
         name: ${{ matrix.runs-on }}-${{ steps.cmake-package.outputs.name }}
@@ -250,6 +280,7 @@ jobs:
 
     # --- Debug symbols (PDBs) for post-mortem crash analysis ---
     - name: Collect debug symbols
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       id: collect-symbols
       shell: pwsh
       working-directory: ${{ env.BUILD_DIR }}
@@ -267,6 +298,7 @@ jobs:
         "path=$zip"          >> $env:GITHUB_OUTPUT
 
     - name: Upload debug symbols
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       uses: actions/upload-artifact@v7
       with:
         name: ${{ matrix.runs-on }}-${{ steps.collect-symbols.outputs.name }}
@@ -276,7 +308,7 @@ jobs:
         retention-days: 7
 
     - name: Store package outputs
-      if: always()
+      if: ${{ matrix.build-type == 'RelWithDebInfo' }}
       id: package-data
       shell: bash
       run: |
@@ -290,10 +322,11 @@ jobs:
 
     - name: Save sccache
       uses: actions/cache/save@v6
-      if: ${{ github.ref == 'refs/heads/main' }}
+      if: ${{ github.ref == 'refs/heads/main' && steps.cache-key.outcome == 'success' }}
+      continue-on-error: true
       with:
         path: ${{ env.SCCACHE_DIR }}
-        key: "sccache-${{ matrix.runs-on }}-${{ steps.cache-key.outputs.cache-key }}"
+        key: "sccache-${{ matrix.runs-on }}-${{ matrix.build-type }}-${{ steps.cache-key.outputs.cache-key }}"
 
   PublishWindowsPackage:
     needs: BuildAndTest

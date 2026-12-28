@@ -38,6 +38,7 @@ public:
 
     virtual void read_console() = 0;
     virtual void write_console() = 0;
+    virtual void signal_session_finished() = 0;
     virtual void exit_console() = 0;
 
     virtual void handle_runtime_events() = 0;

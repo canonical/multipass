@@ -13,7 +13,8 @@ jobs:
   build:
     if: ${{ github.repository == 'canonical/multipass' }}
 
-    runs-on: self-hosted-linux-amd64-noble-large-tiobe
+    runs-on: self-hosted-linux-amd64-noble-2xlarge-tiobe
+    timeout-minutes: 720
 
     env:
       VCPKG_FORCE_SYSTEM_BINARIES: 1
@@ -21,6 +22,7 @@ jobs:
       COVERAGE_DIR: ${{ github.workspace }}/coverage
       NEEDRESTART_SUSPEND: yes
       DEBIAN_FRONTEND: noninteractive
+      GOTOOLCHAIN: local
 
     steps:
     - name: Checkout code
@@ -51,12 +53,19 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
 
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: '1.26.x'
+
     - name: Install cmake
-      uses: lukka/get-cmake@v4.4.4
+      uses: lukka/get-cmake@v4.5.1
 
     - name: Configure
       run: |
         cmake -B${{ env.BUILD_DIR }} \
+              -DCMAKE_C_COMPILER=gcc-14 \
+              -DCMAKE_CXX_COMPILER=g++-14 \
               -DCMAKE_BUILD_TYPE=Coverage
 
     - name: Add Flutter to $PATH
@@ -86,6 +95,7 @@ jobs:
         mkdir -p ${{ env.COVERAGE_DIR }}
         gcovr -r ${{ github.workspace }} \
               --object-directory ${{ env.BUILD_DIR }} \
+              --gcov-executable gcov-14 \
               --cobertura ${{ env.COVERAGE_DIR }}/coverage.xml \
               --gcov-ignore-parse-errors \
               --merge-mode-functions=separate

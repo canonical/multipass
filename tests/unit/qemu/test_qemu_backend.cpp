@@ -55,6 +55,7 @@
 #include <QDir>
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <thread>
 
 namespace mp = multipass;
@@ -67,6 +68,12 @@ namespace
 constexpr auto suspend_tag = "suspend";
 // we need a whitespace to terminate the tag column in the fake output of qemu-img
 const QByteArray fake_snapshot_list_with_suspend_tag = QByteArray{suspend_tag} + " ";
+
+struct QemuVMWithSettableState : public mp::QemuVirtualMachine
+{
+    using mp::QemuVirtualMachine::QemuVirtualMachine;
+    using mp::QemuVirtualMachine::set_state; // promote to public
+};
 } // namespace
 
 struct QemuBackend : public mpt::TestWithMockedBinPath
@@ -80,16 +87,27 @@ struct QemuBackend : public mpt::TestWithMockedBinPath
 
     mpt::TempFile dummy_image;
     mpt::TempFile dummy_cloud_init_iso;
-    mp::VirtualMachineDescription default_description{2,
-                                                      mp::MemorySize{"3M"},
-                                                      mp::MemorySize{}, // not used
-                                                      "pied-piper-valley",
-                                                      "zone1",
-                                                      "",
-                                                      {},
-                                                      "",
-                                                      {dummy_image.path(), "", "", "", "", {}, {}},
-                                                      dummy_cloud_init_iso.name()};
+    mp::VirtualMachineDescription default_description{.num_cores = 2,
+                                                      .mem_size = mp::MemorySize{"3M"},
+                                                      .disk_space = mp::MemorySize{}, // not used
+                                                      .vm_name = "pied-piper-valley",
+                                                      .zone = "zone1",
+                                                      .default_mac_address = "",
+                                                      .extra_interfaces = {},
+                                                      .ssh_username = "",
+                                                      .image = {.image_path = dummy_image.path(),
+                                                                .id = "",
+                                                                .original_release = "",
+                                                                .current_release = "",
+                                                                .release_date = "",
+                                                                .os = "",
+                                                                .aliases = {}},
+                                                      .cloud_init_iso = dummy_cloud_init_iso.name(),
+                                                      .metadata = {},
+                                                      .state = {},
+                                                      .clone_count = 0,
+                                                      .deleted = false,
+                                                      .mounts = {}};
     mpt::TempDir data_dir;
     mpt::TempDir instance_dir;
     const std::string tap_device{"tapfoo"};
@@ -138,7 +156,7 @@ struct QemuBackend : public mpt::TestWithMockedBinPath
                 if (execute == "system_powerdown")
                 {
                     EXPECT_CALL(*process, wait_for_finished(_)).WillOnce([process](auto...) {
-                        mp::ProcessState exit_state{0, std::nullopt};
+                        mp::ProcessState exit_state{.exit_code = 0, .error = std::nullopt};
                         emit process->finished(exit_state);
                         return true;
                     });
@@ -156,8 +174,9 @@ struct QemuBackend : public mpt::TestWithMockedBinPath
 
                         EXPECT_CALL(*process, kill()).WillOnce([process] {
                             mp::ProcessState exit_state{
-                                std::nullopt,
-                                mp::ProcessState::Error{QProcess::Crashed, QStringLiteral("")}};
+                                .exit_code = std::nullopt,
+                                .error = mp::ProcessState::Error{QProcess::Crashed,
+                                                                 QStringLiteral("")}};
                             emit process->error_occurred(QProcess::Crashed, "Crashed");
                             emit process->finished(exit_state);
                         });
@@ -195,6 +214,17 @@ struct QemuBackend : public mpt::TestWithMockedBinPath
     std::unique_ptr<mpt::MockQemuPlatform> mock_qemu_platform{
         std::make_unique<mpt::MockQemuPlatform>()};
 
+    std::unique_ptr<QemuVMWithSettableState> make_vm_with_settable_state(
+        mp::VMStatusMonitor& monitor)
+    {
+        return std::make_unique<QemuVMWithSettableState>(default_description,
+                                                         mock_qemu_platform.get(),
+                                                         monitor,
+                                                         key_provider,
+                                                         zone,
+                                                         instance_dir.path());
+    }
+
     mpt::MockQemuPlatformFactory::GuardedMock qemu_platform_factory_attr{
         mpt::MockQemuPlatformFactory::inject<NiceMock>()};
     mpt::MockQemuPlatformFactory* mock_qemu_platform_factory{qemu_platform_factory_attr.first};
@@ -209,7 +239,7 @@ TEST_F(QemuBackend, createsInOffState)
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-    EXPECT_THAT(machine->current_state(), Eq(mp::VirtualMachine::State::stopped));
+    EXPECT_THAT(machine->fetch_state(), Eq(mp::VirtualMachine::State::stopped));
 }
 
 TEST_F(QemuBackend, machineInOffStateHandlesShutdown)
@@ -221,10 +251,10 @@ TEST_F(QemuBackend, machineInOffStateHandlesShutdown)
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-    EXPECT_THAT(machine->current_state(), Eq(mp::VirtualMachine::State::stopped));
+    EXPECT_THAT(machine->fetch_state(), Eq(mp::VirtualMachine::State::stopped));
 
     machine->shutdown();
-    EXPECT_THAT(machine->current_state(), Eq(mp::VirtualMachine::State::stopped));
+    EXPECT_THAT(machine->fetch_state(), Eq(mp::VirtualMachine::State::stopped));
 }
 
 TEST_F(QemuBackend, machineStartShutdownSendsMonitoringEvents)
@@ -244,7 +274,8 @@ TEST_F(QemuBackend, machineStartShutdownSendsMonitoringEvents)
     EXPECT_CALL(mock_monitor, on_resume());
     machine->start();
 
-    machine->state = mp::VirtualMachine::State::running;
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::running));
+    machine->set_running();
 
     EXPECT_CALL(mock_monitor, persist_state_for(_, _));
     EXPECT_CALL(mock_monitor, on_shutdown());
@@ -268,11 +299,38 @@ TEST_F(QemuBackend, machineStartSuspendSendsMonitoringEvent)
     EXPECT_CALL(mock_monitor, on_resume());
     machine->start();
 
-    machine->state = mp::VirtualMachine::State::running;
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::running));
+    machine->set_running();
 
     EXPECT_CALL(mock_monitor, on_suspend());
-    EXPECT_CALL(mock_monitor, persist_state_for(_, _));
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::suspending));
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::suspended));
     machine->suspend();
+}
+
+TEST_F(QemuBackend, destroyingRunningMachineSuspendsAndKeepsRunningState)
+{
+    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
+        return std::move(mock_qemu_platform);
+    });
+
+    NiceMock<mpt::MockVMStatusMonitor> mock_monitor;
+    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
+
+    process_factory->register_callback(handle_qemu_system);
+
+    auto machine = backend.create_virtual_machine(default_description, key_provider, mock_monitor);
+
+    EXPECT_CALL(mock_monitor, persist_state_for(_, _));
+    EXPECT_CALL(mock_monitor, on_resume());
+    machine->start();
+
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::running));
+    machine->set_running();
+
+    EXPECT_CALL(mock_monitor, on_suspend());
+    EXPECT_CALL(mock_monitor, persist_state_for).Times(0);
+    machine.reset();
 }
 
 TEST_F(QemuBackend, QMPErrorGetsLogged)
@@ -312,7 +370,8 @@ TEST_F(QemuBackend, QMPErrorGetsLogged)
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
     logger_scope.mock_logger->expect_log(mpl::Level::error, "QMP error: some error");
     machine->start();
-    machine->state = mp::VirtualMachine::State::running; // Necessary to properly shutdown
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::running));
+    machine->set_running(); // Necessary to properly shutdown
 }
 
 TEST_F(QemuBackend, QMPHandlerIgnoresNonJsonLines)
@@ -351,7 +410,8 @@ TEST_F(QemuBackend, QMPHandlerIgnoresNonJsonLines)
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
 
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::running));
+    machine->set_running();
 }
 
 TEST_F(QemuBackend, QMPHandlerProcessesInterleavedJson)
@@ -391,7 +451,8 @@ TEST_F(QemuBackend, QMPHandlerProcessesInterleavedJson)
     logger_scope.mock_logger->screen_logs(mpl::Level::error);
     logger_scope.mock_logger->expect_log(mpl::Level::error, "QMP error: some error");
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::running));
+    machine->set_running();
 }
 
 TEST_F(QemuBackend, throwsWhenShutdownWhileStarting)
@@ -415,7 +476,7 @@ TEST_F(QemuBackend, throwsWhenShutdownWhileStarting)
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
 
     machine->start();
-    ASSERT_EQ(machine->state, mp::VirtualMachine::State::starting);
+    ASSERT_EQ(machine->fetch_state(), mp::VirtualMachine::State::starting);
 
     mp::AutoJoinThread thread{[&machine, &vmproc] {
         ON_CALL(*vmproc, running()).WillByDefault(Return(false));
@@ -423,13 +484,13 @@ TEST_F(QemuBackend, throwsWhenShutdownWhileStarting)
     }};
 
     using namespace std::chrono_literals;
-    while (machine->state != mp::VirtualMachine::State::stopped)
+    while (machine->fetch_state() != mp::VirtualMachine::State::stopped)
         std::this_thread::sleep_for(1ms);
 
     MP_EXPECT_THROW_THAT(machine->wait_for_cloud_init(1ms),
                          mp::StartException,
                          Property(&mp::StartException::name, Eq(machine->get_name())));
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 }
 
 TEST_F(QemuBackend, shutdownWhileStartingWithCloudInitPoweroffIsIntentional)
@@ -461,7 +522,7 @@ TEST_F(QemuBackend, shutdownWhileStartingWithCloudInitPoweroffIsIntentional)
     auto machine = backend.create_virtual_machine(description, key_provider, stub_monitor);
 
     machine->start();
-    ASSERT_EQ(machine->state, mp::VirtualMachine::State::starting);
+    ASSERT_EQ(machine->fetch_state(), mp::VirtualMachine::State::starting);
 
     mp::AutoJoinThread thread{[&machine, &vmproc] {
         ON_CALL(*vmproc, running()).WillByDefault(Return(false));
@@ -469,7 +530,7 @@ TEST_F(QemuBackend, shutdownWhileStartingWithCloudInitPoweroffIsIntentional)
     }};
 
     using namespace std::chrono_literals;
-    while (machine->state != mp::VirtualMachine::State::stopped)
+    while (machine->fetch_state() != mp::VirtualMachine::State::stopped)
         std::this_thread::sleep_for(1ms);
 
     MP_EXPECT_THROW_THAT(machine->wait_for_cloud_init(1ms),
@@ -507,7 +568,7 @@ TEST_F(QemuBackend, shutdownWhileStartingWithCloudInitPoweroffFalseConditionIsNo
     auto machine = backend.create_virtual_machine(description, key_provider, stub_monitor);
 
     machine->start();
-    ASSERT_EQ(machine->state, mp::VirtualMachine::State::starting);
+    ASSERT_EQ(machine->fetch_state(), mp::VirtualMachine::State::starting);
 
     mp::AutoJoinThread thread{[&machine, &vmproc] {
         ON_CALL(*vmproc, running()).WillByDefault(Return(false));
@@ -515,7 +576,7 @@ TEST_F(QemuBackend, shutdownWhileStartingWithCloudInitPoweroffFalseConditionIsNo
     }};
 
     using namespace std::chrono_literals;
-    while (machine->state != mp::VirtualMachine::State::stopped)
+    while (machine->fetch_state() != mp::VirtualMachine::State::stopped)
         std::this_thread::sleep_for(1ms);
 
     MP_EXPECT_THROW_THAT(machine->wait_for_cloud_init(1ms),
@@ -554,14 +615,14 @@ TEST_F(QemuBackend, throwsOnShutdownTimeout)
     EXPECT_CALL(*vmproc, wait_for_finished).WillOnce(Return(false)).WillRepeatedly(Return(true));
     EXPECT_CALL(*vmproc, running).WillOnce(Return(true)).WillRepeatedly(Return(false));
 
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     MP_EXPECT_THROW_THAT(
         machine->shutdown(),
         std::runtime_error,
         mpt::match_what(AllOf(HasSubstr(sub_error_msg1), HasSubstr(sub_error_msg2))));
 
-    EXPECT_NE(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_NE(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 }
 
 TEST_F(QemuBackend, includesErrorWhenShutdownWhileStarting)
@@ -587,7 +648,7 @@ TEST_F(QemuBackend, includesErrorWhenShutdownWhileStarting)
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
 
     machine->start(); // we need this so that Process signals get connected to their handlers
-    EXPECT_EQ(machine->state, mp::VirtualMachine::State::starting);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::starting);
 
     ASSERT_TRUE(vmproc);
     emit vmproc
@@ -605,7 +666,7 @@ TEST_F(QemuBackend, includesErrorWhenShutdownWhileStarting)
     }};
 
     using namespace std::chrono_literals;
-    while (machine->state != mp::VirtualMachine::State::stopped)
+    while (machine->fetch_state() != mp::VirtualMachine::State::stopped)
         std::this_thread::sleep_for(1ms);
 
     MP_EXPECT_THROW_THAT(
@@ -618,49 +679,38 @@ TEST_F(QemuBackend, includesErrorWhenShutdownWhileStarting)
 
 TEST_F(QemuBackend, machineUnknownStateProperlyShutsDown)
 {
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
-
     NiceMock<mpt::MockVMStatusMonitor> mock_monitor;
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
-
     process_factory->register_callback(handle_qemu_system);
 
-    auto machine = backend.create_virtual_machine(default_description, key_provider, mock_monitor);
+    auto machine = make_vm_with_settable_state(mock_monitor);
 
     EXPECT_CALL(mock_monitor, persist_state_for(_, _));
     EXPECT_CALL(mock_monitor, on_resume());
     machine->start();
 
-    machine->state = mp::VirtualMachine::State::unknown;
+    EXPECT_CALL(mock_monitor, persist_state_for(_, mp::VirtualMachine::State::unknown));
+    machine->set_state(mp::VirtualMachine::State::unknown);
 
     EXPECT_CALL(mock_monitor, persist_state_for(_, _));
     EXPECT_CALL(mock_monitor, on_shutdown());
     machine->shutdown();
 
-    EXPECT_THAT(machine->current_state(), Eq(mp::VirtualMachine::State::stopped));
+    EXPECT_THAT(machine->fetch_state(), Eq(mp::VirtualMachine::State::stopped));
 }
 
 TEST_F(QemuBackend, suspendedStateNoForceShutdownThrows)
 {
     const std::string sub_error_msg{"Cannot shut down suspended instance"};
 
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
+    auto machine = make_vm_with_settable_state(stub_monitor);
 
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
-
-    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-
-    machine->state = mp::VirtualMachine::State::suspended;
+    machine->set_state(mp::VirtualMachine::State::suspended);
 
     MP_EXPECT_THROW_THAT(machine->shutdown(),
                          mp::VMStateInvalidException,
                          mpt::match_what(HasSubstr(sub_error_msg)));
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::suspended);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::suspended);
 }
 
 TEST_F(QemuBackend, suspendingStateNoForceShutdownThrows)
@@ -668,22 +718,16 @@ TEST_F(QemuBackend, suspendingStateNoForceShutdownThrows)
     const std::string sub_error_msg1{"Cannot shut down instance"};
     const std::string sub_error_msg2{"while suspending."};
 
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
+    auto machine = make_vm_with_settable_state(stub_monitor);
 
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
-
-    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-
-    machine->state = mp::VirtualMachine::State::suspending;
+    machine->set_state(mp::VirtualMachine::State::suspending);
 
     MP_EXPECT_THROW_THAT(
         machine->shutdown(),
         mp::VMStateInvalidException,
         mpt::match_what(AllOf(HasSubstr(sub_error_msg1), HasSubstr(sub_error_msg2))));
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::suspending);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::suspending);
 }
 
 TEST_F(QemuBackend, startingStateNoForceShutdownThrows)
@@ -691,22 +735,16 @@ TEST_F(QemuBackend, startingStateNoForceShutdownThrows)
     const std::string sub_error_msg1{"Cannot shut down instance"};
     const std::string sub_error_msg2{"while starting."};
 
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
+    auto machine = make_vm_with_settable_state(stub_monitor);
 
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
-
-    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-
-    machine->state = mp::VirtualMachine::State::starting;
+    machine->set_state(mp::VirtualMachine::State::starting);
 
     MP_EXPECT_THROW_THAT(
         machine->shutdown(),
         mp::VMStateInvalidException,
         mpt::match_what(AllOf(HasSubstr(sub_error_msg1), HasSubstr(sub_error_msg2))));
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::starting);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::starting);
 }
 
 TEST_F(QemuBackend, forceShutdownKillsProcessAndLogs)
@@ -720,8 +758,9 @@ TEST_F(QemuBackend, forceShutdownKillsProcessAndLogs)
             vmproc = process; // save this to control later
             EXPECT_CALL(*process, kill()).WillOnce([process] {
                 mp::ProcessState exit_state{
-                    std::nullopt,
-                    mp::ProcessState::Error{QProcess::Crashed, QStringLiteral("Force stopped")}};
+                    .exit_code = std::nullopt,
+                    .error = mp::ProcessState::Error{QProcess::Crashed,
+                                                     QStringLiteral("Force stopped")}};
                 emit process->error_occurred(QProcess::Crashed, "Killed");
                 emit process->finished(exit_state);
             });
@@ -733,6 +772,7 @@ TEST_F(QemuBackend, forceShutdownKillsProcessAndLogs)
     });
 
     logger_scope.mock_logger->screen_logs(mpl::Level::info);
+    logger_scope.mock_logger->expect_log(mpl::Level::info, "State changed", AnyNumber());
     logger_scope.mock_logger->expect_log(mpl::Level::info, "process program");
     logger_scope.mock_logger->expect_log(mpl::Level::info, "process arguments");
     logger_scope.mock_logger->expect_log(mpl::Level::info, "process started");
@@ -749,40 +789,31 @@ TEST_F(QemuBackend, forceShutdownKillsProcessAndLogs)
 
     ASSERT_TRUE(vmproc);
 
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     machine->shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff); // force shutdown
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 }
 
 TEST_F(QemuBackend, forceShutdownNoProcessLogs)
 {
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
-
     logger_scope.mock_logger->screen_logs(mpl::Level::debug);
+    logger_scope.mock_logger->expect_log(mpl::Level::info, "State changed", AnyNumber());
     logger_scope.mock_logger->expect_log(mpl::Level::info, "Forcing shutdown");
     logger_scope.mock_logger->expect_log(mpl::Level::debug, "No process to kill");
 
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
+    auto machine = make_vm_with_settable_state(stub_monitor);
 
-    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-
-    machine->state = mp::VirtualMachine::State::unknown;
+    machine->set_state(mp::VirtualMachine::State::unknown);
 
     machine->shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff); // force shutdown
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 }
 
 TEST_F(QemuBackend, forceShutdownSuspendDeletesSuspendImageAndOffState)
 {
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
-
     mpt::MockProcessFactory::Callback snapshot_list_suspend_tag_callback =
         [](mpt::MockProcess* process) {
             if (process->program().contains("qemu-img") &&
@@ -795,18 +826,16 @@ TEST_F(QemuBackend, forceShutdownSuspendDeletesSuspendImageAndOffState)
     process_factory->register_callback(snapshot_list_suspend_tag_callback);
 
     logger_scope.mock_logger->screen_logs(mpl::Level::debug);
+    logger_scope.mock_logger->expect_log(mpl::Level::info, "State changed", AnyNumber());
     logger_scope.mock_logger->expect_log(mpl::Level::info, "Forcing shutdown");
     logger_scope.mock_logger->expect_log(mpl::Level::debug, "No process to kill");
     logger_scope.mock_logger->expect_log(mpl::Level::info, "Deleting suspend image");
 
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
-
-    const auto machine =
-        backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-    machine->state = mp::VirtualMachine::State::suspended;
+    const auto machine = make_vm_with_settable_state(stub_monitor);
+    machine->set_state(mp::VirtualMachine::State::suspended);
     machine->shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff);
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 
     const std::vector<mpt::MockProcessFactory::ProcessInfo> processes = process_factory
                                                                             ->process_list();
@@ -818,24 +847,19 @@ TEST_F(QemuBackend, forceShutdownSuspendDeletesSuspendImageAndOffState)
 
 TEST_F(QemuBackend, forceShutdownSuspendedStateButNoSuspensionSnapshotInImage)
 {
-    EXPECT_CALL(*mock_qemu_platform_factory, make_qemu_platform(_, _)).WillOnce([this](auto&&...) {
-        return std::move(mock_qemu_platform);
-    });
-
     logger_scope.mock_logger->screen_logs(mpl::Level::debug);
+    logger_scope.mock_logger->expect_log(mpl::Level::info, "State changed", AnyNumber());
     logger_scope.mock_logger->expect_log(mpl::Level::info, "Forcing shutdown");
     logger_scope.mock_logger->expect_log(mpl::Level::debug, "No process to kill");
-    logger_scope.mock_logger->expect_log(mpl::Level::warning,
-                                         "Image has no suspension snapshot, but the state is 7");
+    logger_scope.mock_logger->expect_log(
+        mpl::Level::warning,
+        "Image has no suspension snapshot, but the state is suspended");
 
-    mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
-
-    const auto machine =
-        backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-    machine->state = mp::VirtualMachine::State::suspended;
+    const auto machine = make_vm_with_settable_state(stub_monitor);
+    machine->set_state(mp::VirtualMachine::State::suspended);
     machine->shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff);
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 }
 
 TEST_F(QemuBackend, forceShutdownRunningStateButWithSuspensionSnapshotInImage)
@@ -856,20 +880,23 @@ TEST_F(QemuBackend, forceShutdownRunningStateButWithSuspensionSnapshotInImage)
     process_factory->register_callback(snapshot_list_suspend_tag_callback);
 
     logger_scope.mock_logger->screen_logs(mpl::Level::debug);
+    logger_scope.mock_logger->expect_log(mpl::Level::info, "State changed", AnyNumber());
     logger_scope.mock_logger->expect_log(mpl::Level::info, "Forcing shutdown");
     logger_scope.mock_logger->expect_log(mpl::Level::debug, "No process to kill");
     logger_scope.mock_logger->expect_log(mpl::Level::info, "Deleting suspend image");
-    logger_scope.mock_logger->expect_log(mpl::Level::warning,
-                                         "Image has a suspension snapshot, but the state is 4");
+    logger_scope.mock_logger->expect_log(
+        mpl::Level::warning,
+        "Image has a suspension snapshot, but the state is running");
 
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
-    const auto machine =
-        backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-    machine->state = mp::VirtualMachine::State::running;
+    const auto machine = backend.create_virtual_machine(default_description,
+                                                        key_provider,
+                                                        stub_monitor);
+    machine->set_running();
     machine->shutdown(mp::VirtualMachine::ShutdownPolicy::Poweroff);
 
-    EXPECT_EQ(machine->current_state(), mp::VirtualMachine::State::stopped);
+    EXPECT_EQ(machine->fetch_state(), mp::VirtualMachine::State::stopped);
 
     const std::vector<mpt::MockProcessFactory::ProcessInfo> processes = process_factory
                                                                             ->process_list();
@@ -890,21 +917,18 @@ TEST_F(QemuBackend, verifyDnsmasqQemuimgAndQemuProcessesCreated)
 
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     auto processes = factory->process_list();
-    EXPECT_TRUE(std::find_if(processes.cbegin(),
-                             processes.cend(),
-                             [this](const mpt::StubProcessFactory::ProcessInfo& process_info) {
-                                 return process_info.command == expected_qemu_img_path();
-                             }) != processes.cend());
+    EXPECT_TRUE(std::ranges::contains(processes,
+                                      expected_qemu_img_path(),
+                                      &mpt::StubProcessFactory::ProcessInfo::command));
 
-    EXPECT_TRUE(std::find_if(processes.cbegin(),
-                             processes.cend(),
-                             [this](const mpt::StubProcessFactory::ProcessInfo& process_info) {
-                                 return process_info.command.startsWith(
-                                     expected_qemu_system_prefix());
-                             }) != processes.cend());
+    EXPECT_TRUE(std::ranges::any_of(
+        processes,
+        [this](const mpt::StubProcessFactory::ProcessInfo& process_info) {
+            return process_info.command.startsWith(expected_qemu_system_prefix());
+        }));
 }
 
 TEST_F(QemuBackend, verifySomeCommonQemuArguments)
@@ -927,7 +951,7 @@ TEST_F(QemuBackend, verifySomeCommonQemuArguments)
 
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     ASSERT_TRUE(qemu != nullptr);
 
@@ -952,7 +976,7 @@ TEST_F(QemuBackend, verifyQemuArgumentsWhenResumingSuspendImage)
 
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     auto processes = process_factory->process_list();
     auto qemu = std::find_if(processes.cbegin(),
@@ -976,16 +1000,14 @@ TEST_F(QemuBackend, verifyQemuArgumentsWhenResumingSuspendImageUsesMetadata)
     });
 
     process_factory->register_callback(handle_external_process_calls);
-    NiceMock<mpt::MockVMStatusMonitor> mock_monitor;
 
-    EXPECT_CALL(mock_monitor, retrieve_metadata_for(_))
-        .WillRepeatedly(Return(boost::json::object{{"machine_type", machine_type}}));
+    default_description.metadata = {{"machine_type", machine_type}};
 
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
-    auto machine = backend.create_virtual_machine(default_description, key_provider, mock_monitor);
+    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     auto processes = process_factory->process_list();
     auto qemu = std::find_if(processes.cbegin(),
@@ -1019,18 +1041,16 @@ TEST_F(QemuBackend, verifyQemuArgumentsFromMetadataAreUsed)
     };
 
     process_factory->register_callback(callback);
-    NiceMock<mpt::MockVMStatusMonitor> mock_monitor;
 
-    EXPECT_CALL(mock_monitor, retrieve_metadata_for(_))
-        .WillRepeatedly(Return(boost::json::object{
-            {"arguments", {"-hi_there", "-hows_it_going"}},
-            {"mount_data", {{"mytag", {{"source", "src"}, {"arguments", {"-mount_arg"}}}}}}}));
+    default_description.metadata = {
+        {"arguments", {"-hi_there", "-hows_it_going"}},
+        {"mount_data", {{"mytag", {{"source", "src"}, {"arguments", {"-mount_arg"}}}}}}};
 
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
-    auto machine = backend.create_virtual_machine(default_description, key_provider, mock_monitor);
+    auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
     machine->start();
-    machine->state = mp::VirtualMachine::State::running;
+    machine->set_running();
 
     auto processes = process_factory->process_list();
     auto qemu = std::find_if(processes.cbegin(),
@@ -1166,7 +1186,7 @@ TEST_F(QemuBackend, sshHostnameReturnsExpectedValue)
                                    zone,
                                    instance_dir.path()};
     machine.start();
-    machine.state = mp::VirtualMachine::State::running;
+    machine.set_running();
 
     EXPECT_EQ(machine.ssh_hostname(), expected_ip);
 }
@@ -1185,7 +1205,7 @@ TEST_F(QemuBackend, getsManagementIp)
                                    zone,
                                    instance_dir.path()};
     machine.start();
-    machine.state = mp::VirtualMachine::State::running;
+    machine.set_running();
 
     EXPECT_EQ(machine.management_ipv4(), expected_ip);
 }
@@ -1203,7 +1223,7 @@ TEST_F(QemuBackend, failsToGetManagementIpIfDnsmasqDoesNotReturnAnIp)
                                    zone,
                                    instance_dir.path()};
     machine.start();
-    machine.state = mp::VirtualMachine::State::running;
+    machine.set_running();
 
     EXPECT_EQ(machine.management_ipv4(), std::nullopt);
 }
@@ -1223,10 +1243,10 @@ TEST_F(QemuBackend, sshHostnameThrowsImmediatelyWhenIPUnavailable)
                                    zone,
                                    instance_dir.path()};
     machine.start();
-    machine.state = mp::VirtualMachine::State::running;
+    machine.set_running();
 
     EXPECT_THROW((void)machine.ssh_hostname(), mp::IPUnavailableException);
-    EXPECT_EQ(machine.state, mp::VirtualMachine::State::running);
+    EXPECT_EQ(machine.fetch_state(), mp::VirtualMachine::State::running);
 }
 
 struct MockQemuVM : public mpt::MockVirtualMachineT<mp::QemuVirtualMachine>
@@ -1244,7 +1264,7 @@ TEST_F(QemuBackend, dropsSSHSessionWhenStopping)
                                  stub_monitor,
                                  key_provider,
                                  zone};
-    machine.state = multipass::VirtualMachine::State::running;
+    machine.set_running();
 
     EXPECT_CALL(machine, drop_ssh_session());
 
@@ -1265,18 +1285,20 @@ TEST_F(QemuBackend, createsQemuSnapshotsFromSpecs)
     auto instance_id = "vm1";
 
     const mp::VMSpecs specs{
-        2,
-        mp::MemorySize{"3.21G"},
-        mp::MemorySize{"4.32M"},
-        "00:00:00:00:00:00",
-        {{"eth18", "18:18:18:18:18:18", true}},
-        "asdf",
-        mp::VirtualMachine::State::stopped,
-        {},
-        false,
-        {},
-        0,
-        "zone1",
+        .num_cores = 2,
+        .mem_size = mp::MemorySize{"3.21G"},
+        .disk_space = mp::MemorySize{"4.32M"},
+        .default_mac_address = "00:00:00:00:00:00",
+        .extra_interfaces = {{.id = "eth18",
+                              .mac_address = "18:18:18:18:18:18",
+                              .auto_mode = true}},
+        .ssh_username = "asdf",
+        .state = mp::VirtualMachine::State::stopped,
+        .mounts = {},
+        .deleted = false,
+        .metadata = {},
+        .clone_count = 0,
+        .zone = "zone1",
     };
     auto snapshot = machine.make_specific_snapshot(snapshot_name,
                                                    snapshot_comment,
@@ -1329,10 +1351,11 @@ TEST_F(QemuBackend, networksReturnsSupportedNetworks)
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
     const std::map<std::string, mp::NetworkInterfaceInfo> networks{
-        {"mpbr0", {"mpbr0", "bridge", "gobbledygook"}},
-        {"virbr0", {"virbr0", "bridge", "gobbledygook"}},
-        {"mpqemubr0", {"mpqemubr0", "bridge", "gobbledygook"}},
-        {"enxe4b97a832426", {"enxe4b97a832426", "ethernet", "gobbledygook"}}};
+        {"mpbr0", {.id = "mpbr0", .type = "bridge", .description = "gobbledygook"}},
+        {"virbr0", {.id = "virbr0", .type = "bridge", .description = "gobbledygook"}},
+        {"mpqemubr0", {.id = "mpqemubr0", .type = "bridge", .description = "gobbledygook"}},
+        {"enxe4b97a832426",
+         {.id = "enxe4b97a832426", .type = "ethernet", .description = "gobbledygook"}}};
 
     auto [mock_platform, guard] = mpt::MockPlatform::inject();
     EXPECT_CALL(*mock_platform, get_network_interfaces_info).WillOnce(Return(networks));
@@ -1420,7 +1443,8 @@ TEST_F(QemuBackend, addNetworkInterface)
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
     auto machine = backend.create_virtual_machine(default_description, key_provider, stub_monitor);
-    EXPECT_NO_THROW(machine->add_network_interface(0, "", {"", "", true}));
+    EXPECT_NO_THROW(
+        machine->add_network_interface({.id = "", .mac_address = "", .auto_mode = true}));
 }
 
 TEST_F(QemuBackend, createBridgeWithChecksWithQemuPlatform)
@@ -1432,7 +1456,8 @@ TEST_F(QemuBackend, createBridgeWithChecksWithQemuPlatform)
 
     mp::QemuVirtualMachineFactory backend{data_dir.path(), az_manager};
 
-    std::vector<mp::NetworkInterface> extra_interfaces{{"eth1", "52:54:00:00:00:00", true}};
+    std::vector<mp::NetworkInterface> extra_interfaces{
+        {.id = "eth1", .mac_address = "52:54:00:00:00:00", .auto_mode = true}};
     EXPECT_NO_THROW(backend.prepare_networking(extra_interfaces));
 }
 
@@ -1473,8 +1498,8 @@ TEST_F(QemuBackend, removeAllSnapshotsFromTheImage)
         true,
     };
 
-    const std::vector<mpt::MockProcessFactory::ProcessInfo> processes =
-        process_factory->process_list();
+    const std::vector<mpt::MockProcessFactory::ProcessInfo> processes = process_factory
+                                                                            ->process_list();
 
     EXPECT_GE(processes.size(), 2);
     const auto lastProcessInfo = processes.back();
