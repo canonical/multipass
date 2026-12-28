@@ -207,7 +207,7 @@ jobs:
             -Arguments "/quiet /norestart"
 
     - name: Install cmake
-      uses: lukka/get-cmake@v4.5.1
+      uses: lukka/get-cmake@v4.5.2
 
     - name: Set up MSVC
       uses: ilammy/msvc-dev-cmd@v1
