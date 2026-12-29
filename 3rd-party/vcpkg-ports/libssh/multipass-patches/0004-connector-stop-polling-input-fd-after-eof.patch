@@ -1,4 +1,4 @@
-From 99e5b7a9df923ae901c2d3d1000b7e28193b2527 Mon Sep 17 00:00:00 2001
+From e9125d5679161d412f133cce9c5f9cacefd0d88b Mon Sep 17 00:00:00 2001
 From: Liz Fong-Jones <elizabeth@ctyalcove.org>
 Date: Tue, 22 Dec 2026 12:00:00 -0800
 Subject: [PATCH] connector: Stop polling the input fd while it cannot be read
@@ -14,15 +14,19 @@ restore it when reading resumes. Keep watching after EOF if sending EOF
 failed, so that it is retried. Make bsd_poll() ignore negative fds like
 poll() does.
 
+Reset the poll events after updating the flags when the channel becomes
+writable, so that a connector sharing its channel with another one does
+not stop watching its input for good.
+
 Backport of https://gitlab.com/libssh/libssh-mirror/-/merge_requests/975
 Addresses canonical/multipass#5735
 ---
- src/connector.c | 7 ++++++-
- src/poll.c      | 3 ++-
- 2 files changed, 8 insertions(+), 2 deletions(-)
+ src/connector.c | 12 ++++++++++--
+ src/poll.c      |  3 ++-
+ 2 files changed, 12 insertions(+), 3 deletions(-)
 
 diff --git a/src/connector.c b/src/connector.c
-index 93ac817..848031a 100644
+index 93ac817..12f1729 100644
 --- a/src/connector.c
 +++ b/src/connector.c
 @@ -209,9 +209,13 @@ static void ssh_connector_except_channel(ssh_connector connector,
@@ -49,6 +53,25 @@ index 93ac817..848031a 100644
                  return;
              } else if (r> 0) {
                  /* loop around ssh_channel_write in case our window reduced due to a race */
+@@ -545,7 +550,6 @@ static int ssh_connector_channel_write_wontblock_cb(ssh_session session,
+             /* fallback on on the socket input callback */
+             connector->out_wontblock = 1;
+             ssh_connector_fd_in_cb(connector);
+-            ssh_connector_reset_pollevents(connector);
+         } else {
+             ssh_set_error(session,
+                           SSH_FATAL,
+@@ -555,6 +559,10 @@ static int ssh_connector_channel_write_wontblock_cb(ssh_session session,
+         }
+         connector->in_available = 0;
+         connector->out_wontblock = 0;
++        if (connector->in_fd != SSH_INVALID_SOCKET) {
++            /* After the flags are updated, so that the fd is watched again */
++            ssh_connector_reset_pollevents(connector);
++        }
+     } else {
+         connector->out_wontblock = 1;
+     }
 diff --git a/src/poll.c b/src/poll.c
 index 3c9eb3c..8f4b055 100644
 --- a/src/poll.c
